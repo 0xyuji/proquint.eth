@@ -7,6 +7,7 @@ pragma solidity ^0.8.30;
  */
 library LibProquint {
     error TokenIdOverflow();
+    error InvalidCharacter();
 
     bytes32 private constant CONSONANT_LOOKUP = 0x62646667686A6B6C6D6E70727374767A00000000000000000000000000000000;
     bytes32 private constant VOWEL_LOOKUP = 0x61696F7500000000000000000000000000000000000000000000000000000000;
@@ -92,12 +93,40 @@ library LibProquint {
         }
     }
 
+    function _isConsonant(bytes1 c) private pure returns (bool) {
+        return c == "b" || c == "d" || c == "f" || c == "g" || c == "h" || c == "j" || c == "k"
+            || c == "l" || c == "m" || c == "n" || c == "p" || c == "r" || c == "s" || c == "t"
+            || c == "v" || c == "z";
+    }
+
+    function _isVowel(bytes1 c) private pure returns (bool) {
+        return c == "a" || c == "i" || c == "o" || c == "u";
+    }
+
+    function _validateQuint(bytes5 input) private pure {
+        require(
+            _isConsonant(input[0]) && _isVowel(input[1]) && _isConsonant(input[2]) && _isVowel(input[3])
+                && _isConsonant(input[4]),
+            InvalidCharacter()
+        );
+    }
+
+    function _validateLabel(bytes11 input) private pure {
+        require(
+            _isConsonant(input[0]) && _isVowel(input[1]) && _isConsonant(input[2]) && _isVowel(input[3])
+                && _isConsonant(input[4]) && input[5] == "-" && _isConsonant(input[6]) && _isVowel(input[7])
+                && _isConsonant(input[8]) && _isVowel(input[9]) && _isConsonant(input[10]),
+            InvalidCharacter()
+        );
+    }
+
     /**
      * @notice Decode a 5-character quint back into 2 bytes.
      * @param input 5-byte ASCII quint.
      * @return out 2-byte decoded value.
      */
     function decode1(bytes5 input) internal pure returns (bytes2 out) {
+        _validateQuint(input);
         assembly ("memory-safe") {
             let a := DECODE_LOOKUP
             out := shl(
@@ -120,12 +149,8 @@ library LibProquint {
      * @return out Normalized 4-byte proquint ID.
      */
     function decode(bytes11 input) internal pure returns (bytes4 out) {
+        _validateLabel(input);
         assembly ("memory-safe") {
-            if iszero(eq(byte(5, input), 0x2d)) {
-                // "-"
-                mstore(0x00, 0x5c427cd9)
-                revert(0x1c, 0x04)
-            }
             let a := DECODE_LOOKUP
             let i :=
                 add(

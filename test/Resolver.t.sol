@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: WTFPL.ETH
+pragma solidity ^0.8.30;
+
+import "forge-std/Test.sol";
+import {Registry} from "src/Registry.sol";
+import {Registrar} from "src/Registrar.sol";
+import {UniversalResolver} from "src/Resolver.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
+import {LibZip} from "solady/utils/LibZip.sol";
+
+contract UniversalResolverTest is Test {
+    Registry public registry;
+    Registrar public registrar;
+    UniversalResolver public resolver;
+
+    address public deployer = makeAddr("deployer");
+    address public alice = makeAddr("alice");
+    address public bob = makeAddr("bob");
+
+    bytes4 constant TEST_ID = bytes4(0x00010002);
+    bytes27 constant TEST_SECRET = bytes27(uint216(42));
+    uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
+
+    bytes32 constant KEY_ADDR = keccak256("addr");
+    bytes32 constant KEY_TEXT = keccak256("text");
+    bytes4 constant CD_DECOMPRESS_SELECTOR = bytes4(keccak256("cdDecompress(bytes)"));
+    bytes4 constant FLZ_DECOMPRESS_SELECTOR = bytes4(keccak256("flzDecompress(bytes)"));
+
+    bytes32 public node;
+
+    function _ownerByNode(bytes32 node_) internal view returns (address) {
+        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("owner(bytes32)", node_));
+        require(ok);
+        return abi.decode(ret, (address));
+    }
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        registry = new Registry(deployer);
+        registrar = new Registrar(deployer, address(registry));
+        resolver = new UniversalResolver(address(registry));
+        vm.startPrank(deployer);
+        registry.setRegistrar(address(registrar));
+        registry.setDefaultResolver(address(resolver));
+        vm.stopPrank();
+        vm.deal(alice, 100 ether);
+
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 input = bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET));
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
+        vm.prank(alice);
+        registrar.commit(commitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        registrar.register{value: 1 ether}(input);
+        node = registry.getNode(TEST_ID);
+    }
+
+    function test_writeAndGet() public {
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(alice));
+    }
+
+    function test_write_revert_unauthorized() public {
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, KEY_ADDR, abi.encode(bob));
+    }
+
+    function test_write_revert_nodeExpired() public {
+        uint64 exp = registry.expiry(LibProquint.normalize(TEST_ID));
+        vm.warp(exp + 1);
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+    }
+
+    function test_approve_perNode() public {
+        vm.prank(alice);
+        resolver.approve(node, bob, true);
+
+        vm.prank(bob);
+        resolver.write(node, KEY_ADDR, abi.encode(bob));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(bob));
+
+        vm.prank(alice);
+        resolver.approve(node, bob, false);
+
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, KEY_TEXT, abi.encodePacked("hello"));
+    }
+
+    function test_approve_revert_notNodeOwner() public {
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.approve(node, bob, true);
+    }
+
+    function test_isApproved() public {
+        assertFalse(resolver.isApproved(node, bob));
+
+        vm.prank(alice);
+        resolver.approve(node, bob, true);
+
+        assertTrue(resolver.isApproved(node, bob));
+
+        vm.prank(alice);
+        resolver.approve(node, bob, false);
+
+        assertFalse(resolver.isApproved(node, bob));
+    }
+
+    function test_approval_scopedToOwner_transferRevokes() public {
+        address carol = makeAddr("carol");
+        vm.prank(alice);
+        resolver.approve(node, carol, true);
+
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+        assertEq(_ownerByNode(node), bob);
+
+        vm.prank(carol);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, KEY_ADDR, abi.encode(carol));
+    }
+
+    function test_setDelegate() public {
+        address dummyDelegate = makeAddr("delegate");
+        vm.prank(alice);
+        resolver.setDelegate(node, dummyDelegate);
+
+        assertEq(resolver.delegates(node), dummyDelegate);
+
+        vm.prank(alice);
+        resolver.setDelegate(node, address(0));
+        assertEq(resolver.delegates(node), address(0));
+    }
+
+    function test_setDelegate_revert_unauthorized() public {
+        address dummyDelegate = makeAddr("delegate");
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.setDelegate(node, dummyDelegate);
+    }
+
+    function test_writeBatch() public {
+        bytes32[] memory keys = new bytes32[](2);
+        bytes[] memory values = new bytes[](2);
+        keys[0] = KEY_ADDR;
+        keys[1] = KEY_TEXT;
+        values[0] = abi.encode(alice);
+        values[1] = abi.encodePacked("gm");
+
+        vm.prank(alice);
+        resolver.writeBatch(node, keys, values);
+
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(alice));
+        assertEq(resolver.records(node, KEY_TEXT), abi.encodePacked("gm"));
+    }
+
+    function test_writeBatch_revert_lengthMismatch() public {
+        bytes32[] memory keys = new bytes32[](2);
+        bytes[] memory values = new bytes[](1);
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.LengthMismatch.selector);
+        resolver.writeBatch(node, keys, values);
+    }
+
+    function test_writeBatch_revert_unauthorized() public {
+        bytes32[] memory keys = new bytes32[](1);
+        bytes[] memory values = new bytes[](1);
+        keys[0] = KEY_ADDR;
+        values[0] = abi.encode(bob);
+
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.writeBatch(node, keys, values);
+    }
+
+    function test_readBatch() public {
+        bytes32[] memory keys = new bytes32[](2);
+        bytes[] memory values = new bytes[](2);
+        keys[0] = KEY_ADDR;
+        keys[1] = KEY_TEXT;
+        values[0] = abi.encode(alice);
+        values[1] = abi.encodePacked("gm");
+
+        vm.prank(alice);
+        resolver.writeBatch(node, keys, values);
+
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results[0], abi.encode(alice));
+        assertEq(results[1], abi.encodePacked("gm"));
+    }
+
+    function test_deleteRecord() public {
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(alice));
+
+        vm.prank(alice);
+        resolver.deleteRecord(node, KEY_ADDR);
+        assertEq(resolver.records(node, KEY_ADDR), "");
+    }
+
+    function test_deleteRecord_revert_unauthorized() public {
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.deleteRecord(node, KEY_ADDR);
+    }
+
+    function test_deleteBatch() public {
+        bytes32[] memory keys = new bytes32[](2);
+        bytes[] memory values = new bytes[](2);
+        keys[0] = KEY_ADDR;
+        keys[1] = KEY_TEXT;
+        values[0] = abi.encode(alice);
+        values[1] = abi.encodePacked("gm");
+
+        vm.prank(alice);
+        resolver.writeBatch(node, keys, values);
+
+        vm.prank(alice);
+        resolver.deleteBatch(node, keys);
+
+        assertEq(resolver.records(node, KEY_ADDR), "");
+        assertEq(resolver.records(node, KEY_TEXT), "");
+    }
+
+    function test_deleteBatch_revert_unauthorized() public {
+        bytes32[] memory keys = new bytes32[](2);
+        bytes[] memory values = new bytes[](2);
+        keys[0] = KEY_ADDR;
+        keys[1] = KEY_TEXT;
+        values[0] = abi.encode(alice);
+        values[1] = abi.encodePacked("gm");
+
+        vm.prank(alice);
+        resolver.writeBatch(node, keys, values);
+
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.deleteBatch(node, keys);
+    }
+
+    function test_resolve_ensip10() public {
+        vm.prank(alice);
+        resolver.write(node, keccak256(abi.encodeWithSignature("addr(bytes32)", node)), abi.encode(alice));
+
+        bytes memory result = resolver.resolve("", abi.encodeWithSignature("addr(bytes32)", node));
+        assertEq(result, abi.encode(alice));
+    }
+
+    function test_resolve_multicall() public {
+        bytes memory request1 = abi.encodeWithSignature("addr(bytes32)", node);
+        bytes memory request2 = abi.encodeWithSignature("text(bytes32,string)", node, "email");
+
+        vm.prank(alice);
+        resolver.write(node, keccak256(request1), abi.encode(alice));
+        vm.prank(alice);
+        resolver.write(node, keccak256(request2), abi.encodePacked("alice@example.com"));
+
+        bytes[] memory requests = new bytes[](2);
+        requests[0] = request1;
+        requests[1] = request2;
+
+        bytes memory result = resolver.resolve("", abi.encodeWithSignature("multicall(bytes[])", requests));
+        bytes[] memory results = abi.decode(result, (bytes[]));
+
+        assertEq(results[0], abi.encode(alice));
+        assertEq(results[1], abi.encodePacked("alice@example.com"));
+    }
+
+    function test_multicall() public {
+        bytes memory request1 = abi.encodeWithSignature("addr(bytes32)", node);
+        bytes memory request2 = abi.encodeWithSignature("text(bytes32,string)", node, "url");
+
+        vm.prank(alice);
+        resolver.write(node, keccak256(request1), abi.encode(alice));
+        vm.prank(alice);
+        resolver.write(node, keccak256(request2), abi.encodePacked("https://alice.example.com"));
+
+        bytes[] memory requests = new bytes[](2);
+        requests[0] = request1;
+        requests[1] = request2;
+
+        bytes[] memory results = resolver.multicall(requests);
+
+        assertEq(results[0], abi.encode(alice));
+        assertEq(results[1], abi.encodePacked("https://alice.example.com"));
+    }
+
+    function test_fallback() public {
+        bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
+
+        vm.prank(alice);
+        resolver.write(node, keccak256(request), abi.encode(alice));
+
+        (bool success, bytes memory result) = address(resolver).staticcall(request);
+        assertTrue(success);
+        assertEq(result, abi.encode(alice));
+    }
+
+    function test_libzip_cdDecompress() public {
+        bytes memory original = abi.encodePacked("hello world");
+        bytes memory compressed = abi.encodePacked(CD_DECOMPRESS_SELECTOR, LibZip.cdCompress(original));
+
+        vm.prank(alice);
+        resolver.write(node, KEY_TEXT, compressed);
+
+        assertEq(resolver.records(node, KEY_TEXT), compressed);
+
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = KEY_TEXT;
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results[0], original);
+    }
+
+    function test_libzip_flzDecompress() public {
+        bytes memory original = abi.encodePacked("hello world");
+        bytes memory compressed = abi.encodePacked(FLZ_DECOMPRESS_SELECTOR, LibZip.flzCompress(original));
+
+        vm.prank(alice);
+        resolver.write(node, KEY_TEXT, compressed);
+
+        assertEq(resolver.records(node, KEY_TEXT), compressed);
+
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = KEY_TEXT;
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results[0], original);
+    }
+
+    function test_rawDataPassthrough() public {
+        bytes memory raw = abi.encodePacked(bytes4(0xdeadbeef), "not compressed");
+        vm.prank(alice);
+        resolver.write(node, KEY_TEXT, raw);
+        assertEq(resolver.records(node, KEY_TEXT), raw);
+
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = KEY_TEXT;
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results[0], raw);
+    }
+
+    function test_registryIsApprovedForAll() public {
+        vm.prank(alice);
+        registry.setApprovalForAll(bob, true);
+
+        vm.prank(bob);
+        resolver.write(node, KEY_ADDR, abi.encode(bob));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(bob));
+    }
+
+    function test_contractOwnerFallback() public {
+        SimpleContract ownedContract = new SimpleContract(alice);
+
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        vm.prank(alice);
+        registry.transferFrom(alice, address(ownedContract), tokenId);
+
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(alice));
+
+        vm.prank(bob);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, KEY_ADDR, abi.encode(bob));
+    }
+
+    function test_overwrite() public {
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(alice));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(alice));
+
+        vm.prank(alice);
+        resolver.write(node, KEY_ADDR, abi.encode(bob));
+        assertEq(resolver.records(node, KEY_ADDR), abi.encode(bob));
+    }
+
+    function test_worksWithAnyNamehash() public {
+        bytes32 arbitraryNode = keccak256(abi.encodePacked("example.eth"));
+        assertEq(arbitraryNode, keccak256(abi.encodePacked("example.eth")));
+    }
+}
+
+contract SimpleContract {
+    address public owner;
+
+    constructor(address owner_) {
+        owner = owner_;
+    }
+}

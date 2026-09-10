@@ -2,6 +2,8 @@ cache/
 .env
 */.DS_store
 .DS_store
+.DS_Store
+**/.DS_Store
 broadcast/
 scratch/
 out/

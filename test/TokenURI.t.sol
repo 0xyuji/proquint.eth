@@ -2,10 +2,10 @@
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {TokenURI} from "src/TokenURI.sol";
-import {LibProquint} from "src/LibProquint.sol";
+import {TokenURI} from "src/utils/TokenURI.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
 import {LibString} from "solady/utils/LibString.sol";
-import {Blockies} from "src/Blockies.sol";
+import {Blockies} from "src/utils/Blockies.sol";
 import {Base64} from "solady/utils/Base64.sol";
 
 contract TokenURITest is Test {

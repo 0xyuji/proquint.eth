@@ -55,13 +55,13 @@ contract TokenURI {
         string memory attributes = string.concat(
             '{"trait_type":"Name","value":"',
             fullName,
-            '"},{"trait_type":"Length","value":"11"},{"trait_type":"Bytes4","value":"',
+            '"},{"trait_type":"ID","value":"',
             hexId,
             '"},{"trait_type":"Symmetric","value":"',
             LibProquint.isTwin(ID) ? "true" : "false",
-            '"},{"trait_type":"P1","value":"',
+            '"},{"trait_type":"First Name","value":"',
             p1,
-            '"},{"trait_type":"P2","value":"',
+            '"},{"trait_type":"Last Name","value":"',
             p2,
             '"}'
         );

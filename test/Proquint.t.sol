@@ -2,11 +2,12 @@
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {Proquint} from "src/Proquint.sol";
-import {ProquintInbox} from "src/Inbox.sol";
-import {Core} from "src/Core.sol";
-import {LibProquint} from "src/LibProquint.sol";
-import {TokenURI} from "src/TokenURI.sol";
+import {Registry} from "src/Registry.sol";
+import {Inbox721} from "src/Inbox721.sol";
+import {Registrar} from "src/Registrar.sol";
+import {UniversalResolver} from "src/Resolver.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
+import {TokenURI} from "src/utils/TokenURI.sol";
 import {IERC721Receiver} from "src/IProquint.sol";
 
 /// @dev ERC721 receiver that accepts tokens.
@@ -18,12 +19,26 @@ contract ERC721Acceptor is IERC721Receiver {
 
 /// @dev ERC721 receiver that rejects tokens.
 contract ERC721Rejector {
-    // No onERC721Received — will revert
+// No onERC721Received — will revert
+}
 
+/// @dev Disambiguates the overloaded setResolver(bytes4,...) from setResolver(bytes32,...).
+interface IRegistryById {
+    function setResolver(bytes4 id, address newResolver) external;
+}
+
+contract BatchTransferCaller {
+    function transferTwo(Registry registry, address from, address to, uint256 first, uint256 second) external {
+        registry.transferFrom(from, to, first);
+        registry.transferFrom(from, to, second);
     }
+}
 
 contract ProquintTest is Test {
-    Proquint public nft;
+    Registry public registry;
+    Registrar public registrar;
+    UniversalResolver public resolver;
+
     address public deployer = makeAddr("deployer");
     address public alice = makeAddr("alice");
     address public bob = makeAddr("bob");
@@ -32,22 +47,31 @@ contract ProquintTest is Test {
     // Test proquint: 0x00010002 (already normalized: 0x0001 < 0x0002)
     bytes4 constant TEST_ID = bytes4(0x00010002);
     bytes27 constant TEST_SECRET = bytes27(uint216(42));
+    bytes4 constant CONTROL_ID = bytes4(0xffffffff);
 
-    // ── Constants mirrored from Core.sol ──
+    // ── Constants mirrored from Registrar/Inbox721 ──
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
     uint256 constant MAX_COMMITMENT_AGE = 25 minutes;
-    uint256 constant PRICE_PER_YEAR = 0.00036 ether;
+    uint256 constant PRICE_PER_YEAR = 0.00024 ether;
+    uint256 constant PRICE_PER_MONTH = 0.00002 ether;
     uint256 constant TWIN_MULTIPLIER = 5;
     uint64 constant GRACE_PERIOD = 300 days;
-    uint64 constant GRACE_PLUS_PREMIUM = 365 days;
+    uint64 constant PREMIUM_PERIOD = 65 days;
     uint64 constant ANYONE_PERIOD = 7 days;
     uint64 constant TRANSFER_PENALTY = 7 days;
     uint256 constant REGISTRATION_PERIOD = 365 days;
+    uint256 constant MONTH_DURATION = REGISTRATION_PERIOD / 12;
 
     function setUp() public {
-        // Warp to a realistic timestamp so block.timestamp > GRACE_PLUS_PREMIUM (365 days)
+        // Warp to a realistic timestamp so block.timestamp > registration periods
         vm.warp(1_700_000_000);
-        nft = new Proquint(deployer);
+        registry = new Registry(deployer);
+        registrar = new Registrar(deployer, address(registry));
+        resolver = new UniversalResolver(address(registry));
+        vm.startPrank(deployer);
+        registry.setRegistrar(address(registrar));
+        registry.setDefaultResolver(address(resolver));
+        vm.stopPrank();
         vm.deal(alice, 100 ether);
         vm.deal(bob, 100 ether);
         vm.deal(carol, 100 ether);
@@ -60,21 +84,34 @@ contract ProquintTest is Test {
         return bytes32(abi.encodePacked(yrs, id, secret));
     }
 
-    /// @dev Full commit-reveal-register flow, returns tokenId.
+    /// @dev Full commit-reveal-register flow (primary), returns tokenId.
     function _commitAndRegister(address user, bytes4 id, uint8 yrs, bytes27 secret) internal returns (uint256 tokenId) {
         bytes4 ID = LibProquint.normalize(id);
         bytes32 input = _makeInput(yrs, ID, secret);
-        bytes32 commitment = nft.makeCommitment(ID, secret, user);
+        bytes32 commitment = registrar.makeCommitment(ID, secret, user);
 
         vm.prank(user);
-        nft.commit(commitment);
+        registrar.commit(commitment);
 
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         uint256 fee = _estimateFee(yrs, ID);
         vm.prank(user);
-        nft.register{value: fee + 0.1 ether}(input);
+        registrar.register{value: fee + 0.1 ether}(input);
         tokenId = uint256(uint32(ID));
+    }
+
+    /// @dev Commit-reveal-register into `receiver`'s inbox, paid by `sender`.
+    function _registerToInbox(address sender, address receiver, bytes4 id, bytes27 secret) internal {
+        bytes4 ID = LibProquint.normalize(id);
+        bytes32 input = _makeInput(1, ID, secret);
+        bytes32 commitment = registrar.makeCommitment(ID, secret, receiver);
+        vm.prank(sender);
+        registrar.commit(commitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        uint256 fee = _estimateFee(1, ID);
+        vm.prank(sender);
+        registrar.registerInbox{value: fee + 0.1 ether}(input, receiver);
     }
 
     function _estimateFee(uint8 yrs, bytes4 id) internal pure returns (uint256) {
@@ -83,30 +120,82 @@ contract ProquintTest is Test {
         return fee;
     }
 
+    /// @dev Call owner(bytes32) explicitly to avoid overload ambiguity.
+    function _ownerByNode(bytes32 node) internal view returns (address) {
+        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("owner(bytes32)", node));
+        require(ok);
+        return abi.decode(ret, (address));
+    }
+
+    /// @dev Call owner(bytes4) explicitly to avoid overload ambiguity.
+    function _ownerById(bytes4 id) internal view returns (address) {
+        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("owner(bytes4)", id));
+        require(ok);
+        return abi.decode(ret, (address));
+    }
+
+    /// @dev Call resolver(bytes32) explicitly to avoid overload ambiguity.
+    function _resolverByNode(bytes32 node) internal view returns (address) {
+        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("resolver(bytes32)", node));
+        require(ok);
+        return abi.decode(ret, (address));
+    }
+
+    /// @dev Call resolver(bytes4) explicitly to avoid overload ambiguity.
+    function _resolverById(bytes4 id) internal view returns (address) {
+        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("resolver(bytes4)", id));
+        require(ok);
+        return abi.decode(ret, (address));
+    }
+
     // ════════════════════════════════════════════════════════════════
-    //  ERC173 Ownership
+    //  Deployment / Control Ownership
     // ════════════════════════════════════════════════════════════════
 
-    function test_owner() public view {
-        assertEq(nft.owner(), deployer);
+    function test_reservedIds() public {
+        // NULL_ID is an unowned tombstone: reads as blank, never registerable
+        assertEq(_ownerById(bytes4(0)), address(0));
+        assertEq(registry.expiry(bytes4(0)), type(uint64).max);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.ownerOf(0);
+
+        // CONTROL_ID is the admin NFT held by the control owner
+        assertEq(registry.ownerOf(uint256(uint32(CONTROL_ID))), deployer);
+        assertEq(registry.totalSupply(), 1);
+    }
+
+    function test_reservedIds_cannotRenew() public {
+        // Max-expiry reserved records must revert cleanly, not panic on uint64 overflow.
+        bytes5 controlInput = bytes5(abi.encodePacked(uint8(1), CONTROL_ID));
+        vm.prank(alice);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.renew{value: 1 ether}(controlInput);
+
+        bytes5 nullInput = bytes5(abi.encodePacked(uint8(1), bytes4(0)));
+        vm.prank(alice);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.renew{value: 1 ether}(nullInput);
     }
 
     function test_transferOwnership() public {
         vm.prank(deployer);
-        nft.transferOwnership(alice);
-        assertEq(nft.owner(), alice);
+        registry.transferOwnership(alice);
+        // New control owner can update registrar
+        vm.prank(alice);
+        registry.setRegistrar(bob);
+        assertEq(registry.registrar(), bob);
     }
 
-    function test_transferOwnership_revert_notOwner() public {
+    function test_transferOwnership_revert_notControlOwner() public {
         vm.prank(alice);
-        vm.expectRevert(Core.NotOwner.selector);
-        nft.transferOwnership(bob);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.transferOwnership(bob);
     }
 
     function test_transferOwnership_revert_zeroAddress() public {
         vm.prank(deployer);
-        vm.expectRevert(Proquint.ZeroOwner.selector);
-        nft.transferOwnership(address(0));
+        vm.expectRevert(Inbox721.ZeroAddress.selector);
+        registry.transferOwnership(address(0));
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -114,18 +203,18 @@ contract ProquintTest is Test {
     // ════════════════════════════════════════════════════════════════
 
     function test_name() public view {
-        assertEq(nft.name(), "Proquint Name System");
+        assertEq(registry.name(), "Proquint Name System");
     }
 
     function test_symbol() public view {
-        assertEq(nft.symbol(), "PROQUINT");
+        assertEq(registry.symbol(), "PROQUINT");
     }
 
     function test_supportsInterface() public view {
-        assertTrue(nft.supportsInterface(0x01ffc9a7)); // ERC165
-        assertTrue(nft.supportsInterface(0x80ac58cd)); // ERC721
-        assertTrue(nft.supportsInterface(0x5b5e139f)); // ERC721Metadata
-        assertFalse(nft.supportsInterface(0xdeadbeef));
+        assertTrue(registry.supportsInterface(0x01ffc9a7)); // ERC165
+        assertTrue(registry.supportsInterface(0x80ac58cd)); // ERC721
+        assertTrue(registry.supportsInterface(0x5b5e139f)); // ERC721Metadata
+        assertFalse(registry.supportsInterface(0xdeadbeef));
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -134,266 +223,332 @@ contract ProquintTest is Test {
 
     function test_makeCommitment_deterministic() public view {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 c1 = nft.makeCommitment(ID, TEST_SECRET, alice);
-        bytes32 c2 = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 c1 = registrar.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 c2 = registrar.makeCommitment(ID, TEST_SECRET, alice);
         assertEq(c1, c2);
         assertTrue(c1 != bytes32(0));
     }
 
     function test_makeCommitment_different_recipients() public view {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 c1 = nft.makeCommitment(ID, TEST_SECRET, alice);
-        bytes32 c2 = nft.makeCommitment(ID, TEST_SECRET, bob);
+        bytes32 c1 = registrar.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 c2 = registrar.makeCommitment(ID, TEST_SECRET, bob);
         assertTrue(c1 != c2);
     }
 
     function test_commit() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
-        assertTrue(nft.commitments(commitment) != 0);
+        registrar.commit(commitment);
+        assertTrue(registrar.commitments(commitment) != 0);
     }
 
     function test_commit_revert_duplicate_fresh() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         // Immediate re-commit should fail (not expired yet)
         vm.prank(alice);
-        vm.expectRevert(Proquint.CommitmentExists.selector);
-        nft.commit(commitment);
+        vm.expectRevert(Registrar.CommitmentExists.selector);
+        registrar.commit(commitment);
     }
 
     function test_commit_allows_reuse_after_expiry() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
         // Should succeed now
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  Register
+    //  Register (primary)
     // ════════════════════════════════════════════════════════════════
 
     function test_register() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        assertEq(nft.ownerOf(tokenId), alice);
-        assertEq(nft.balanceOf(alice), 1);
-        assertEq(nft.totalSupply(), 1);
-        assertTrue(nft.primaryName(alice) != bytes4(0));
+        assertEq(registry.ownerOf(tokenId), alice);
+        assertEq(registry.balanceOf(alice), 1);
+        assertEq(registry.totalSupply(), 2); // control token + 1
+        assertEq(registry.primaryName(alice), LibProquint.normalize(TEST_ID));
     }
 
     function test_register_revert_tooNew() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         // Don't wait — try immediately
         vm.prank(alice);
-        vm.expectRevert(Core.CommitmentTooNew.selector);
-        nft.register{value: 1 ether}(input);
+        vm.expectRevert(Registrar.CommitmentTooNew.selector);
+        registrar.register{value: 1 ether}(input);
     }
 
     function test_register_revert_tooOld() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
         vm.prank(alice);
-        vm.expectRevert(Core.CommitmentTooOld.selector);
-        nft.register{value: 1 ether}(input);
+        vm.expectRevert(Registrar.CommitmentTooOld.selector);
+        registrar.register{value: 1 ether}(input);
     }
 
     function test_register_revert_insufficientFee() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
-        vm.expectRevert(Proquint.InsufficientFee.selector);
-        nft.register{value: 0}(input);
+        vm.expectRevert(Registrar.InsufficientPayment.selector);
+        registrar.register{value: 0}(input);
     }
 
     function test_register_revert_alreadyHasPrimary() public {
         // Register first proquint
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         // Try to register another — alice already has a primary
-        bytes4 id2 = bytes4(0x00030004);
-        bytes4 ID2 = LibProquint.normalize(id2);
-        bytes32 input2 = _makeInput(1, ID2, bytes27(uint216(99)));
-        bytes32 commitment2 = nft.makeCommitment(ID2, bytes27(uint216(99)), alice);
+        bytes4 ID2 = LibProquint.normalize(bytes4(0x00030004));
+        bytes27 secret2 = bytes27(uint216(99));
+        bytes32 input2 = _makeInput(1, ID2, secret2);
+        bytes32 commitment2 = registrar.makeCommitment(ID2, secret2, alice);
         vm.prank(alice);
-        nft.commit(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
-        vm.expectRevert(Core.HasPrimary.selector);
-        nft.register{value: 1 ether}(input2);
+        vm.expectRevert(Inbox721.HasPrimary.selector);
+        registrar.register{value: 1 ether}(input2);
     }
 
-    function test_register_invalidYears_zero() public {
+    function test_register_revert_invalidYears_zero() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(0, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
-        vm.expectRevert();
-        nft.register{value: 1 ether}(input);
+        vm.expectRevert(Registrar.InvalidYears.selector);
+        registrar.register{value: 1 ether}(input);
     }
 
-    function test_register_reRegistration_refundsOldOwner() public {
+    function test_register_revert_nullId() public {
+        bytes32 input = _makeInput(1, bytes4(0), TEST_SECRET);
+        bytes32 commitment = registrar.makeCommitment(bytes4(0), TEST_SECRET, alice);
+        vm.prank(alice);
+        registrar.commit(commitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.register{value: 1 ether}(input);
+    }
+
+    function test_register_reRegistration_afterFullExpiry() public {
         // Alice registers, let it fully expire (past grace + premium)
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
-        vm.warp(exp + GRACE_PLUS_PREMIUM + 1);
+        uint64 exp = registry.expiry(ID);
+        vm.warp(exp + GRACE_PERIOD + PREMIUM_PERIOD + 1);
 
         // Bob re-registers the same name
-        uint256 aliceBalBefore = alice.balance;
         bytes27 secret2 = bytes27(uint216(88));
         bytes32 input2 = _makeInput(1, ID, secret2);
-        bytes32 commitment2 = nft.makeCommitment(ID, secret2, bob);
+        bytes32 commitment2 = registrar.makeCommitment(ID, secret2, bob);
         vm.prank(bob);
-        nft.commit(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         uint256 fee = _estimateFee(1, ID);
         vm.prank(bob);
-        nft.register{value: fee + 1 ether}(input2);
+        registrar.register{value: fee + 1 ether}(input2);
 
         assertEq(_ownerById(ID), bob);
-        // Alice should have received a refund (may be 0 since fully expired)
-        assertTrue(alice.balance >= aliceBalBefore, "old owner should not lose ETH");
+        assertEq(registry.primaryName(bob), ID);
+        assertEq(registry.primaryName(alice), bytes4(0), "old owner primary should be cleared");
     }
 
     function test_register_refunds_excess() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
+        uint256 fee = _estimateFee(1, ID);
         uint256 balBefore = alice.balance;
         vm.prank(alice);
-        nft.register{value: 10 ether}(input);
-        // Should get most of the excess back
-        assertTrue(alice.balance > balBefore - 1 ether, "should refund excess");
+        registrar.register{value: 10 ether}(input);
+        assertEq(alice.balance, balBefore - fee, "should refund excess");
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  RegisterTo (inbox)
+    //  RegisterInbox
     // ════════════════════════════════════════════════════════════════
 
-    function test_registerTo() public {
+    function test_registerInbox() public {
+        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, bob);
-        vm.prank(alice);
-        nft.commit(commitment);
-        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
-
-        uint256 fee = _estimateFee(1, ID);
-        vm.prank(alice);
-        nft.registerTo{value: fee + 0.1 ether}(input, bob);
         uint256 tokenId = uint256(uint32(ID));
 
-        assertEq(nft.ownerOf(tokenId), bob);
-        assertTrue(nft.inboxExpiry(ID) != 0, "should be in inbox");
-        assertEq(nft.inboxCount(bob), 1);
-        assertEq(nft.totalInbox(), 1);
+        assertEq(registry.ownerOf(tokenId), bob);
+        assertTrue(registry.inboxExpiry(ID) != 0, "should be in inbox");
+        assertEq(registry.inboxCount(bob), 1);
+        assertEq(registry.totalInbox(), 1);
         // Primary should NOT be set yet (still in inbox)
-        assertEq(nft.primaryName(bob), bytes4(0));
+        assertEq(registry.primaryName(bob), bytes4(0));
     }
 
-    function test_registerTo_revert_zeroAddress() public {
+    function test_registerInbox_revert_zeroAddress() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
-        bytes32 commitment = nft.makeCommitment(ID, TEST_SECRET, address(0));
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, address(0));
         vm.prank(alice);
-        nft.commit(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
-        vm.expectRevert(Proquint.ZeroTo.selector);
-        nft.registerTo{value: 1 ether}(input, address(0));
+        vm.expectRevert(Registrar.ZeroAddress.selector);
+        registrar.registerInbox{value: 1 ether}(input, address(0));
+    }
+
+    function test_registerInbox_revert_inboxFull() public {
+        // Fill bob's inbox to MAX_INBOX_COUNT (45).
+        // NOTE: track time in a local instead of reading block.timestamp in the loop —
+        // the via_ir optimizer hoists TIMESTAMP reads out of loops, freezing vm.warp targets.
+        uint256 t = block.timestamp;
+        for (uint256 i = 0; i < 45; i++) {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            bytes4 ID = LibProquint.normalize(bytes4(uint32(0x00010002 + i * 0x00020002)));
+            bytes27 secret = bytes27(uint216(1000 + i));
+            bytes32 input = _makeInput(1, ID, secret);
+            bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
+            vm.prank(alice);
+            registrar.commit(commitment);
+            unchecked {
+                t += MIN_COMMITMENT_AGE + 1;
+            }
+            vm.warp(t);
+            vm.prank(alice);
+            registrar.registerInbox{value: 1 ether}(input, bob);
+        }
+        assertEq(registry.inboxCount(bob), 45);
+
+        // 46th should revert
+        bytes4 ID = LibProquint.normalize(bytes4(0x0fff0ffe));
+        bytes32 input = _makeInput(1, ID, bytes27(uint216(9999)));
+        bytes32 commitment = registrar.makeCommitment(ID, bytes27(uint216(9999)), bob);
+        vm.prank(alice);
+        registrar.commit(commitment);
+        unchecked {
+            t += MIN_COMMITMENT_AGE + 1;
+        }
+        vm.warp(t);
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.InboxFull.selector);
+        registrar.registerInbox{value: 1 ether}(input, bob);
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  Inbox: accept / reject / burnExpired
+    //  Inbox: claim / reject / clean
     // ════════════════════════════════════════════════════════════════
 
-    function _registerToInbox(address sender, address receiver, bytes4 id, bytes27 secret) internal {
-        bytes4 ID = LibProquint.normalize(id);
-        bytes32 input = _makeInput(1, ID, secret);
-        bytes32 commitment = nft.makeCommitment(ID, secret, receiver);
-        vm.prank(sender);
-        nft.commit(commitment);
-        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
-        uint256 fee = _estimateFee(1, ID);
-        vm.prank(sender);
-        nft.registerTo{value: fee + 0.1 ether}(input, receiver);
-    }
-
-    function test_acceptInbox() public {
+    function test_claimInbox() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
         vm.prank(bob);
-        nft.acceptInbox(ID);
+        registry.claimInbox(ID);
 
-        assertEq(nft.inboxExpiry(ID), 0, "inbox should be cleared");
-        assertEq(nft.inboxCount(bob), 0);
-        assertEq(nft.totalInbox(), 0);
-        assertTrue(nft.primaryName(bob) != bytes4(0), "primary should be set");
+        assertEq(registry.inboxExpiry(ID), 0, "inbox should be cleared");
+        assertEq(registry.inboxCount(bob), 0);
+        assertEq(registry.totalInbox(), 0);
+        assertEq(registry.primaryName(bob), ID, "primary should be set");
     }
 
-    function test_acceptInbox_revert_alreadyHasPrimary() public {
+    function test_claimInbox_revert_alreadyHasPrimary() public {
         // Give bob a primary first
-        bytes4 id2 = bytes4(0x00050006);
-        _commitAndRegister(bob, id2, 1, bytes27(uint216(55)));
-        assertTrue(nft.primaryName(bob) != bytes4(0));
+        _commitAndRegister(bob, bytes4(0x00050006), 1, bytes27(uint216(55)));
+        assertTrue(registry.primaryName(bob) != bytes4(0));
 
         // Now send TEST_ID to bob's inbox
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
-        // Bob can't accept — already has primary
+        // Bob can't claim — already has primary
         vm.prank(bob);
-        vm.expectRevert(Core.HasPrimary.selector);
-        nft.acceptInbox(ID);
+        vm.expectRevert(Inbox721.HasPrimary.selector);
+        registry.claimInbox(ID);
     }
 
-    function test_acceptInbox_revert_notReceiver() public {
+    function test_claimInbox_revert_notReceiver() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
-        vm.prank(carol); // not bob, and not past expiry
-        vm.expectRevert();
-        nft.acceptInbox(ID);
+        vm.prank(carol);
+        vm.expectRevert(Inbox721.NotReceiver.selector);
+        registry.claimInbox(ID);
     }
 
-    function test_acceptInbox_anyoneAfterExpiry() public {
+    function test_claimInbox_revert_pastInboxExpiry() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 ie = nft.inboxExpiry(ID);
+        uint64 ie = registry.inboxExpiry(ID);
 
-        // Warp past inbox expiry but within ANYONE_PERIOD
         vm.warp(ie + 1);
-        vm.prank(carol); // anyone can accept on behalf
-        nft.acceptInboxOnBehalf(ID);
-        assertTrue(nft.primaryName(bob) != bytes4(0));
+        vm.prank(bob);
+        vm.expectRevert(Inbox721.InboxExpired.selector);
+        registry.claimInbox(ID);
+    }
+
+    function test_claimInbox_revert_notInInbox() public {
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.InboxExpired.selector);
+        registry.claimInbox(TEST_ID);
+    }
+
+    function test_claimInboxAsPrimary_swap() public {
+        // Bob has a primary
+        uint256 primaryTokenId = _commitAndRegister(bob, bytes4(0x00050006), 1, bytes27(uint216(55)));
+        bytes4 primaryId = LibProquint.normalize(bytes4(0x00050006));
+        assertEq(registry.primaryName(bob), primaryId);
+
+        // Send TEST_ID to bob's inbox
+        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+
+        uint64 primaryExpiryBefore = registry.expiry(primaryId);
+        uint8 inboxCountBefore = registry.inboxCount(bob);
+
+        // Swap: inbox name becomes primary, old primary goes to inbox with penalty
+        vm.prank(bob);
+        registry.claimInboxAsPrimary(ID);
+
+        assertEq(registry.primaryName(bob), ID, "inbox name should be primary");
+        assertEq(registry.inboxExpiry(ID), 0, "new primary should not be in inbox");
+        assertTrue(registry.inboxExpiry(primaryId) != 0, "old primary should be in inbox");
+        assertEq(registry.expiry(primaryId), primaryExpiryBefore - TRANSFER_PENALTY, "penalty not applied");
+        assertEq(registry.inboxCount(bob), inboxCountBefore, "inbox count should be unchanged by swap");
+        assertEq(registry.ownerOf(primaryTokenId), bob);
+    }
+
+    function test_claimInboxAsPrimary_revert_noPrimary() public {
+        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+
+        // Bob has an inbox item but no primary to swap with
+        vm.prank(bob);
+        vm.expectRevert(Inbox721.NotPrimary.selector);
+        registry.claimInboxAsPrimary(ID);
     }
 
     function test_rejectInbox() public {
@@ -402,27 +557,15 @@ contract ProquintTest is Test {
 
         uint256 balBefore = bob.balance;
         vm.prank(bob);
-        nft.rejectInbox(ID);
+        registrar.rejectInbox(ID);
 
-        assertEq(nft.inboxExpiry(ID), 0);
-        assertEq(nft.inboxCount(bob), 0);
+        assertEq(registry.inboxExpiry(ID), 0);
+        assertEq(registry.inboxCount(bob), 0);
         // Token should be burned
-        vm.expectRevert(Proquint.NotMinted.selector);
-        nft.ownerOf(uint256(uint32(ID)));
-        // Bob should have received a refund
-        assertTrue(bob.balance >= balBefore, "should get refund");
-    }
-
-    function test_acceptInbox_revert_pastAnyonePeriod() public {
-        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 ie = nft.inboxExpiry(ID);
-
-        // Warp past inbox expiry + ANYONE_PERIOD
-        vm.warp(ie + ANYONE_PERIOD + 1);
-        vm.prank(carol);
-        vm.expectRevert();
-        nft.acceptInbox(ID);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.ownerOf(uint256(uint32(ID)));
+        // Bob should have received a refund (12 whole months remaining)
+        assertEq(bob.balance - balBefore, 12 * PRICE_PER_MONTH, "refund mismatch");
     }
 
     function test_rejectInbox_revert_notReceiver() public {
@@ -430,236 +573,170 @@ contract ProquintTest is Test {
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
         vm.prank(carol);
-        vm.expectRevert();
-        nft.rejectInbox(ID);
+        vm.expectRevert(Inbox721.NotOwner.selector);
+        registrar.rejectInbox(ID);
     }
 
-    function test_rejectInbox_revert_afterExpiry() public {
+    function test_rejectInbox_revert_afterInboxExpiry() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 ie = nft.inboxExpiry(ID);
+        uint64 ie = registry.inboxExpiry(ID);
 
-        // Warp past inbox expiry
         vm.warp(ie + 1);
         vm.prank(bob);
-        vm.expectRevert();
-        nft.rejectInbox(ID);
+        vm.expectRevert(Inbox721.InboxExpired.selector);
+        registrar.rejectInbox(ID);
+    }
+
+    function test_rejectInbox_revert_notInInbox() public {
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registrar.rejectInbox(TEST_ID);
     }
 
     function test_cleanInbox() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 ie = nft.inboxExpiry(ID);
+        uint64 ie = registry.inboxExpiry(ID);
 
         vm.warp(ie + ANYONE_PERIOD + 1);
 
         vm.prank(carol);
-        nft.cleanInbox(ID);
+        registrar.cleanInbox(ID);
 
-        assertEq(nft.inboxExpiry(ID), 0);
-        vm.expectRevert(Proquint.NotMinted.selector);
-        nft.ownerOf(uint256(uint32(ID)));
+        assertEq(registry.inboxExpiry(ID), 0);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.ownerOf(uint256(uint32(ID)));
     }
 
     function test_cleanInbox_revert_tooEarly() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
-        // Don't warp far enough
         vm.prank(carol);
-        vm.expectRevert();
-        nft.cleanInbox(ID);
+        vm.expectRevert(Registrar.InboxNotExpired.selector);
+        registrar.cleanInbox(ID);
     }
 
-    function test_cleanInbox_expiredName_zeroRefund() public {
+    function test_cleanInbox_expiredName_cleanerReward() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
-        
-        // Warp past name expiry but still in cleanable window
+        uint64 exp = registry.expiry(ID);
+
+        // Warp past name expiry — zero refund, cleaner still gets the base reward
         vm.warp(exp + 1 days);
-        
+
         uint256 carolBefore = carol.balance;
         vm.prank(carol);
-        nft.cleanInbox(ID);
-        
-        // Carol gets 1 month fee reward (zero refund case)
-        assertEq(carol.balance - carolBefore, 0.00003 ether);
+        registrar.cleanInbox(ID);
+
+        assertEq(carol.balance - carolBefore, PRICE_PER_MONTH, "cleaner reward mismatch");
     }
 
-    function test_cleanInbox_oneMonthRemaining() public {
+    function test_cleanInbox_largeRefund_split() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 ie = nft.inboxExpiry(ID);
-        
-        // Wait for inbox to be cleanable
-        vm.warp(ie + ANYONE_PERIOD + 1);
-        
-        // Now warp to ~1 month before name expiry
-        uint64 exp = nft.expiry(ID);
-        if (block.timestamp < exp - 29 days) {
-            vm.warp(exp - 29 days);
-        }
-        
-        uint256 carolBefore = carol.balance;
-        vm.prank(carol);
-        nft.cleanInbox(ID);
-        
-        // <=1 month: 100% to caller (no split)
-        assertGt(carol.balance - carolBefore, 0);
-    }
+        uint64 ie = registry.inboxExpiry(ID);
 
-    function test_cleanInbox_twoMonthsRemaining_split() public {
-        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
-        
-        // Warp to 2 months before expiry (>1 month = split)
-        vm.warp(exp - 60 days);
-        
-        uint64 ie = nft.inboxExpiry(ID);
+        // Clean as soon as cleanable: ~10 whole months of refund remain
         vm.warp(ie + ANYONE_PERIOD + 1);
-        
+
         uint256 bobBefore = bob.balance;
         uint256 carolBefore = carol.balance;
         vm.prank(carol);
-        nft.cleanInbox(ID);
-        
-        // >1 month: 50/50 split
+        registrar.cleanInbox(ID);
+
+        // Refund > 2x cleaner reward → 50/50 split
         uint256 bobGain = bob.balance - bobBefore;
         uint256 carolGain = carol.balance - carolBefore;
-        assertEq(bobGain, carolGain);
-        assertGt(bobGain, 0);
+        assertGt(bobGain, 2 * PRICE_PER_MONTH);
+        assertEq(bobGain, carolGain, "refund should be split 50/50");
     }
 
-    function test_batchCleanInbox_zeroRefund() public {
-        // Register 2 names that will have zero refund
-        bytes4 id1 = bytes4(0x00010002);
-        bytes4 id2 = bytes4(0x00030004);
-        
-        _registerToInbox(alice, bob, id1, TEST_SECRET);
-        vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
-        _registerToInbox(alice, bob, id2, bytes27(uint216(43)));
-        
-        bytes4 ID1 = LibProquint.normalize(id1);
-        bytes4 ID2 = LibProquint.normalize(id2);
-        
-        // Warp past expiry for zero refund
-        uint64 exp1 = nft.expiry(ID1);
-        vm.warp(exp1 + 1 days);
-        
-        uint64 ie1 = nft.inboxExpiry(ID1);
-        vm.warp(ie1 + ANYONE_PERIOD + 1);
-        
-        bytes memory input = abi.encodePacked(id1, id2);
-        
-        vm.prank(carol);
-        nft.batchCleanInbox(input);
-        
-        assertEq(nft.inboxExpiry(ID1), 0);
-        assertEq(nft.inboxExpiry(ID2), 0);
-    }
-
-    function test_batchCleanInbox_oneMonthRemaining() public {
-        bytes4 id1 = bytes4(0x00010002);
-        _registerToInbox(alice, bob, id1, TEST_SECRET);
-        bytes4 ID1 = LibProquint.normalize(id1);
-        
-        uint64 exp = nft.expiry(ID1);
-        vm.warp(exp - 29 days);
-        
-        uint64 ie = nft.inboxExpiry(ID1);
-        vm.warp(ie + ANYONE_PERIOD + 1);
-        
-        bytes memory input = abi.encodePacked(id1);
-        
-        vm.prank(carol);
-        nft.batchCleanInbox(input);
-        
-        assertEq(nft.inboxExpiry(ID1), 0);
-    }
-
-    function test_acceptInbox_revert_notInInbox() public {
-        vm.prank(alice);
-        vm.expectRevert();
-        nft.acceptInbox(TEST_ID);
-    }
-
-    function test_rejectInbox_revert_notInInbox() public {
-        vm.prank(alice);
-        vm.expectRevert();
-        nft.rejectInbox(TEST_ID);
-    }
-
-    function test_shelve_revert_expired() public {
-        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+    function test_cleanInbox_smallRefund_cleanerOnly() public {
+        _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        
-        // Warp past expiry
-        uint64 exp = nft.expiry(ID);
-        vm.warp(exp + 1);
-        
-        vm.prank(alice);
-        vm.expectRevert();
-        nft.shelve(ID);
-    }
+        uint64 exp = registry.expiry(ID);
 
+        // Warp to ~1 month before name expiry: refund <= 2x cleaner reward
+        vm.warp(exp - MONTH_DURATION - 1 days);
+
+        uint256 bobBefore = bob.balance;
+        uint256 carolBefore = carol.balance;
+        vm.prank(carol);
+        registrar.cleanInbox(ID);
+
+        assertEq(bob.balance, bobBefore, "receiver gets nothing on small refund");
+        assertEq(carol.balance - carolBefore, PRICE_PER_MONTH, "cleaner gets base reward");
+    }
 
     // ════════════════════════════════════════════════════════════════
     //  Shelve (primary → inbox)
     // ════════════════════════════════════════════════════════════════
 
-    function test_shelve() public {
+    function test_moveToInbox() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        assertTrue(nft.primaryName(alice) != bytes4(0), "should have primary");
+        assertEq(registry.primaryName(alice), ID);
 
-        uint64 expiryBefore = nft.expiry(ID);
+        uint64 expiryBefore = registry.expiry(ID);
 
         vm.prank(alice);
-        nft.shelve(ID);
+        registry.moveToInbox(ID);
 
-        assertEq(nft.primaryName(alice), bytes4(0), "primary should be cleared");
-        assertTrue(nft.inboxExpiry(ID) != 0, "should be in inbox");
-        assertEq(nft.inboxCount(alice), 1);
-        assertEq(nft.totalInbox(), 1);
-        assertEq(nft.expiry(ID), expiryBefore - TRANSFER_PENALTY, "exact penalty mismatch");
-        assertEq(nft.ownerOf(uint256(uint32(ID))), alice);
+        assertEq(registry.primaryName(alice), bytes4(0), "primary should be cleared");
+        assertTrue(registry.inboxExpiry(ID) != 0, "should be in inbox");
+        assertEq(registry.inboxCount(alice), 1);
+        assertEq(registry.totalInbox(), 1);
+        assertEq(registry.expiry(ID), expiryBefore - TRANSFER_PENALTY, "exact penalty mismatch");
+        assertEq(registry.ownerOf(uint256(uint32(ID))), alice);
     }
 
-    function test_shelve_revert_notOwner() public {
+    function test_moveToInbox_revert_notOwner() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
         vm.prank(bob);
-        vm.expectRevert(Core.NotOwner.selector);
-        nft.shelve(ID);
+        vm.expectRevert(Inbox721.NotOwner.selector);
+        registry.moveToInbox(ID);
     }
 
-    function test_shelve_revert_alreadyInInbox() public {
+    function test_moveToInbox_revert_alreadyInInbox() public {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
         vm.prank(bob);
-        vm.expectRevert(Core.AlreadyInInbox.selector);
-        nft.shelve(ID);
+        vm.expectRevert(Inbox721.AlreadyInInbox.selector);
+        registry.moveToInbox(ID);
     }
 
-    function test_shelve_then_acceptInbox() public {
+    function test_moveToInbox_revert_expired() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+
+        uint64 exp = registry.expiry(ID);
+        vm.warp(exp + 1);
+
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.Expired.selector);
+        registry.moveToInbox(ID);
+    }
+
+    function test_moveToInbox_then_claimInbox() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
         // Shelve
         vm.prank(alice);
-        nft.shelve(ID);
-        assertEq(nft.primaryName(alice), bytes4(0));
+        registry.moveToInbox(ID);
+        assertEq(registry.primaryName(alice), bytes4(0));
 
-        // Re-accept
+        // Re-claim
         vm.prank(alice);
-        nft.acceptInbox(ID);
-        assertTrue(nft.primaryName(alice) != bytes4(0), "primary should be restored");
-        assertEq(nft.inboxExpiry(ID), 0);
-        assertEq(nft.inboxCount(alice), 0);
+        registry.claimInbox(ID);
+        assertEq(registry.primaryName(alice), ID, "primary should be restored");
+        assertEq(registry.inboxExpiry(ID), 0);
+        assertEq(registry.inboxCount(alice), 0);
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -667,67 +744,85 @@ contract ProquintTest is Test {
     // ════════════════════════════════════════════════════════════════
 
     function test_transferFrom() public {
-        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 expiryBefore = nft.expiry(ID);
-        uint256 tokenId = uint256(uint32(ID));
+        uint64 expiryBefore = registry.expiry(ID);
 
         vm.prank(alice);
-        nft.transferFrom(alice, bob, tokenId);
+        registry.transferFrom(alice, bob, tokenId);
 
-        assertEq(nft.ownerOf(tokenId), bob);
-        assertEq(nft.balanceOf(alice), 0);
-        assertEq(nft.balanceOf(bob), 1);
-        assertTrue(nft.inboxExpiry(ID) != 0, "should be in inbox after transfer");
-        assertEq(nft.expiry(ID), expiryBefore - TRANSFER_PENALTY, "penalty not applied");
-        assertEq(nft.primaryName(alice), bytes4(0), "sender primary should be cleared");
+        assertEq(registry.ownerOf(tokenId), bob);
+        assertEq(registry.balanceOf(alice), 0);
+        assertEq(registry.balanceOf(bob), 1);
+        assertTrue(registry.inboxExpiry(ID) != 0, "should land in inbox after transfer");
+        assertEq(registry.expiry(ID), expiryBefore - TRANSFER_PENALTY, "penalty not applied");
+        assertEq(registry.primaryName(alice), bytes4(0), "sender primary should be cleared");
     }
 
     function test_transferFrom_revert_toZero() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        vm.expectRevert(Proquint.TransferToZeroAddress.selector);
-        nft.transferFrom(alice, address(0), tokenId);
+        vm.expectRevert(Inbox721.ZeroAddress.selector);
+        registry.transferFrom(alice, address(0), tokenId);
     }
 
-    function test_transferFrom_revert_notOwner() public {
+    function test_transferFrom_canBeBatched() public {
+        uint256 first = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.moveToInbox(TEST_ID);
+
+        bytes4 secondId = bytes4(0x00030004);
+        uint256 second = _commitAndRegister(alice, secondId, 1, bytes27(uint216(43)));
+        BatchTransferCaller batcher = new BatchTransferCaller();
+
+        vm.prank(alice);
+        registry.setApprovalForAll(address(batcher), true);
+        batcher.transferTwo(registry, alice, bob, first, second);
+
+        assertEq(registry.ownerOf(first), bob);
+        assertEq(registry.ownerOf(second), bob);
+        assertEq(registry.inboxCount(bob), 2);
+    }
+
+    function test_transferFrom_revert_notApproved() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(bob);
-        vm.expectRevert(Core.Unauthorized.selector);
-        nft.transferFrom(alice, bob, tokenId);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.transferFrom(alice, bob, tokenId);
     }
 
     function test_transferFrom_approved() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        nft.approve(bob, tokenId);
-        assertEq(nft.getApproved(tokenId), bob);
+        registry.approve(bob, tokenId);
+        assertEq(registry.getApproved(tokenId), bob);
 
         vm.prank(bob);
-        nft.transferFrom(alice, carol, tokenId);
-        assertEq(nft.ownerOf(tokenId), carol);
+        registry.transferFrom(alice, carol, tokenId);
+        assertEq(registry.ownerOf(tokenId), carol);
+        assertEq(registry.getApproved(tokenId), address(0), "approval should be cleared");
     }
 
     function test_transferFrom_approvedForAll() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        nft.setApprovalForAll(bob, true);
-        assertTrue(nft.isApprovedForAll(alice, bob));
+        registry.setApprovalForAll(bob, true);
+        assertTrue(registry.isApprovedForAll(alice, bob));
 
         vm.prank(bob);
-        nft.transferFrom(alice, carol, tokenId);
-        assertEq(nft.ownerOf(tokenId), carol);
+        registry.transferFrom(alice, carol, tokenId);
+        assertEq(registry.ownerOf(tokenId), carol);
     }
 
     function test_transferFrom_revert_expired() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
+        uint64 exp = registry.expiry(ID);
         vm.warp(exp + 1);
 
         vm.prank(alice);
-        vm.expectRevert(Core.Expired.selector);
-        nft.transferFrom(alice, bob, tokenId);
+        vm.expectRevert(Inbox721.Expired.selector);
+        registry.transferFrom(alice, bob, tokenId);
     }
 
     function test_transferFrom_inboxToInbox() public {
@@ -735,48 +830,75 @@ contract ProquintTest is Test {
         _registerToInbox(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint256 tokenId = uint256(uint32(ID));
-        
-        uint8 bobInboxBefore = nft.inboxCount(bob);
-        uint8 carolInboxBefore = nft.inboxCount(carol);
-        uint256 totalInboxBefore = nft.totalInbox();
-        
+
+        uint8 bobInboxBefore = registry.inboxCount(bob);
+        uint256 totalInboxBefore = registry.totalInbox();
+
         // Bob can transfer while in inbox → goes to carol's inbox
         vm.prank(bob);
-        nft.transferFrom(bob, carol, tokenId);
-        
-        // Verify ownership transferred
-        assertEq(nft.ownerOf(tokenId), carol);
-        
-        // Verify inbox counts: bob -1, carol +1, total unchanged
-        assertEq(nft.inboxCount(bob), bobInboxBefore - 1);
-        assertEq(nft.inboxCount(carol), carolInboxBefore + 1);
-        assertEq(nft.totalInbox(), totalInboxBefore); // inbox→inbox doesn't change total
-        
-        // Verify still in inbox state (carol's inbox)
-        assertTrue(nft.inboxExpiry(ID) > 0);
+        registry.transferFrom(bob, carol, tokenId);
+
+        assertEq(registry.ownerOf(tokenId), carol);
+        assertEq(registry.inboxCount(bob), bobInboxBefore - 1);
+        assertEq(registry.inboxCount(carol), 1);
+        assertEq(registry.totalInbox(), totalInboxBefore, "inbox-to-inbox doesn't change total");
+        assertTrue(registry.inboxExpiry(ID) > 0);
+    }
+
+    function test_transferFrom_controlToken_movesAdmin() public {
+        // CONTROL_ID is a normal NFT — transferring it transfers admin control
+        vm.prank(deployer);
+        registry.transferFrom(deployer, alice, uint256(uint32(CONTROL_ID)));
+
+        vm.prank(alice);
+        registry.setDefaultResolver(bob);
+        assertEq(registry.defaultResolver(), bob);
+    }
+
+    function test_transferFrom_controlToken_notInbox() public {
+        // CONTROL_ID transfers directly: it must not enter the inbox state machine.
+        vm.prank(deployer);
+        registry.transferFrom(deployer, alice, uint256(uint32(CONTROL_ID)));
+
+        assertEq(registry.inboxExpiry(CONTROL_ID), 0);
+        assertEq(registry.inboxCount(alice), 0);
+        assertEq(registry.totalInbox(), 0);
+    }
+
+    function test_controlToken_cannotBeBurned() public {
+        vm.prank(deployer);
+        registry.transferFrom(deployer, alice, uint256(uint32(CONTROL_ID)));
+
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.NotInInbox.selector);
+        registrar.rejectInbox(CONTROL_ID);
+
+        vm.prank(alice);
+        vm.expectRevert(Registrar.InboxNotExpired.selector);
+        registrar.cleanInbox(CONTROL_ID);
     }
 
     function test_safeTransferFrom_toEOA() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        nft.safeTransferFrom(alice, bob, tokenId);
-        assertEq(nft.ownerOf(tokenId), bob);
+        registry.safeTransferFrom(alice, bob, tokenId);
+        assertEq(registry.ownerOf(tokenId), bob);
     }
 
     function test_safeTransferFrom_toContract() public {
         ERC721Acceptor acceptor = new ERC721Acceptor();
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        nft.safeTransferFrom(alice, address(acceptor), tokenId);
-        assertEq(nft.ownerOf(tokenId), address(acceptor));
+        registry.safeTransferFrom(alice, address(acceptor), tokenId);
+        assertEq(registry.ownerOf(tokenId), address(acceptor));
     }
 
     function test_safeTransferFrom_revert_unsafeRecipient() public {
         ERC721Rejector rejector = new ERC721Rejector();
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(alice);
-        vm.expectRevert();
-        nft.safeTransferFrom(alice, address(rejector), tokenId);
+        vm.expectRevert(Inbox721.UnsafeRecipient.selector);
+        registry.safeTransferFrom(alice, address(rejector), tokenId);
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -786,36 +908,62 @@ contract ProquintTest is Test {
     function test_renew() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 oldExpiry = nft.expiry(ID);
+        uint64 oldExpiry = registry.expiry(ID);
 
-        // Marginal pricing: 1yr remaining + 1yr extension → (2^2 - 2^1) * P = 2P
         bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
         vm.prank(alice);
-        nft.renew{value: 1 ether}(renewInput);
+        registrar.renew{value: 1 ether}(renewInput);
 
-        uint64 newExpiry = nft.expiry(ID);
-        assertGt(newExpiry, oldExpiry);
+        uint64 newExpiry = registry.expiry(ID);
         assertEq(newExpiry, oldExpiry + uint64(REGISTRATION_PERIOD));
+    }
+
+    function test_renew_anyoneCanPay() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 oldExpiry = registry.expiry(ID);
+
+        // Bob pays for alice's renewal — owner unchanged
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(bob);
+        registrar.renew{value: 1 ether}(renewInput);
+
+        assertEq(registry.expiry(ID), oldExpiry + uint64(REGISTRATION_PERIOD));
+        assertEq(_ownerById(ID), alice);
     }
 
     function test_renew_revert_notMinted() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
         vm.prank(alice);
-        vm.expectRevert(Core.Expired.selector);
-        nft.renew{value: 1 ether}(renewInput);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.renew{value: 1 ether}(renewInput);
     }
 
-    function test_renew_revert_expired_past_grace() public {
+    function test_renew_inGrace() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
+        uint64 exp = registry.expiry(ID);
+        vm.warp(exp + 1 days);
+
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        registrar.renew{value: 1 ether}(renewInput);
+
+        // Base resets to now when already expired
+        assertEq(registry.expiry(ID), uint64(block.timestamp) + uint64(REGISTRATION_PERIOD));
+    }
+
+    function test_renew_revert_pastGrace() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
         vm.warp(exp + GRACE_PERIOD + 1);
 
         bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
         vm.prank(alice);
-        vm.expectRevert(Core.Expired.selector);
-        nft.renew{value: 1 ether}(renewInput);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.renew{value: 1 ether}(renewInput);
     }
 
     function test_renew_revert_exceedsMaxYears() public {
@@ -823,12 +971,11 @@ contract ProquintTest is Test {
         _commitAndRegister(alice, TEST_ID, 11, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
-        // Try to renew for 2 more years — floor(11yr) + 2 = 13 > MAX_YEARS
-        // Fee: (2^13 - 2^11) * 0.00036 = 6144 * 0.00036 = 2.21184 ether
+        // Renew 2 more years: floor(~11yr) + 2 = 12 → not < MAX_YEARS
         bytes5 renewInput = bytes5(abi.encodePacked(uint8(2), ID));
         vm.prank(alice);
-        vm.expectRevert(Core.InvalidYears.selector);
-        nft.renew{value: 3 ether}(renewInput);
+        vm.expectRevert(Registrar.InvalidYears.selector);
+        registrar.renew{value: 3 ether}(renewInput);
     }
 
     function test_renew_revert_invalidYears() public {
@@ -836,125 +983,77 @@ contract ProquintTest is Test {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes5 renewInput = bytes5(abi.encodePacked(uint8(0), ID));
         vm.prank(alice);
-        vm.expectRevert();
-        nft.renew{value: 1 ether}(renewInput);
+        vm.expectRevert(Registrar.InvalidYears.selector);
+        registrar.renew{value: 1 ether}(renewInput);
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  Registry Helpers
+    //  Registry Lookups
     // ════════════════════════════════════════════════════════════════
 
-    function test_getNode() public pure {
-        bytes32 node = LibProquint.namehash4(TEST_ID);
-        // Proquint.getNode just calls LibProquint.namehash4
+    function test_getNode() public view {
+        bytes32 node = registry.getNode(TEST_ID);
+        assertEq(node, LibProquint.namehash4(LibProquint.normalize(TEST_ID)));
         assertTrue(node != bytes32(0));
-    }
-
-    /// @dev Call owner(bytes32) explicitly to avoid overload ambiguity.
-    function _ownerByNode(bytes32 node) internal view returns (address) {
-        (bool ok, bytes memory ret) = address(nft).staticcall(abi.encodeWithSignature("owner(bytes32)", node));
-        require(ok);
-        return abi.decode(ret, (address));
-    }
-
-    /// @dev Call owner(bytes4) explicitly to avoid overload ambiguity.
-    function _ownerById(bytes4 id) internal view returns (address) {
-        (bool ok, bytes memory ret) = address(nft).staticcall(abi.encodeWithSignature("owner(bytes4)", id));
-        require(ok);
-        return abi.decode(ret, (address));
     }
 
     function test_owner_byNodeAndId() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 node = nft.getNode(TEST_ID);
+        bytes32 node = registry.getNode(TEST_ID);
 
         assertEq(_ownerByNode(node), alice);
         assertEq(_ownerById(ID), alice);
 
-        // After grace → zero
-        uint64 exp = nft.expiry(ID);
-        vm.warp(exp + GRACE_PERIOD + 1);
+        // After expiry → zero
+        uint64 exp = registry.expiry(ID);
+        vm.warp(exp + 1);
         assertEq(_ownerByNode(node), address(0));
         assertEq(_ownerById(ID), address(0));
     }
 
-    /// @dev Call recordExists(bytes32) explicitly.
-    function _recordExistsByNode(bytes32 node) internal view returns (bool) {
-        (bool ok, bytes memory ret) = address(nft).staticcall(abi.encodeWithSignature("recordExists(bytes32)", node));
-        require(ok);
-        return abi.decode(ret, (bool));
-    }
-
-    /// @dev Call recordExists(bytes4) explicitly.
-    function _recordExistsById(bytes4 id) internal view returns (bool) {
-        (bool ok, bytes memory ret) = address(nft).staticcall(abi.encodeWithSignature("recordExists(bytes4)", id));
-        require(ok);
-        return abi.decode(ret, (bool));
-    }
-
-    function test_recordExists_byNodeAndId() public {
+    function test_recordExists() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 node = nft.getNode(TEST_ID);
 
-        assertTrue(_recordExistsByNode(node));
-        assertTrue(_recordExistsById(ID));
+        assertTrue(registry.recordExists(ID));
+        assertFalse(registry.recordExists(bytes4(0x0abc0abd)));
 
-        // After grace → false
-        uint64 exp = nft.expiry(ID);
-        vm.warp(exp + GRACE_PERIOD + 1);
-        assertFalse(_recordExistsByNode(node));
-        assertFalse(_recordExistsById(ID));
-    }
-
-    function test_isProquint() public {
-        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        bytes32 node = nft.getNode(TEST_ID);
-        assertTrue(nft.isProquint(node));
-        assertFalse(nft.isProquint(bytes32(uint256(999))));
-    }
-
-    function test_lifecycle_states() public {
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint256 basePrice = nft.getPrice(ID, 1);
-
-        // Unregistered → available
-        assertTrue(nft.isAvailable(ID));
-        assertGt(basePrice, 0);
-        assertEq(nft.getExpiry(ID), 0);
-
-        // Register → active
-        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        assertFalse(nft.isAvailable(ID));
-        uint256 renewPrice = nft.getPrice(ID, 1);
-        assertGt(renewPrice, basePrice, "renewal with remaining should cost more than fresh 1yr");
-        uint64 exp = nft.getExpiry(ID);
-        assertGt(exp, uint64(block.timestamp));
-
-        // Past expiry → in grace, not available
+        uint64 exp = registry.expiry(ID);
         vm.warp(exp + 1);
-        assertFalse(nft.isAvailable(ID));
-        assertEq(nft.getPrice(ID, 1), basePrice, "in grace with 0 remaining = base price");
+        assertFalse(registry.recordExists(ID));
+    }
 
-        // Past grace → in premium
-        vm.warp(exp + GRACE_PERIOD + 1);
-        assertTrue(nft.inPremium(ID));
-        assertFalse(nft.isAvailable(ID));
-        assertGt(nft.getPrice(ID, 1), basePrice, "premium price should exceed base");
+    function test_resolver_defaultAndCustom() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 node = registry.getNode(TEST_ID);
 
-        // Past grace + premium → fully available
-        vm.warp(exp + GRACE_PLUS_PREMIUM + 1);
-        assertTrue(nft.isAvailable(ID));
-        assertFalse(nft.inPremium(ID));
-        assertEq(nft.getPrice(ID, 1), basePrice);
+        // Default resolver
+        assertEq(_resolverById(ID), address(resolver));
+        assertEq(_resolverByNode(node), address(resolver));
+
+        // Owner sets custom resolver
+        address custom = makeAddr("customResolver");
+        vm.prank(alice);
+        IRegistryById(address(registry)).setResolver(ID, custom);
+        assertEq(_resolverById(ID), custom);
+        assertEq(_resolverByNode(node), custom);
+    }
+
+    function test_setResolver_revert_notOwner() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+
+        vm.prank(bob);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        IRegistryById(address(registry)).setResolver(ID, bob);
     }
 
     function test_primaryName() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        assertEq(nft.primaryName(alice), ID);
-        assertEq(nft.primaryName(bob), bytes4(0));
+        assertEq(registry.primaryName(alice), LibProquint.normalize(TEST_ID));
+        assertEq(registry.primaryName(bob), bytes4(0));
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -963,8 +1062,7 @@ contract ProquintTest is Test {
 
     function test_tokenURI() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        string memory uri = nft.tokenURI(tokenId);
-        // Should start with data:application/json,
+        string memory uri = registry.tokenURI(tokenId);
         assertTrue(bytes(uri).length > 0);
         // Check it starts with the expected prefix
         bytes memory prefix = bytes("data:application/json,");
@@ -975,8 +1073,8 @@ contract ProquintTest is Test {
     }
 
     function test_tokenURI_revert_notMinted() public {
-        vm.expectRevert(Proquint.NotMinted.selector);
-        nft.tokenURI(999);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.tokenURI(999);
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -987,166 +1085,205 @@ contract ProquintTest is Test {
         // First register, let it expire into premium period
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        uint64 exp = nft.expiry(ID);
+        uint64 exp = registry.expiry(ID);
 
-        vm.warp(exp + GRACE_PERIOD + 1);
-        assertTrue(nft.inPremium(ID));
-        assertGt(nft.getPrice(ID, 1), _estimateFee(1, ID), "premium price > base");
+        vm.warp(exp + GRACE_PERIOD + 1 days);
 
         // Bob registers during premium
         bytes27 secret2 = bytes27(uint216(77));
         bytes32 input2 = _makeInput(1, ID, secret2);
-        bytes32 commitment2 = nft.makeCommitment(ID, secret2, bob);
+        bytes32 commitment2 = registrar.makeCommitment(ID, secret2, bob);
         vm.prank(bob);
-        nft.commit(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
+        uint256 aliceBefore = alice.balance;
         vm.prank(bob);
-        nft.registerPremium{value: 70 ether}(input2);
+        registrar.registerPremium{value: 70 ether}(input2, bob);
+
         assertEq(_ownerById(ID), bob);
+        assertEq(registry.primaryName(bob), ID);
+        // Decaying premium is split 50% to the previous owner
+        assertGt(alice.balance, aliceBefore, "previous owner should receive premium share");
+        assertEq(registry.primaryName(alice), bytes4(0), "old primary should be cleared");
     }
 
-    function test_registerPremium_revert_notInPremiumPeriod() public {
+    function test_registerPremium_revert_stillActive() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
 
-        // Still active, not in premium
         bytes27 secret2 = bytes27(uint216(77));
         bytes32 input2 = _makeInput(1, ID, secret2);
-        bytes32 commitment2 = nft.makeCommitment(ID, secret2, bob);
+        bytes32 commitment2 = registrar.makeCommitment(ID, secret2, bob);
         vm.prank(bob);
-        nft.commit(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.prank(bob);
-        vm.expectRevert(Proquint.NotInPremiumPeriod.selector);
-        nft.registerPremium{value: 70 ether}(input2);
+        vm.expectRevert(Registrar.NameNotAvailable.selector);
+        registrar.registerPremium{value: 70 ether}(input2, bob);
+    }
+
+    function test_registerPremium_revert_inGrace_notYetPremium() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
+
+        // Expired but still in grace — premium window hasn't started
+        vm.warp(exp + 1 days);
+
+        bytes27 secret2 = bytes27(uint216(77));
+        bytes32 input2 = _makeInput(1, ID, secret2);
+        bytes32 commitment2 = registrar.makeCommitment(ID, secret2, bob);
+        vm.prank(bob);
+        registrar.commit(commitment2);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+
+        vm.prank(bob);
+        vm.expectRevert(Registrar.NotInPremiumPeriod.selector);
+        registrar.registerPremium{value: 70 ether}(input2, bob);
+    }
+
+    function test_registerPremium_revert_afterPremium() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
+
+        vm.warp(exp + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+
+        bytes27 secret2 = bytes27(uint216(77));
+        bytes32 input2 = _makeInput(1, ID, secret2);
+        bytes32 commitment2 = registrar.makeCommitment(ID, secret2, bob);
+        vm.prank(bob);
+        registrar.commit(commitment2);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+
+        vm.prank(bob);
+        vm.expectRevert(Registrar.NotInPremiumPeriod.selector);
+        registrar.registerPremium{value: 70 ether}(input2, bob);
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  Withdraw
+    //  Fees / Withdraw
     // ════════════════════════════════════════════════════════════════
 
     function test_withdraw() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        uint256 contractBal = address(nft).balance;
+        uint256 contractBal = address(registrar).balance;
         assertTrue(contractBal > 0);
 
-        uint256 withdrawAmount = contractBal / 100; // 1% withdrawal
         uint256 deployerBal = deployer.balance;
         vm.prank(deployer);
-        nft.withdraw();
-        assertEq(deployer.balance, deployerBal + withdrawAmount);
+        registrar.withdraw();
+        assertEq(deployer.balance, deployerBal + contractBal);
+        assertEq(address(registrar).balance, 0);
     }
 
     function test_withdraw_revert_notOwner() public {
         vm.prank(alice);
-        vm.expectRevert(Core.NotOwner.selector);
-        nft.withdraw();
+        vm.expectRevert(Registrar.Unauthorized.selector);
+        registrar.withdraw();
+    }
+
+    // ════════════════════════════════════════════════════════════════
+    //  Admin
+    // ════════════════════════════════════════════════════════════════
+
+    function test_setRegistrar() public {
+        vm.prank(deployer);
+        registry.setRegistrar(alice);
+        assertEq(registry.registrar(), alice);
+    }
+
+    function test_setRegistrar_revert_notControlOwner() public {
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.setRegistrar(alice);
+    }
+
+    function test_setRegistrar_revert_zeroAddress() public {
+        vm.prank(deployer);
+        vm.expectRevert(Inbox721.ZeroAddress.selector);
+        registry.setRegistrar(address(0));
+    }
+
+    function test_setDefaultResolver_revert_notControlOwner() public {
+        vm.prank(alice);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.setDefaultResolver(alice);
     }
 
     function test_setTokenURI() public {
         TokenURI newGen = new TokenURI();
         vm.prank(deployer);
-        nft.setTokenURI(address(newGen));
-        assertEq(address(nft.tokenURIGenerator()), address(newGen));
+        registry.setTokenURI(address(newGen));
+        assertEq(address(registry.tokenURIGenerator()), address(newGen));
     }
 
-    function test_setTokenURI_revert_notOwner() public {
+    function test_setTokenURI_revert_notControlOwner() public {
         TokenURI newGen = new TokenURI();
         vm.prank(alice);
-        vm.expectRevert(Core.NotOwner.selector);
-        nft.setTokenURI(address(newGen));
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.setTokenURI(address(newGen));
     }
 
     function test_setTokenURI_revert_zeroAddress() public {
         vm.prank(deployer);
-        vm.expectRevert(Proquint.ZeroOwner.selector);
-        nft.setTokenURI(address(0));
-    }
-
-    function test_balanceOf() public {
-        assertEq(nft.balanceOf(alice), 0);
-        
-        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        assertEq(nft.balanceOf(alice), 1);
-        
-        bytes4 id2 = bytes4(0x00030004);
-        _registerToInbox(alice, alice, id2, bytes27(uint216(43)));
-        assertEq(nft.balanceOf(alice), 2);
-    }
-
-    function test_isApprovedForAll() public {
-        assertEq(nft.isApprovedForAll(alice, bob), false);
-        
-        vm.prank(alice);
-        nft.setApprovalForAll(bob, true);
-        assertEq(nft.isApprovedForAll(alice, bob), true);
-    }
-
-    function test_setApprovalForAll() public {
-        vm.prank(alice);
-        nft.setApprovalForAll(bob, true);
-        assertEq(nft.isApprovedForAll(alice, bob), true);
-        
-        vm.prank(alice);
-        nft.setApprovalForAll(bob, false);
-        assertEq(nft.isApprovedForAll(alice, bob), false);
+        vm.expectRevert(Inbox721.ZeroAddress.selector);
+        registry.setTokenURI(address(0));
     }
 
     // ════════════════════════════════════════════════════════════════
     //  ERC721 view edge cases
     // ════════════════════════════════════════════════════════════════
 
+    function test_balanceOf() public {
+        assertEq(registry.balanceOf(alice), 0);
+
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        assertEq(registry.balanceOf(alice), 1);
+
+        _registerToInbox(bob, alice, bytes4(0x00030004), bytes27(uint216(43)));
+        assertEq(registry.balanceOf(alice), 2);
+    }
+
+    function test_balanceOf_zeroAddress() public view {
+        assertEq(registry.balanceOf(address(0)), 0);
+    }
+
     function test_ownerOf_revert_notMinted() public {
-        vm.expectRevert(Proquint.NotMinted.selector);
-        nft.ownerOf(999);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.ownerOf(999);
     }
 
     function test_getApproved_revert_notMinted() public {
-        vm.expectRevert(Proquint.NotMinted.selector);
-        nft.getApproved(999);
+        vm.expectRevert(Inbox721.NotMinted.selector);
+        registry.getApproved(999);
     }
 
     function test_approve_revert_unauthorized() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         vm.prank(bob);
-        vm.expectRevert(Core.Unauthorized.selector);
-        nft.approve(carol, tokenId);
+        vm.expectRevert(Inbox721.Unauthorized.selector);
+        registry.approve(carol, tokenId);
     }
 
-    function test_batchCleanInbox() public {
-        // Register 3 names to bob's inbox
-        bytes4 id1 = bytes4(0x00010002);
-        bytes4 id2 = bytes4(0x00030004);
-        bytes4 id3 = bytes4(0x00050006);
-        
-        _registerToInbox(alice, bob, id1, TEST_SECRET);
-        
-        vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
-        _registerToInbox(alice, bob, id2, bytes27(uint216(43)));
-        
-        vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
-        _registerToInbox(alice, bob, id3, bytes27(uint216(44)));
-        
-        bytes4 ID1 = LibProquint.normalize(id1);
-        bytes4 ID2 = LibProquint.normalize(id2);
-        bytes4 ID3 = LibProquint.normalize(id3);
-        
-        // Warp to first item's expiry (earliest) + ANYONE_PERIOD so all are cleanable
-        uint64 ie1 = nft.inboxExpiry(ID1);
-        vm.warp(ie1 + ANYONE_PERIOD + 1);
-        
-        // Batch clean all 3
-        bytes memory input = abi.encodePacked(id1, id2, id3);
-        
-        vm.prank(carol);
-        nft.batchCleanInbox(input);
-        
-        // Verify all cleaned
-        assertEq(nft.inboxExpiry(ID1), 0);
-        assertEq(nft.inboxExpiry(ID2), 0);
-        assertEq(nft.inboxExpiry(ID3), 0);
-        assertEq(nft.inboxCount(bob), 0);
+    function test_approve_controlToken() public {
+        // CONTROL_ID follows normal ERC-721 approval rules like any other token
+        vm.prank(deployer);
+        registry.approve(alice, uint256(uint32(CONTROL_ID)));
+        assertEq(registry.getApproved(uint256(uint32(CONTROL_ID))), alice);
+    }
+
+    function test_isApprovedForAll() public {
+        assertFalse(registry.isApprovedForAll(alice, bob));
+
+        vm.prank(alice);
+        registry.setApprovalForAll(bob, true);
+        assertTrue(registry.isApprovedForAll(alice, bob));
+
+        vm.prank(alice);
+        registry.setApprovalForAll(bob, false);
+        assertFalse(registry.isApprovedForAll(alice, bob));
     }
 }

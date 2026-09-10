@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import {SimpleProquint} from "test/SimpleProquint.sol";
-import {LibProquint} from "src/LibProquint.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
 
 /// @dev Wrapper so forge --gas-report measures LibProquint library calls.
 contract LibProquintMock {

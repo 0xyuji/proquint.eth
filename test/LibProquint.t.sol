@@ -2,7 +2,7 @@
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {LibProquint} from "src/LibProquint.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
 
 /// @dev Mock wrapper so forge --gas-report can measure library function gas.
 contract LibProquintMock {
@@ -92,8 +92,18 @@ contract LibProquintTest is Test {
 
     function test_decode_rejects_bad_separator() public {
         bytes11 bad = bytes11("babab_babab");
-        vm.expectRevert(abi.encodePacked(bytes4(0x5c427cd9)));
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
         mock.decode(bad);
+    }
+
+    function test_decode_rejects_invalid_character() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode(bytes11("cabac-babab"));
+    }
+
+    function test_decode1_rejects_invalid_character() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode1(bytes5("bebab"));
     }
 
     function test_encode_normalizes_halves() public view {
