@@ -100,13 +100,7 @@ contract StakeVault is ReentrancyGuardTransient {
         uint256 value = stETH.getPooledEthByShares(held);
         require(amountInEth != 0 && amountInEth <= value, AmountTooLarge());
 
-        uint256 sharesOut;
-        if (amountInEth >= value) {
-            sharesOut = held;
-        } else {
-            sharesOut = stETH.getSharesByPooledEth(amountInEth);
-            if (sharesOut > held) sharesOut = held;
-        }
+        uint256 sharesOut = _sharesToWithdraw(held, value, amountInEth);
         unchecked {
             sharesOf[tokenId] = uint128(held - sharesOut);
             totalSharesHeld -= sharesOut;
@@ -137,18 +131,8 @@ contract StakeVault is ReentrancyGuardTransient {
         uint256 cap = value < maxStEthIn ? value : maxStEthIn;
         if (cap == 0) return 0;
 
-        uint256 sharesOut = stETH.getSharesByPooledEth(cap);
-        if (sharesOut > held) sharesOut = held;
-        if (sharesOut == 0) return 0;
-        paidEth = stETH.getPooledEthByShares(sharesOut);
-        // Lido floors shares→ETH; take one extra share (bounded by the position) so a funded
-        // draw covers the quoted price instead of landing 1–2 wei short.
-        if (paidEth < cap && sharesOut < held) {
-            unchecked {
-                ++sharesOut;
-            }
-            paidEth = stETH.getPooledEthByShares(sharesOut);
-        }
+        uint256 sharesOut;
+        (sharesOut, paidEth) = _quoteDraw(held, cap);
         if (paidEth == 0) return 0;
 
         unchecked {
@@ -204,6 +188,34 @@ contract StakeVault is ReentrancyGuardTransient {
     }
 
     /* ─────────────────────────────── Internal ────────────────────────────── */
+
+    /// @dev Shares to move for a withdrawal: the full position when the requested ETH covers
+    ///      its whole value, otherwise the floored share conversion clamped to the position.
+    function _sharesToWithdraw(uint256 held, uint256 value, uint256 amountInEth)
+        internal
+        view
+        returns (uint256 sharesOut)
+    {
+        if (amountInEth >= value) return held;
+        sharesOut = stETH.getSharesByPooledEth(amountInEth);
+        if (sharesOut > held) sharesOut = held;
+    }
+
+    /// @dev Quote a renewal draw: shares bounded by the position, value floored, plus one extra
+    ///      share (when available) so a funded draw covers `cap` instead of landing a few wei
+    ///      short. Returns `(0, 0)` when nothing can be moved.
+    function _quoteDraw(uint256 held, uint256 cap) internal view returns (uint256 sharesOut, uint256 paidEth) {
+        sharesOut = stETH.getSharesByPooledEth(cap);
+        if (sharesOut > held) sharesOut = held;
+        if (sharesOut == 0) return (0, 0);
+        paidEth = stETH.getPooledEthByShares(sharesOut);
+        if (paidEth < cap && sharesOut < held) {
+            unchecked {
+                ++sharesOut;
+            }
+            paidEth = stETH.getPooledEthByShares(sharesOut);
+        }
+    }
 
     function _credit(bytes4 ID, address owner_, uint256 sharesAmount) internal {
         uint256 tokenId = uint256(uint32(ID));

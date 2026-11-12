@@ -64,14 +64,16 @@ abstract contract Registry is Config {
     ///      positions, so rotation can never strand stake that a later owner could claim.
     function setStakeVault(address newVault) external onlyOwner {
         address old = stakeVault;
-        if (old != address(0)) {
-            require(IStakeVault(old).totalSharesHeld() == 0, StakeOutstanding());
-        }
-        if (newVault != address(0)) {
-            require(IStakeVault(newVault).proquint() == address(this), InvalidStakeVault());
-        }
+        _requireVaultRotatable(old, newVault);
         emit StakeVaultSet(old, newVault);
         stakeVault = newVault;
+    }
+
+    /// @dev A rotation is only safe when the old vault has no open positions (nothing can be
+    ///      stranded) and the new one is bound to this deployment (entitlement checks align).
+    function _requireVaultRotatable(address old, address newVault) internal view {
+        if (old != address(0)) require(IStakeVault(old).totalSharesHeld() == 0, StakeOutstanding());
+        if (newVault != address(0)) require(IStakeVault(newVault).proquint() == address(this), InvalidStakeVault());
     }
 
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —

@@ -5,6 +5,7 @@ import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
 import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
 import { proquintToBytes4 } from '../../libs/proquint'
 import { ProfileSearchBar } from './ProfileSearchBar'
+import { StakeSection } from './StakeSection'
 import { ProfileHero } from './ProfileHero'
 import { ReserveActionsSection } from './ReserveActionsSection'
 import { OwnedNamesSection } from './OwnedNamesSection'
@@ -166,6 +167,10 @@ export function ProfileName() {
             </div>
           </div>
         </div>
+
+        {proquintBytes4 && (
+          <StakeSection nameId={proquintBytes4} isOwner={isOwner} isActive={isActive} />
+        )}
 
         {/* Reserve actions for the owner */}
         {!isPrimary && isActive && isOwner && proquintBytes4 && (

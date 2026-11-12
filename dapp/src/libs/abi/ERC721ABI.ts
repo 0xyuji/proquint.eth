@@ -3,6 +3,13 @@
 //   deployment over a shared Config). Both ABI lists target the same contract address.
 
 export const PROQUINT_ABI = [
+  // ============ Stake module (optional) ============
+  { type: 'function', name: 'stakeVault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  {
+    type: 'function', name: 'setStakeVault', stateMutability: 'nonpayable',
+    inputs: [{ name: 'newVault', type: 'address' }], outputs: [],
+  },
+
   // ============ ERC-721 ============
   { type: 'function', name: 'name', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
   { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },

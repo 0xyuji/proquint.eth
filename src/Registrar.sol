@@ -66,14 +66,8 @@ abstract contract Registrar is Config {
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, NameNotAvailable());
         _consumeCommitment(ID, secret, msg.sender);
 
-        // The caller's primary must be free: a pointer to a fully-lapsed name clears itself,
-        // anything else is a conflict. A zero pointer skips the tombstone read entirely.
-        uint256 p = _account[msg.sender].primary;
-        if (p != 0 && block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END) {
-            _account[msg.sender].primary = 0;
-            p = 0;
-        }
-        require(p == 0, HasPrimary());
+        // The caller's primary must be free; a fully-lapsed pointer self-clears.
+        _clearDeadPrimary(msg.sender);
 
         address prev_ = _token[tokenId].owner;
         if (prev_ != address(0)) {
@@ -184,25 +178,12 @@ abstract contract Registrar is Config {
         uint64 prev = _token[tokenId].expiry;
         address prev_ = _token[tokenId].owner;
         require(prev_ != address(0) && prev <= block.timestamp, NameNotAvailable());
-        uint256 premiumStart = uint256(prev) + GRACE_PERIOD;
-        require(block.timestamp > premiumStart && block.timestamp < premiumStart + PREMIUM_PERIOD, NotInPremiumPeriod());
-
-        uint256 premium;
-        unchecked {
-            premium = (PREMIUM_START * (premiumStart + PREMIUM_PERIOD - block.timestamp)) / PREMIUM_PERIOD;
-        }
+        uint256 premium = _premiumFor(prev);
         uint256 totalPrice = priceWei(yrs, LibProquint.isTwin(ID)) + premium;
         require(msg.value >= totalPrice, InsufficientPayment());
         _consumeCommitment(ID, secret, to);
 
-        // `to`'s primary must be free: a pointer to this same id (self re-registration) or a
-        // fully-lapsed name clears itself, anything else is a conflict.
-        uint256 p = _account[to].primary;
-        if (p != 0 && (p == tokenId || block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END)) {
-            _account[to].primary = 0;
-            p = 0;
-        }
-        require(p == 0, HasPrimary());
+        _clearPrimaryFor(to, tokenId);
 
         _claimStake(ID);
         delete _approvals[tokenId];
@@ -261,13 +242,7 @@ abstract contract Registrar is Config {
 
         // Optional stake: only the record owner may draw from their own stake; permissionless
         // renewers pay ETH. A helper failure must never block renewal.
-        uint256 rebate;
-        address vault = stakeVault;
-        if (vault != address(0) && _token[tokenId].owner == msg.sender) {
-            try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
-                rebate = paid > price ? price : paid;
-            } catch {}
-        }
+        uint256 rebate = _stakeRebate(ID, tokenId, price);
         require(msg.value + rebate >= price, InsufficientPayment());
         // forge-lint: disable-next-line(unsafe-typecast)
         newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
@@ -346,6 +321,48 @@ abstract contract Registrar is Config {
         address vault = stakeVault;
         if (vault == address(0)) return;
         try IStakeVault(vault).claim(ID) {} catch {}
+    }
+
+    /// @dev Renewal rebate from the optional stake. Only the record owner may draw; externals are
+    ///      contained so the module can never block renewal, and the credit is clamped to price.
+    function _stakeRebate(bytes4 ID, uint256 tokenId, uint256 price) internal returns (uint256 rebate) {
+        address vault = stakeVault;
+        if (vault == address(0) || _token[tokenId].owner != msg.sender) return 0;
+        try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
+            rebate = paid > price ? price : paid;
+        } catch {}
+    }
+
+    /// @dev Clear `account`'s primary when the record it points at is fully lapsed.
+    function _clearDeadPrimary(address account) internal {
+        uint256 p = _account[account].primary;
+        if (p != 0 && block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END) {
+            _account[account].primary = 0;
+            p = 0;
+        }
+        require(p == 0, HasPrimary());
+    }
+
+    /// @dev Premium surcharge for a lapsed record; reverts outside the half-open window.
+    function _premiumFor(uint64 prev) internal view returns (uint256 premium) {
+        uint256 premiumStart = uint256(prev) + GRACE_PERIOD;
+        require(
+            block.timestamp > premiumStart && block.timestamp < premiumStart + PREMIUM_PERIOD, NotInPremiumPeriod()
+        );
+        unchecked {
+            premium = (PREMIUM_START * (premiumStart + PREMIUM_PERIOD - block.timestamp)) / PREMIUM_PERIOD;
+        }
+    }
+
+    /// @dev Clear `account`'s primary when it points at `tokenId` (self re-registration) or a
+    ///      fully-lapsed name; anything else conflicts with the premium mint.
+    function _clearPrimaryFor(address account, uint256 tokenId) internal {
+        uint256 p = _account[account].primary;
+        if (p != 0 && (p == tokenId || block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END)) {
+            _account[account].primary = 0;
+            p = 0;
+        }
+        require(p == 0, HasPrimary());
     }
 
     /// @dev Unpack `input` = bytes1(yrs) ++ bytes4(id) ++ bytes27(secret), normalizing the id.

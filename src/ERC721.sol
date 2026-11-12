@@ -109,11 +109,9 @@ abstract contract ERC721 is Config {
             return;
         }
 
-        // `count` is the receiver's resulting balance; capped at MAX_IDS by this require.
         uint256 count = _account[to].balance + 1;
         require(count <= MAX_IDS, TooManyIds());
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
+        _token[tokenId].expiry = exp - _transferFee(count);
 
         delete _approvals[tokenId];
         unchecked {
@@ -123,6 +121,12 @@ abstract contract ERC721 is Config {
         }
         _token[tokenId].owner = to;
         emit Transfer(from, to, tokenId);
+    }
+
+    /// @dev Receiver-side time fee: flat below `FEE_FREE_COUNT`, then one day per owned ID.
+    function _transferFee(uint256 count) internal pure returns (uint64) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days);
     }
 
     function safeTransferFrom(address from, address to, uint256 tokenId) public {
