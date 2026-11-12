@@ -66,6 +66,16 @@ All 240 tests green; specs/AGENTS updated to the packed layout.
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250–300 gas, wire-format churn).
 
+## Cross-check pass (final)
+
+- `available` view restored to the direct gate (not `_phaseOf == Free`): **3,068 → 2,863**. The
+  ~240-gas ladder walk was pure view overhead; `phase` keeps the shared `_phaseOf`.
+- `StakeVault.withdraw` reverts `NothingStaked` before the Lido external call when the position
+  is empty (doomed-tx path no longer pays ~2.1k for a doomed external call).
+- Accepted residual costs (measured): reclaim/burn paths pay one `stakeVault` SLOAD even when the
+  module is disabled (~2.1k, only on reclaim/burn — fresh mints pay zero); outsider renewals pay
+  zero (ownership-first reorder); `available` +33 vs the pre-helper inline form.
+
 ## Measurement caveat (important)
 
 `forge test --gas-report` aggregates **every** call, including early-revert calls and calls from

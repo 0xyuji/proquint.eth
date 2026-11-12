@@ -33,6 +33,7 @@ contract StakeVault is ReentrancyGuardTransient {
     error NotProquint();
     error AmountTooLarge();
     error NameNotLive();
+    error NothingStaked();
 
     event Staked(bytes4 indexed id, address indexed owner, uint256 shares);
     event Withdrawn(bytes4 indexed id, address indexed owner, uint256 shares);

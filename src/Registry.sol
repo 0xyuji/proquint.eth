@@ -144,7 +144,9 @@ abstract contract Registry is Config {
     /// @notice Whether `id` can be registered right now — the same `expiry + PREMIUM_END` gate as
     ///         the `register*` paths, so tombstones read `false`.
     function available(bytes4 id) external view returns (bool) {
-        return _phaseOf(_rawExpiry(_tokenIdOf(id))) == Phase.Free;
+        // Direct gate (not `_phaseOf == Free`): this view is hot and the single comparison is
+        // ~240 gas cheaper than walking the full phase ladder.
+        return block.timestamp >= uint256(_rawExpiry(_tokenIdOf(id))) + PREMIUM_END;
     }
 
     function getNode(bytes4 id) external pure returns (bytes32) {
