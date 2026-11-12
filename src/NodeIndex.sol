@@ -2,31 +2,34 @@
 pragma solidity ^0.8.30;
 
 import {LibProquint} from "./utils/LibProquint.sol";
+import {INodeSource} from "./INodeSource.sol";
 
 /// @notice Minimal id-keyed core surface consumed by the node adapter.
-interface IIdRegistry {
+interface IIdView {
     function ownerOfId(bytes4 id) external view returns (address);
     function resolverOfId(bytes4 id) external view returns (address);
     function isApprovedForAll(address owner, address operator) external view returns (bool);
 }
 
 /// @title NodeIndex
-/// @notice Optional namehash-format adapter. The core is bytes4-land and stores no node data.
-///         `node` here is only the ENS-compatible `namehash` **wire format** used by ENS JS/wallet
-///         layers — there is no ENS registry, resolver, or protocol interaction. This contract
-///         caches `namehash4(id) -> id` so those layers can read ownership/resolvers by node.
+/// @notice Generic `node -> id` adapter for an id-keyed name core. A `node` is the ERC-137
+///         `namehash` output (`keccak256(parent || keccak256(label))`) — a format, not a protocol:
+///         Proquint is not ENS and never calls the ENS registry. This adapter caches
+///         `namehash4(id) -> id` so node-speaking layers (ENS JS/wallet compatibility) can read
+///         ownership/resolvers, and implements the abstract `INodeSource` consumed by the
+///         universal resolver.
 /// @dev `index(id)` is permissionless and safe: the mapping `id -> node` is deterministic and the
 ///      entry is never invalidated (owner/expiry are read live from the core). Indexing a name you
 ///      do not own grants nothing.
-contract NodeIndex {
+contract NodeIndex is INodeSource {
     error ZeroAddress();
 
-    IIdRegistry public immutable core;
+    IIdView public immutable core;
     mapping(bytes32 node => uint32 id) public idOf;
 
     constructor(address core_) {
         require(core_ != address(0), ZeroAddress());
-        core = IIdRegistry(core_);
+        core = IIdView(core_);
     }
 
     /// @notice Cache the node for `id`. Idempotent; write-once per id.
@@ -50,7 +53,7 @@ contract NodeIndex {
         return LibProquint.namehash4(id);
     }
 
-    function ownerOfNode(bytes32 node) external view returns (address) {
+    function ownerOfNode(bytes32 node) external view override returns (address) {
         uint32 tokenId = idOf[node];
         return tokenId == 0 ? address(0) : core.ownerOfId(bytes4(tokenId));
     }
@@ -60,7 +63,7 @@ contract NodeIndex {
         return tokenId == 0 ? address(0) : core.resolverOfId(bytes4(tokenId));
     }
 
-    function isApprovedForAll(address owner_, address operator) external view returns (bool) {
+    function isApprovedForAll(address owner_, address operator) external view override returns (bool) {
         return core.isApprovedForAll(owner_, operator);
     }
 }

@@ -11,7 +11,7 @@ with the ENS protocol.
 
 | Slot | Type | Meaning |
 | --- | --- | --- |
-| `registry` | `IRegistry` (immutable) | the injected NodeIndex adapter (or any contract exposing `ownerOfNode` / `isApprovedForAll`); node lookups are not on the core |
+| `nodeSource` | `INodeSource` (immutable) | abstract ERC-137 node source (usually `NodeIndex`, or any contract exposing `ownerOfNode` / `isApprovedForAll`); node lookups are not on the core |
 | `records` | `mapping(bytes32 => mapping(bytes32 => bytes))` | `node → key → value` |
 | `approval` | `mapping(address => mapping(bytes32 => mapping(address => bool)))` | owner-scoped per-node operator approvals |
 | `delegates` | `mapping(bytes32 => address)` | per-node delegate resolver |
@@ -20,7 +20,7 @@ with the ENS protocol.
 ## Authorization
 
 `_checkAuth(node, operator)`:
-1. `o = registry.ownerOfNode(node)`; if `o == 0` → false.
+1. `o = nodeSource.ownerOfNode(node)`; if `o == 0` → false.
 2. `operator == o` or `approval[o][node][operator]` → true.
 3. `registry.isApprovedForAll(o, operator)` → true.
 4. `operator == _contractOwner(o)` (EIP-173 owner of a contract/7702 account) → true.

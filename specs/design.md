@@ -213,5 +213,5 @@ only yield whose coverage was unproven (Q2).
 
 `AGENTS.md` (invariants) → [`README.md`](README.md) (module index) → per-module specs →
 [`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) (sidecar design) →
-[`design-review.md`](design-review.md) (research scope, threat model, extraction cost, barriers to
+[`namehash.md`](namehash.md) (node format + adapter) → [`design-review.md`](design-review.md) (research scope, threat model, extraction cost, barriers to
 freeze) → `tasks.md` (state).

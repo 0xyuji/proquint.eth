@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 import {LibBytes} from "solady/utils/LibBytes.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 import {EfficientHashLib} from "solady/utils/EfficientHashLib.sol";
-import {IRegistry} from "./IRegistry.sol";
+import {INodeSource} from "./INodeSource.sol";
 
 interface IERC173 {
     function owner() external view returns (address);
@@ -37,7 +37,8 @@ contract UniversalResolver {
     bytes4 internal constant CD_DECOMPRESS_SELECTOR = bytes4(keccak256("cdDecompress(bytes)"));
     bytes4 internal constant FLZ_DECOMPRESS_SELECTOR = bytes4(keccak256("flzDecompress(bytes)"));
 
-    IRegistry public immutable registry;
+    /// @dev Abstract ERC-137 node source (not necessarily ENS; usually the NodeIndex adapter).
+    INodeSource public immutable nodeSource;
 
     mapping(bytes32 node => mapping(bytes32 key => bytes data)) public records;
     mapping(address owner => mapping(bytes32 node => mapping(address operator => bool))) public approval;
@@ -46,9 +47,9 @@ contract UniversalResolver {
     ///      node's current owner, so a previous owner's delegate cannot hijack the next owner.
     mapping(bytes32 node => address setter) public delegateSetBy;
 
-    constructor(address registry_) {
-        require(registry_ != address(0), ZeroAddress());
-        registry = IRegistry(registry_);
+    constructor(address nodeSource_) {
+        require(nodeSource_ != address(0), ZeroAddress());
+        nodeSource = INodeSource(nodeSource_);
     }
 
     function approve(bytes32 node, address operator, bool approved) external {
@@ -82,7 +83,7 @@ contract UniversalResolver {
     }
 
     function _nodeOwner(bytes32 node) internal view returns (address) {
-        return registry.ownerOfNode(node);
+        return nodeSource.ownerOfNode(node);
     }
 
     function _contractOwner(address o) internal view returns (address oo) {
@@ -107,7 +108,7 @@ contract UniversalResolver {
         address o = _nodeOwner(node);
         if (o == address(0)) return false;
         if (operator == o || approval[o][node][operator]) return true;
-        try registry.isApprovedForAll(o, operator) returns (bool ok) {
+        try nodeSource.isApprovedForAll(o, operator) returns (bool ok) {
             if (ok) return true;
         } catch {}
         return operator == _contractOwner(o);

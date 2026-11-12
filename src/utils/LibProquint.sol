@@ -232,11 +232,11 @@ library LibProquint {
     }
 
     /**
-     * @notice Encode + compute ENS-style namehash for a proquint ID.
+     * @notice Encode + compute the ERC-137 namehash for a proquint ID.
      * @dev Normalizes the ID, encodes to label, then computes `keccak256(0x00..00 || keccak256(label))`.
      * @param id Raw 4-byte proquint ID.
      * @return label 11-byte ASCII label.
-     * @return node ENS-compatible namehash.
+     * @return node ERC-137 namehash (bytes32).
      */
     function hashID(bytes4 id) internal pure returns (bytes11 label, bytes32 node) {
         label = encode(id);
@@ -250,9 +250,9 @@ library LibProquint {
     }
 
     /**
-     * @notice Compute ENS-style namehash for a proquint ID (normalized).
+     * @notice Compute the ERC-137 namehash for a proquint ID (normalized).
      * @param id Raw 4-byte proquint ID (auto-normalized).
-     * @return node ENS-compatible namehash.
+     * @return node ERC-137 namehash (bytes32).
      */
     function namehash4(bytes4 id) internal pure returns (bytes32 node) {
         bytes11 label = encode(id);
@@ -266,9 +266,9 @@ library LibProquint {
     }
 
     /**
-     * @notice Compute ENS-style namehash from a pre-encoded 11-byte label.
+     * @notice Compute the ERC-137 namehash from a pre-encoded 11-byte label.
      * @param label 11-byte ASCII proquint label.
-     * @return node ENS-compatible namehash.
+     * @return node ERC-137 namehash (bytes32).
      */
     function namehash(bytes11 label) internal pure returns (bytes32 node) {
         assembly ("memory-safe") {
