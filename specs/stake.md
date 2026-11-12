@@ -6,8 +6,8 @@ holds plain ETH credit per ID and calls the core's already-permissionless entry 
 is structural — remove the sidecar and the core is unchanged.
 
 Supersedes the earlier `StakeVault`/`IStakeVault` stETH design (removed from the tree). The stETH
-yield variant is retained only as a deferred option (§8). Registrar-extraction research and the
-research backlog live in [`stake-research.md`](stake-research.md).
+yield variant is retained only as a deferred option (§8). Registrar-extraction cost, migration
+policy, and the research backlog live in [`design-review.md`](design-review.md) §5–§7.
 
 **One-line design:** prepay ETH credit against an ID, and let the sidecar spend it on the ID's
 registration and renewal. The credit is the ID's reputation weight and is bound to the depositor,
@@ -191,7 +191,7 @@ Events are the integration surface: an indexer can reconstruct credit per ID fro
 
 ## 7. Test coverage
 
-`test/ReputationStake.t.sol` — 8 tests against the real `Proquint`:
+`test/ReputationStake.t.sol` — 11 tests against the real `Proquint`:
 
 1. deposit/withdraw, including `NotCreditOwner` on a third-party withdraw and balance accounting;
 2. `registerWithStake` spends credit and mints a reserve (no primary);

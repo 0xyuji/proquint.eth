@@ -122,7 +122,7 @@ deployment).
 
 **Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
 out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
-**265 total = 256 unit + 9 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
+**267 total = 258 unit + 9 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
 
@@ -148,7 +148,7 @@ only yield whose coverage was unproven (Q2).
 - **Subregistries / `defaultSubRegistry = self`** — ownership ambiguity (tempo H-1).
 - **Upgradeable registrar via proxy** — replaced by "policy layer, monolithic deploy" (extraction
   measured: facet +1–2 days/+3–5% gas; full split +1–2 weeks/+30–70k gas; see
-  [`stake-research.md`](stake-research.md)).
+  [`design-review.md`](design-review.md) §5).
 - **Fee/stake registration split, yield harvest caps, `MIN_STAKE` floors, premium split, `autoRenew`**
   — over-built for v1; `renewWithStake` is permissionless, so keepers need no protocol code.
 - **Per-ID vault clones / per-user positions** — one shared sidecar is simpler and cheaper.
@@ -212,6 +212,6 @@ only yield whose coverage was unproven (Q2).
 ## 8. Reading order
 
 `AGENTS.md` (invariants) → [`README.md`](README.md) (module index) → per-module specs →
-[`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) + [`stake-research.md`](stake-research.md)
-(sidecar design & backlog) → [`design-review.md`](design-review.md) (research scope, threat model,
-barriers to freeze) → `tasks.md` (state).
+[`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) (sidecar design) →
+[`design-review.md`](design-review.md) (research scope, threat model, extraction cost, barriers to
+freeze) → `tasks.md` (state).

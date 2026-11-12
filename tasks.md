@@ -6,8 +6,8 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 **Status snapshot:** v0.1 alpha. One immutable deployment (`Proquint is Registry, Registrar,
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
-`src/NodeIndex.sol` (ENS node-lookup adapter). The core is bytes4-only (no node state). 265 tests
-green (256 unit incl. a core state-machine invariant suite, 5 `NodeIndex` tests and 9 sidecar tests;
+`src/NodeIndex.sol` (ENS node-lookup adapter). The core is bytes4-only (no node state). 267 tests
+green (258 unit incl. a core state-machine invariant suite, 5 `NodeIndex` tests and 11 sidecar tests;
 9 fork tests that skip without `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
 before freezing. Full design map: `specs/design.md`.
@@ -58,7 +58,7 @@ before freezing. Full design map: `specs/design.md`.
       One-time ~22k index write, opt-in; core pays nothing.
 - [x] `script/Deploy.s.sol` wires `Proquint → NodeIndex → UniversalResolver` +
       `setDefaultResolver`.
-- [x] `test/NodeIndex.t.sol` — 4 tests (permissionless index grants nothing, lifecycle-tracked node
+- [x] `test/NodeIndex.t.sol` — 5 tests (permissionless index grants nothing, lifecycle-tracked node
       views, unindexed reads zero, batch + approvals); `CoreInvariant` node check via the adapter
       (`invariant_nodeIndexConsistent`).
 
@@ -69,7 +69,7 @@ before freezing. Full design map: `specs/design.md`.
 - [x] `src/stake/ReputationStake.sol`: plain-ETH credit per ID, depositor-bound `creditOwner`,
       `deposit`/`withdraw`, `registerWithStake` (requires `setAcceptsReserves(true)`), permissionless
       `renewWithStake` that stops once the name is sold, `weightOf` = credit.
-- [x] `test/ReputationStake.t.sol` — 8 tests (ownership, consent, insufficient credit, keeper
+- [x] `test/ReputationStake.t.sol` — 9 tests (ownership, consent, insufficient credit, keeper
       autopay, sale guard, unregistered, fuzz round-trip).
 - [x] Core invariant suite retained: `test/CoreInvariant.t.sol` (6 invariants, 64×2,560 calls).
 
@@ -89,24 +89,30 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **Sidecar pilot data** — `Deposited`/`StakedRenew` sampling, entitlement research after sales.
 
 ### Core / adapter (follow-ups)
-- [ ] **ENS node-write migration note** — integrators using `setResolverForNode` move to
-      `setResolverForId`; node reads are preserved via `NodeIndex` (`specs/design.md` §7).
-- [ ] **Indexer decision** — run `indexBatch` as an operator service or leave indexing to users;
-      adapter `index` is permissionless either way.
-- [ ] **L2 node reads** — confirm `L2Registry` keeps its own node cache (bridge-local) or adopts the
-      `NodeIndex` shape; no core change either way.
+- [x] **ENS node-write migration note** — documented in `specs/registry.md`: writes are id-based;
+      reads preserved via `NodeIndex`; indexing is permissionless.
+- [x] **Indexer decision** — documented: operator `indexBatch` or user indexing; either is safe.
+- [x] **L2 node reads** — decision: `L2Registry` keeps its bridge-local node cache.
 
 ### Core
-- [ ] **Resolver `records`** — decide whether records clear on re-registration.
-- [ ] **Payout policy** — who receives revenue, timing, rejected-ETH behavior + events.
-- [ ] **Fuzzing** — full state-machine invariants and fee/premium boundary fuzz.
+- [x] **Resolver `records`** — decision: persist across re-registration (owner-scoped writes; no
+      clearing write on the core path). Documented in `specs/resolver.md`.
+- [x] **Payout policy** — documented in `specs/registrar.md`: fees accrue, `withdraw()` sends the
+      full balance and emits `FeesWithdrawn(owner, amount)`; excess refunds are immediate and a
+      rejecting recipient reverts.
+- [x] **Fuzzing** — `CoreInvariant` (state machine), `EdgeFuzz` (pricing/marginal identity, commit
+      window, lifecycle seams, renew cap, node adapter, credit conservation), plus the existing
+      fee/premium boundary units.
 - [ ] **Batched register reveals** — allow multicall `register` (keep `noBatching` on `commit`);
       saves ~21k intrinsic per extra name. Needs a short security review (`specs/gas.md` §4).
-- [ ] **Resolver `approval` hygiene** (optional) — clear stale approval storage on transfer.
+- [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
+      no clearing write/hook added. Documented in `specs/resolver.md`.
 
 ### Sidecar (optional follow-ups, `specs/stake.md` §8)
-- [ ] **Fork integration test** — commit → `registerWithStake` → keeper `renewWithStake` → sale.
-- [ ] **Multi-funder deposit test** — second funder cannot withdraw; first depositor can.
+- [x] **End-to-end sidecar test** — `test_fullLifecycle_registerRenewSell` (commit → staked
+      register → keeper renew → sale stops autopay → seller recovers credit).
+- [x] **Multi-funder deposit test** — `test_multiFunder_cannotWithdraw` (top-ups allowed; only the
+      first depositor withdraws).
 - [ ] **Dapp reads** — `weightOf`/credit views and event-derived credit history.
 - [ ] **Yield variant** — deferred, gated on Q2; requires an ETH exit path (Lido queue or swap).
 
@@ -117,7 +123,8 @@ before freezing. Full design map: `specs/design.md`.
   hooks); yield variant deferred. See [`specs/design.md`](specs/design.md) §4–§5.
 - **Registrar extraction** — v0.1 alpha stays monolithic (Option 1; reprice = redeploy + record
   copy, ~20–25k gas/name). Option 2 (delegatecall facet) only if pricing iterates within a
-  release cycle. Measured coupling: Registrar → 10 `Config` vars, 75 refs (Registry 20, ERC721 20).
+  release cycle. Measured coupling: Registrar → 7 `Config` storage fields, ~78 refs; options priced
+  in [`specs/design-review.md`](specs/design-review.md) §5.
 - **Stake entitlement** — depositor-bound is implemented; name-bound (credit rides the token) would
   need core hooks and is rejected unless user research says otherwise.
 - **ENS surface** — settled: bytes4-only core; node reads via the optional `NodeIndex` adapter, node
@@ -129,6 +136,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 265 tests (9 fork tests skip without L1_RPC_URL / L2_RPC_URL)
+forge test          # 267 tests (9 fork tests skip without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

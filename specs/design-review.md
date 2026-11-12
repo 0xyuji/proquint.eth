@@ -1,9 +1,9 @@
-# Design review — research scope, evidence, and gates
+# Design review — evidence, research, and gates
 
-**Status: alpha contract design; pre-audit. This document separates what is *proven* from what is
-*assumed*, and defines the research needed before the design can be called freeze-ready.**
-Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (measured costs),
-[`stake.md`](stake.md) / [`stake-research.md`](stake-research.md) (stake sidecar).
+**Status: alpha contract design; pre-audit.** This document separates what is *proven* from what is
+*assumed*, lists the research still owed, and prices the one architectural alternative (Registrar
+extraction). Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (measured
+costs), [`stake.md`](stake.md) (stake sidecar).
 
 ## 1. What is actually proven (executable evidence)
 
@@ -12,13 +12,13 @@ Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (me
 | Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants, 64 runs × 2,560 handler calls, 0 reverts: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
 | Pricing formulas are pure and monotone; renewal path-independence at year boundaries | `test/Registrar.t.sol` fuzz (`priceWei`, `renewPriceWei`) |
 | Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Proquint.t.sol`, `test/Registrar.t.sol` |
-| Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 4 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
-| Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 8 tests: depositor-bound deposit/withdraw, staked registration (opt-in + insufficient-credit cases), permissionless keeper renewal, auto-pay stops after sale, unregistered ID, fuzz round-trip |
+| Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 5 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
+| Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 9 tests: depositor-bound deposit/withdraw, staked registration (opt-in + insufficient-credit cases), permissionless keeper renewal, auto-pay stops after sale, unregistered ID, two fuzz round-trips |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
-| Gas costs are as documented | controlled A/B in `specs/gas.md` |
+| Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (256 unit tests) plus 9 fork tests run green: **265 tests**.
+The core suite (258 unit tests) plus 9 fork tests run green: **267 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -38,12 +38,15 @@ The core suite (256 unit tests) plus 9 fork tests run green: **265 tests**.
 | # | Question | Experiment | Falsified if |
 | --- | --- | --- | --- |
 | Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation: rent curve, premium decay, renewal discount, transfer fee; measure Gini/hoarding vs flat rent | long-term holders dominate and secondary market stays thin |
-| Q2 | Is a yield-bearing stake variant ever justified (stETH/rETH/Aave)? | Monte Carlo over stETH APY + slashing scenarios, 1–10 y, compared with plain-ETH prepaid credit; track depletion vs top-ups | yield never covers median rent, or exit/slippage cost exceeds it — then the ETH sidecar stays the only version |
-| Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window; measure profitable sniping | sniping is profitable at realistic gas |
-| Q4 | Is no-upgrade acceptable? | migration rehearsal over 1k/5k names; measure cost/disruption | migration cost/loss exceeds benefit of shipping |
+| Q2 | Is a yield-bearing stake variant ever justified (stETH/rETH/Aave)? | Monte Carlo over APY + exit/slippage cost vs plain-ETH prepaid credit, 1–10 y; track depletion vs top-ups | yield never covers median rent, or exit cost exceeds it — then the ETH sidecar stays the only version |
+| Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
+| Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
 | Q5 | Are resolver records safe across ownership changes? | adversarial read tests + ENSIP-10 integrations | stale record served to a new owner in a realistic integration |
 | Q6 | Can reserves be griefed within `MAX_IDS`? | adversarial simulation of unsolicited transfers + `cleanReserve` | cheap permanent cap exhaustion |
 | Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork tests for lapse/reclaim/burn while relaying | mirror diverges from L1 on a supported path |
+| Q8 | Does the staked-registration flow work end to end, and what does the sidecar cost? | fork/integration run: commit → `registerWithStake` → keeper `renewWithStake` → sale (auto-pay stops); `forge snapshot` for `deposit`/`registerWithStake`/`renewWithStake`/`withdraw` | any step unreachable, credit stranded, or unused-sidecar deployments change core gas |
+| Q9 | Do users keep credit topped up? | indexer sampling of `Deposited`/`StakedRenew` over a pilot | credit distribution collapses; stake pays for a negligible share of renewals |
+| Q10 | Is depositor-bound entitlement right, and what does the dapp need? | post-sale user research; indexer query design for `weightOf(id)` | buyers expect credit to follow the token in volume — then revisit A8 |
 
 ## 4. Threat model
 
@@ -54,34 +57,82 @@ The core suite (256 unit tests) plus 9 fork tests run green: **265 tests**.
 | Griefer | unsolicited reserve mints / transfers | consent gate on mint-to-other; `cleanReserve`; transfer fee | unsolicited ERC-721 transfers remain (standard); Q6 |
 | Owner/admin | repoint `defaultResolver`, withdraw fees | single owner, no timelock, zero-address sentinel | admin compromise; needs governance/timelock decision |
 | Sidecar funder | top up someone else's credit | credit is depositor-bound: only the first depositor can spend/withdraw; funding cannot lock or block a name | funder can lose ETH to an ID they do not control (documented UX) |
-| Sidecar exploitation | drain credit via auto-pay | `renewWithStake` only draws while `ownerOfId == creditOwner`; `nonReentrant`; debits before calling the core | only the depositor's own name can spend their credit |
+| Sidecar exploitation | drain credit via auto-pay | `renewWithStake` only draws while the core owner matches `creditOwner`; `nonReentrant`; debits before calling the core | only the depositor's own name can spend their credit |
 | Bridge messenger | forge/withhold L2 messages | adapter gated to manager; messenger + `l1Sender` checks | messenger trust; A5 |
 | Resolver delegate | hijack reads | delegate scoped to setter while setter is current owner; data/logic split | A6 |
 
-## 5. Design gaps, ranked (what a reviewer should push on)
+## 5. Registrar extraction cost (alternative considered, deferred)
+
+The core is one deployment (`Proquint is Registry, Registrar, ERC721` over shared `Config`). The
+Registrar currently touches **7 `Config` storage fields in ~78 word-boundary references**:
+`_account` 27, `_token` 24, `commitments` 8, `_resolverOf` 6, `_approvals` 5, `_totalSupply` 4,
+`defaultResolver` 4. Extracting it means moving or exposing exactly those.
+
+| Option | Engineering | Gas | Verdict |
+| --- | --- | --- | --- |
+| **1. Stay monolithic** (chosen) | ~0; no interface, trust boundary, or audit delta | 0 | Matches "no cross-contract calls". Cost of change is a redeploy + record copy (§5.1) |
+| **2. Delegatecall facet** (replaceable Registrar, one address) | ~1–2 days + 40–60 tests (routing, frozen storage layout, selector clashes, `msg.value`, `receive()`); audit +1 contract | +~2.6k/call delegatecall +~1–2k dispatch ≈ **3–5%** on a 100–200k register | Only if pricing iterates more than once per release; document the layout freeze and upgrade key first |
+| **3. Separate Registrar contract** | ~1–2 weeks + test rewrite; ~10 privileged mutators or a purpose-built interface | several external calls ≈ **+30–70k/register**, plus repeated auth | Only if the Registrar is a separate product surface; privileged mutators are the attack surface the monolith avoids |
+
+Recommendation: **Option 1 for v0.1 alpha**, with the written migration policy below. The stake
+sidecar never forces a split — it is fully external, so extraction is orthogonal. Archive precedent
+supports option 2's *shape* (immutable core + replaceable policy pointer) if it ever becomes
+necessary; see §6.
+
+### 5.1 Alpha migration policy (no upgrade path)
+
+1. Deploy the new `Proquint` (+ resolver, + bridge manager). A new `ReputationStake` can be deployed
+   against the new core at any time; the old sidecar keeps its ETH and its owners withdraw from it —
+   the operator never migrates user credit.
+2. Batch-copy records: `id → owner, expiry, resolver` for every live/lapsed name, plus
+   `acceptsReserves` and `primary` per owner (~20–25k gas/name, ~100 names/tx; 5k names ≈ 0.1–0.13 B
+   gas).
+3. Drop commitments (ephemeral, 25 min TTL); users re-commit.
+4. Redeploy `BridgeManager` (its `registry` is immutable) and update the L2 mirror config.
+5. Update dapp addresses; verify `ownerOfId`/`phase` on a sample before announcing.
+
+## 6. Prior art — what the archive already tells us
+
+Full notes: [`research/README.md`](../research/README.md). Adopt: immutable core + replaceable policy
+pointer (old commitments/registrar funds stranded, no state migration — keep fee custody out of the
+replaceable contract); an explicit "policy decides, core enforces invariants" boundary; a
+liability-aware treasury bucket (pq4's `reserved = Σ prepaidDays`); pure, separately-tested pricing
+(tempo's inlined pricing had zero fuzz tests); commit binding to deployment + chain.
+
+Do not revive: hybrid v1/v2 subregistry ownership (tempo H-1); `defaultSubRegistry = address(this)`;
+unsolicited inbox delivery (superseded by the consent gate); broad `noBatching` on
+transfers/approvals/resolver writes; single-sig instant `setRegistrar`/`setDefaultResolver`,
+unrestricted `withdraw`, or `MAX_YEARS = 50` with unchecked pricing; resolver data+logic in one
+upgradeable contract; copying the archived tree (`redesign-2025-12` cannot build — reference only).
+
+Prior art on stake: no archived iteration used staking or slashing. Only prepaid rent and pq4's
+`reserved` liability bucket are deposit-like; commit fees are non-refundable and transfer penalties
+are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carry the evidence burden.
+
+## 7. Design gaps, ranked (what a reviewer should push on)
 
 1. **No pricing/demand research (Q1)** — the curve is a design choice, not an evidenced one. Blocking for "research phase", not for alpha.
-2. **No evidence the stake sidecar is used or useful (A2)** — the mechanism is tested, the demand is not; Q2 decides whether a yield variant is ever worth the dependency.
+2. **No evidence the stake sidecar is used or useful (A2)** — the mechanism is tested, the demand is not; Q8–Q10 decide whether it is a product surface or an experiment, and Q2 whether a yield variant is ever worth the dependency.
 3. **Commit-reveal efficacy unmeasured (Q3)** — the window is a guess.
-4. **Migration policy untested (Q4)** — `stake-research.md` §A.4b is a plan, not a rehearsal.
+4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — deliberate persistence is documented but not justified against ENS expectations.
 7. **Core invariant suite covers one deployment shape** — missing: re-registration after burn + premium-reclaim scenarios in the random walk (covered by unit tests, not fuzz), multi-actor transfers, tombstone interactions.
 8. **Bridge mirror lifecycle (Q7)** — no fork test for lapse/reclaim/burn while relaying.
-9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node
-   **writes** are id-based only, so an integration that can only call node setters would need a
-   delegated-auth adapter path (re-couples the core). No such integration is currently known.
+9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only, so an integration that can only call node setters would need a delegated-auth adapter path (re-couples the core). No such integration is currently known.
+10. **Sidecar test floor not yet extended** — missing: fork end-to-end (Q8), multi-funder deposit, reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing.
 
-## 6. Gates before freezing
+## 8. Gates before freezing
 
 - **G1 (research)**: Q1/Q2/Q3 experiments documented with data; design either confirmed or adjusted.
 - **G2 (security)**: external audit of core + stake sidecar + bridge; admin-surface decision (timelock vs renounce).
 - **G3 (operations)**: migration rehearsal (Q4) and deployment runbook (roles, treasury).
 - **G4 (compat)**: resolver record-lifecycle decision (A6) and ENSIP-10 integration check.
 - **G5 (evidence)**: extend the core invariant suite to re-registration/premium/multi-actor paths and the bridge lifecycle (Q7); adapter equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`).
+- **G6 (sidecar)**: Q8 end-to-end + gas A/B and the gap-10 tests; adoption data (Q9) before treating the sidecar as a product.
 
-## 7. Non-goals for the alpha
+## 9. Non-goals for the alpha
 
 Dapp polish, L2 stake mirroring, premium sharing to the previous owner, protocol-level `autoRenew`,
-yield-bearing stake backends (stETH/rETH/Aave — archived option), upgradeable registrar (measured but
+yield-bearing stake backends (stETH/rETH/Aave — archived), upgradeable registrar (measured in §5,
 deferred), financialized stake positions.

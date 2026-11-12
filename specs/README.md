@@ -14,10 +14,9 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
 | [`stake.md`](stake.md) | External stake/reputation sidecar | `src/stake/**` |
-| [`stake-research.md`](stake-research.md) | Stake/registrar research backlog & extraction cost | — |
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
 | [`design.md`](design.md) | Whole-design map, bytes4 core boundary, scope tiers/placement, decision log | — |
-| [`design-review.md`](design-review.md) | Research scope, threat model, evidence, gates | — |
+| [`design-review.md`](design-review.md) | Evidence, research questions, threat model, Registrar extraction cost, gates | — |
 
 ## System overview
 

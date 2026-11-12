@@ -35,7 +35,7 @@ permissionless entry points.
   depositor, after they opt in with `setAcceptsReserves(true)`) and `renewWithStake` (permissionless
   auto-pay: anyone can trigger it; credit is drawn only while the core owner still matches).
   `weightOf(id)` is the reputation weight. See `specs/stake.md`; the stETH/yield variant is
-  archived in `specs/stake-research.md`.
+  archived/deferred (see `specs/design-review.md` Q2 and `specs/design.md` §6).
 
 **Bridge** (`src/bridge/`, L1 authoritative, L2 resolution mirror — see `src/bridge/README.md`):
 - `l1/BridgeManager.sol` — standalone routing table (`chainId → adapter/target/extra`), auth via `registry.ownerOfId(id)`
