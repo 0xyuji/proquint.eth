@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import "forge-std/Script.sol";
 import {Proquint} from "src/Proquint.sol";
 import {UniversalResolver} from "src/Resolver.sol";
+import {StakeVault} from "src/stake/StakeVault.sol";
 
 contract ProquintDeploy is Script {
     /// @dev : Deploy
@@ -12,6 +13,15 @@ contract ProquintDeploy is Script {
         Proquint proquint = new Proquint(msg.sender);
         UniversalResolver resolver = new UniversalResolver(address(proquint));
         proquint.setDefaultResolver(address(resolver));
+
+        // Optional stake module: set STETH_ADDRESS (and optionally STAKE_TREASURY) to enable.
+        // Left unset, the core runs with the feature off (`stakeVault == 0`).
+        address steth = vm.envOr("STETH_ADDRESS", address(0));
+        address treasury = vm.envOr("STAKE_TREASURY", msg.sender);
+        if (steth != address(0)) {
+            StakeVault vault = new StakeVault(steth, address(proquint), treasury);
+            proquint.setStakeVault(address(vault));
+        }
         vm.stopBroadcast();
     }
 }

@@ -5,6 +5,7 @@ import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.so
 
 interface ILido {
     function submit(address referral) external payable returns (uint256 shares);
+    function balanceOf(address account) external view returns (uint256);
     function getPooledEthByShares(uint256 sharesAmount) external view returns (uint256);
     function getSharesByPooledEth(uint256 ethAmount) external view returns (uint256);
     function transferShares(address recipient, uint256 sharesAmount) external returns (uint256);
@@ -81,11 +82,20 @@ contract StakeVault is ReentrancyGuardTransient {
     function withdraw(bytes4 id, uint256 amountInEth) external nonReentrant {
         address payee = _entitled(id);
         require(msg.sender == payee, NotOwner());
-        uint256 held = sharesOf[uint256(uint32(id))];
-        uint256 sharesOut = stETH.getSharesByPooledEth(amountInEth);
-        require(sharesOut != 0 && sharesOut <= held, AmountTooLarge());
+        uint256 tokenId = uint256(uint32(id));
+        uint256 held = sharesOf[tokenId];
+        uint256 value = stETH.getPooledEthByShares(held);
+        require(amountInEth != 0 && amountInEth <= value, AmountTooLarge());
+        uint256 sharesOut;
+        if (amountInEth >= value) {
+            // Withdrawing the full value exits the position entirely (no dust left behind).
+            sharesOut = held;
+        } else {
+            sharesOut = stETH.getSharesByPooledEth(amountInEth);
+            if (sharesOut > held) sharesOut = held;
+        }
         unchecked {
-            sharesOf[uint256(uint32(id))] = uint128(held - sharesOut);
+            sharesOf[tokenId] = uint128(held - sharesOut);
         }
         lastOwner[uint256(uint32(id))] = payee;
         stETH.transferShares(payee, sharesOut);

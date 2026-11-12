@@ -160,6 +160,17 @@ contract StakeTest is Test {
         assertApproxEqAbs(steth.balanceOf(alice), 0.005 ether, 2);
     }
 
+    function test_withdraw_fullValue_roundsSafely() public {
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: 0.02 ether}(TEST_ID);
+        uint256 value = vault.valueOf(TEST_ID);
+        vm.prank(alice);
+        vault.withdraw(TEST_ID, value);
+        assertEq(vault.valueOf(TEST_ID), 0);
+        assertApproxEqAbs(steth.balanceOf(alice), 0.02 ether, 2);
+    }
+
     function test_withdraw_onlyEntitled() public {
         _register(alice, TEST_ID, TEST_SECRET);
         vm.prank(alice);

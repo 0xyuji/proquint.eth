@@ -152,7 +152,11 @@ per-module specs in `specs/`.
   `entitledOf`/`claim`, `payRenewal`, `deposit`/`depositShares`/`withdraw`) + frozen interface
   `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all
   try/catch). `test/Stake.t.sol` covers deposit/withdraw, funded renewal + shortfall, disabled and
-  reverting-helper fallbacks, and claim on burn/reclaim/`cleanReserve` (12 tests). Suite 252 green.
+  reverting-helper fallbacks, and claim on burn/reclaim/`cleanReserve` (13 tests).
+  **R1 closed:** `test/fork/StakeFork.t.sol` runs against real mainnet Lido when `L1_RPC_URL` is
+  set (skips otherwise) and passes: deposit tracks the real share rate, renewal draws real stETH
+  to the treasury, full-value withdrawal exits with no dust. Deploy wiring is opt-in via
+  `STETH_ADDRESS`/`STAKE_TREASURY` in `script/Deploy.s.sol`. Suite 256 green.
 
 ---
 

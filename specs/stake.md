@@ -59,7 +59,8 @@ interface IStakeVault {
 
 `claim(id)` is the one release primitive; register/burn hooks call it and there is no separate
 "release". It never touches stETH in the core. Rounding: deposits credit submit's returned
-shares; `valueOf` rounds down; draws round shares up (protocol-favourable).
+shares; `valueOf` rounds down; draws round shares up (protocol-favourable). Withdrawing the full
+`valueOf` exits the position entirely (no dust).
 - **Registrar policy layer is the design intent**, but the current deployment is one immutable
   `Proquint`; extraction cost is measured in [`stake-research.md`](stake-research.md) §A and the
   alpha decision is recorded there. The helper boundary is the first modular seam and does not
