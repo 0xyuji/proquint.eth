@@ -148,6 +148,11 @@ per-module specs in `specs/`.
   micros — suite 240 green, register median ~198.1k vs ~200.6k). Tier-2 pending decisions
   (`_resolverOf` skip on burns, bridge packing, Blockies), Tier-3 packing refactors, and the
   stake-hook gas shape (hook inside `prev_ != 0`; mutable vs immutable vault).
+  **Stake module implemented:** `src/stake/StakeVault.sol` (shared stETH, per-ID shares,
+  `entitledOf`/`claim`, `payRenewal`, `deposit`/`depositShares`/`withdraw`) + frozen interface
+  `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all
+  try/catch). `test/Stake.t.sol` covers deposit/withdraw, funded renewal + shortfall, disabled and
+  reverting-helper fallbacks, and claim on burn/reclaim/`cleanReserve` (12 tests). Suite 252 green.
 
 ---
 

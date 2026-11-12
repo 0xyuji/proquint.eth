@@ -1,6 +1,7 @@
 # Stake module — optional prepaid renewal, rep by ID (research scope)
 
-**Status: design only, nothing implemented (v0.1 alpha).** Supersedes the earlier v4
+**Status: module implemented (v0.1 alpha), design doc.** `src/stake/StakeVault.sol` + the frozen
+interface in §2 are live; core hooks are opt-in behind `Config.stakeVault` (zero = off). Supersedes the earlier v4
 yield-deposit/stake-scope drafts (deleted). Extraction costs and the research/test backlog live in
 [`stake-research.md`](stake-research.md); core gas opportunities in
 [`gas-golfing.md`](gas-golfing.md).
@@ -36,24 +37,27 @@ Proquint (immutable: names, ownership, expiry, resolver)
 
 ```solidity
 interface IStakeVault {
-    /// @notice Deposit msg.value into `id`'s stake. Only the live name owner (or approved).
+    /// @notice Deposit msg.value into `id`'s stake (live owner only).
     function deposit(bytes4 id) external payable;
-    /// @notice Withdraw stETH worth `amountInEth` to the caller (owner/last owner only).
+    /// @notice Deposit existing stETH shares (rate-limit fallback path; needs allowance).
+    function depositShares(bytes4 id, uint256 sharesAmount) external;
+    /// @notice Withdraw stETH worth `amountInEth` to the entitled party.
     function withdraw(bytes4 id, uint256 amountInEth) external;
-    /// @notice Draw up to `maxStEthIn` from `id`'s stake towards a renewal; returns ETH paid.
+    /// @notice Draw up to `maxStEthIn` (ETH terms) towards a renewal; returns ETH paid.
     ///         Converts at Lido's share rate (shares rounded up), transfers stETH to treasury.
+    ///         Callable only by the Proquint deployment.
     function payRenewal(bytes4 id, uint256 maxStEthIn) external returns (uint256 paidEth);
     /// @notice ETH value of the stake (Lido `getPooledEthByShares`, rounds down).
     function valueOf(bytes4 id) external view returns (uint256);
-    /// @notice Address entitled to `id`'s remaining stake (live owner, else last recorded).
-    function lastOwner(bytes4 id) external view returns (address);
-    /// @notice Release leftover stake to `lastOwner` — the only release primitive,
-    ///         permissionless to trigger; used by the reclaim hooks.
+    /// @notice Party entitled to `id`'s remaining stake (record owner, else last owner).
+    function entitledOf(bytes4 id) external view returns (address);
+    /// @notice Release all of the stake to `entitledOf` — the only release primitive,
+    ///         permissionless to trigger; used by the reclaim/burn hooks.
     function claim(bytes4 id) external;
 }
 ```
 
-`claim(id)` is the one release primitive; register hooks call it and there is no separate
+`claim(id)` is the one release primitive; register/burn hooks call it and there is no separate
 "release". It never touches stETH in the core. Rounding: deposits credit submit's returned
 shares; `valueOf` rounds down; draws round shares up (protocol-favourable).
 - **Registrar policy layer is the design intent**, but the current deployment is one immutable

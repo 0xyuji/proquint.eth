@@ -58,6 +58,12 @@ abstract contract Registry is Config {
         defaultResolver = newResolver;
     }
 
+    /// @notice Enable or disable the optional stake module (`address(0)` disables every hook).
+    function setStakeVault(address newVault) external onlyOwner {
+        emit StakeVaultSet(stakeVault, newVault);
+        stakeVault = newVault;
+    }
+
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
     ///         the same expiry gate as `ownerOfId`/`ownerOfNode`, so a stale owner can't repoint
     ///         resolution during grace/premium.

@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
+import {IStakeVault} from "./stake/IStakeVault.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /**
@@ -77,6 +78,7 @@ abstract contract Registrar is Config {
 
         address prev_ = _token[tokenId].owner;
         if (prev_ != address(0)) {
+            _claimStake(ID);
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
                 _account[prev_].primary = 0;
@@ -132,6 +134,7 @@ abstract contract Registrar is Config {
 
         address prev_ = _token[tokenId].owner;
         if (prev_ != address(0)) {
+            _claimStake(ID);
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
                 _account[prev_].primary = 0;
@@ -202,6 +205,7 @@ abstract contract Registrar is Config {
         }
         require(p == 0, HasPrimary());
 
+        _claimStake(ID);
         delete _approvals[tokenId];
         if (_account[prev_].primary == tokenId) {
             _account[prev_].primary = 0;
@@ -255,12 +259,22 @@ abstract contract Registrar is Config {
 
         uint256 remaining = exp > block.timestamp ? exp - block.timestamp : 0;
         uint256 price = renewPriceWei(yrs, remaining, LibProquint.isTwin(ID));
-        require(msg.value >= price, InsufficientPayment());
+
+        // Optional stake: draw up to the price from the ID's stake, then charge the rest.
+        // A helper failure must never block renewal — fall through to the full price.
+        uint256 rebate;
+        address vault = stakeVault;
+        if (vault != address(0)) {
+            try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
+                rebate = paid;
+            } catch {}
+        }
+        require(msg.value + rebate >= price, InsufficientPayment());
         // forge-lint: disable-next-line(unsafe-typecast)
         newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].expiry = newExpiry;
 
-        _refundExcess(msg.value, price);
+        _refundExcess(msg.value + rebate, price);
         emit Renewed(ID, newExpiry);
     }
 
@@ -276,6 +290,8 @@ abstract contract Registrar is Config {
         require(_account[msg.sender].primary != tokenId, PrimaryLocked());
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
+        // Return the burner's remaining stake before the record disappears.
+        _claimStake(ID);
         delete _approvals[tokenId];
         _token[tokenId].expiry = 0;
         // `_resolverOf` is intentionally left set: burns clear existence/availability, and a
@@ -321,6 +337,14 @@ abstract contract Registrar is Config {
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
+
+    /// @dev Release an ID's optional stake to its entitled party. Failure is swallowed so a
+    ///      misbehaving module can never block registration, renewal, or burning.
+    function _claimStake(bytes4 ID) internal {
+        address vault = stakeVault;
+        if (vault == address(0)) return;
+        try IStakeVault(vault).claim(ID) {} catch {}
+    }
 
     /// @dev Unpack `input` = bytes1(yrs) ++ bytes4(id) ++ bytes27(secret), normalizing the id.
     function _decodeInput(bytes32 input) internal pure returns (uint8 yrs, bytes4 ID, bytes27 secret) {
