@@ -294,8 +294,10 @@ abstract contract Registrar is Config {
     /// @dev Renewal rebate from the optional stake. Only the record owner may draw; externals are
     ///      contained so the module can never block renewal, and the credit is clamped to price.
     function _stakeRebate(bytes4 ID, uint256 tokenId, uint256 price) internal returns (uint256 rebate) {
+        // Ownership first: an outsider's renewal never pays the `stakeVault` SLOAD.
+        if (_token[tokenId].owner != msg.sender) return 0;
         address vault = stakeVault;
-        if (vault == address(0) || _token[tokenId].owner != msg.sender) return 0;
+        if (vault == address(0)) return 0;
         try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
             rebate = paid > price ? price : paid;
         } catch {}

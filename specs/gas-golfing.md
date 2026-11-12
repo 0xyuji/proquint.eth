@@ -85,6 +85,17 @@ returns the stored `0`). Reclaims only reset a custom pointer. This trades a doc
 change (no "opt out" of the default via `setResolverForId(id, 0)`) for ~22k gas per fresh
 registration.
 
+## Gas experiments rejected (measured)
+
+- **Packed `Token.isPrimary` bit** (replace the cold `_account[from].primary` read in
+  `transferFrom`): `transferFrom` median −2,007, but `clearPrimary` +5,288 and `setPrimary`
+  +~4k, because the bit must be cleared on the old token (a cold write) while transfers only
+  save one warm read. Net-negative for the common "clear primary → sell" flow and it adds a
+  derived flag; reverted.
+- **Immutable `stakeVault`** (avoid ~2.1k SLOAD on every `renew` when disabled): incompatible
+  with opt-in deployment (vault needs the Proquint address) and rotation; mutable retained.
+  Mitigation kept: `_stakeRebate` checks ownership first, so outsider renewals skip the SLOAD.
+
 ## Readability refactors (behaviour-preserving)
 
 Branch helpers extracted: `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` / `_clearDeadPrimary`
