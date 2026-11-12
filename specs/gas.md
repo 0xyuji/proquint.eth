@@ -57,8 +57,9 @@ stake `deposit` ~172.7k (Lido `submit` dominates) · `payRenewal` ~71.5k · `cla
 - `_idsByNode` written only on fresh mints.
 - **Hot paths fully inline** (register/burn/renew/transfer/Registry views/Resolver store-route/stake
   deposit-withdraw-draw). Only context-free primitives stay shared: `_commitmentOf` (single source
-  of the domain-separated digest), `_decodeInput`, `priceWei`/`renewPriceWei`, `_refundExcess`,
-  `StakeVault._entitled` (entitlement rule must not diverge).
+  of the domain-separated digest), `_decodeInput`, `priceWei`, `_refundExcess`,
+  `StakeVault._entitled` (entitlement rule must not diverge). `renewPriceWei` is a **public quote**
+  (clients/fuzz tests call it; it is not a hidden one-off helper).
 - `withdraw()` via `safeTransferAllETH(msg.sender)`; `unchecked` refund subtraction.
 
 **Rejected (measured net-negative)**
