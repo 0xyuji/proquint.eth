@@ -18,7 +18,7 @@ Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (me
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md` |
 
-The core suite (244 unit tests) plus 9 fork tests run green: **253 tests**.
+The core suite (256 unit tests) plus 9 fork tests run green: **265 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 

@@ -11,7 +11,7 @@ yield-stake design that once filled this file is **archived** — see §E for wh
 ### A.0 The coupling, measured
 
 **Historical snapshot** (pre-inline, pre-bytes4): `Proquint is Registry, Registrar, ERC721` over one
-immutable `Config`. `_idsByNode` has since been removed from the core (see `core-boundary.md`);
+immutable `Config`. `_idsByNode` has since been removed from the core (see `design.md` §2);
 the coupling argument stands, only the counts shrank. Registrar references the remaining shared
 state variables 71 times:
 

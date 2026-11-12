@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import "forge-std/Test.sol";
-import {Proquint} from "src/Proquint.sol";
-import {NodeIndex} from "src/NodeIndex.sol";
-import {Registrar} from "src/Registrar.sol";
+import {CoreFixture} from "./CoreFixture.sol";
 import {UniversalResolver} from "src/Resolver.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
@@ -23,20 +20,9 @@ contract MalformedDelegateResolver {
     }
 }
 
-contract UniversalResolverTest is Test {
-    Proquint public registry;
-    Registrar public registrar;
-    UniversalResolver public resolver;
-    NodeIndex public index;
+contract UniversalResolverTest is CoreFixture {
 
-    address public deployer = makeAddr("deployer");
-    address public alice = makeAddr("alice");
-    address public bob = makeAddr("bob");
 
-    bytes4 constant TEST_ID = bytes4(0x00010002);
-    bytes27 constant TEST_SECRET = bytes27(uint216(42));
-    uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
-    uint256 constant COMMIT_FEE = 1e12; // 1 szabo
 
     bytes32 constant KEY_ADDR = keccak256("addr");
     bytes32 constant KEY_TEXT = keccak256("text");
@@ -49,28 +35,11 @@ contract UniversalResolverTest is Test {
         return index.ownerOfNode(node_);
     }
 
-    function setUp() public {
-        vm.warp(1_700_000_000);
-        registry = new Proquint(deployer);
-        registrar = Registrar(address(registry));
-        index = new NodeIndex(address(registry));
-        resolver = new UniversalResolver(address(index));
-        vm.prank(deployer);
-        registry.setDefaultResolver(address(resolver));
-        vm.deal(alice, 100 ether);
-
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 input = bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET));
-        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
-        vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
-        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
-        vm.prank(alice);
-        registrar.register{value: 1 ether}(input);
-        index.index(ID);
+    function setUp() public override {
+        super.setUp();
+        _registerPrimary(alice, TEST_ID, TEST_SECRET);
         node = registry.getNode(TEST_ID);
     }
-
     function test_writeAndGet() public {
         vm.prank(alice);
         resolver.write(node, KEY_ADDR, abi.encode(alice));

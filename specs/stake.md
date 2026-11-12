@@ -227,4 +227,4 @@ sidecar adds no core invariants because it changes no core state beyond ordinary
 A feature belongs in the sidecar only if it (a) needs no core hook or stored core pointer, (b) adds
 no custody of a yield-bearing or oracle-priced asset, and (c) keeps the depositor-bound,
 per-ID-credit model. Anything else is a product decision to be argued with data first, per
-[`scope-options.md`](scope-options.md) and [`design-review.md`](design-review.md).
+[`design.md`](design.md) (scope tiers/placement) and [`design-review.md`](design-review.md).

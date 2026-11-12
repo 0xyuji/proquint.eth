@@ -16,10 +16,8 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`stake.md`](stake.md) | External stake/reputation sidecar | `src/stake/**` |
 | [`stake-research.md`](stake-research.md) | Stake/registrar research backlog & extraction cost | — |
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
-| [`design.md`](design.md) | Whole-design map and simplification decision log | — |
+| [`design.md`](design.md) | Whole-design map, bytes4 core boundary, scope tiers/placement, decision log | — |
 | [`design-review.md`](design-review.md) | Research scope, threat model, evidence, gates | — |
-| [`scope-options.md`](scope-options.md) | Scope tiers (minimal vs stake wrapper), placement options, add/remove | — |
-| [`core-boundary.md`](core-boundary.md) | bytes4-land core + ENS/reputation sidecars; Registry/Registrar boundary | — |
 
 ## System overview
 

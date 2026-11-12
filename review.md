@@ -14,7 +14,7 @@ This is a design/security review, not an audit or a proof of security.
 > **Later architecture note:** the core has since moved to bytes4-only storage and the stake layer
 > became an external sidecar. References below to `_idsByNode`, `ownerOfNode` on the core,
 > `setResolverForNode`, or `Config.stakeVault` describe the reviewed snapshot, not current code.
-> Current design: `specs/design.md`, `specs/core-boundary.md`, `specs/stake.md`.
+> Current design: `specs/design.md`, `specs/stake.md`.
 
 ---
 
