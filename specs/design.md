@@ -131,7 +131,7 @@ deployment).
 
 **Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
 out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
-**274 total = 265 unit + 9 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
+**276 total = 267 unit + 9 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
 
@@ -209,8 +209,10 @@ only yield whose coverage was unproven (Q2).
 - **Sidecar discovery** — operator-configured address vs an on-chain registry of sidecars (keep any
   registry off the core).
 - **Admin surface** — instant single-owner today; timelock or renounce (G2).
-- **Core invariant extension** — re-registration/premium/multi-actor paths in the random walk (G5).
-- **Bridge lifecycle fork test** — lapse/reclaim/burn while relaying (Q7).
+- **Core invariant extension** — premium-reclaim in the random walk (blocked by `noBatching`);
+  multi-actor and re-registration paths are covered (G5).
+- **Bridge lifecycle fork test** — lapse → re-register → relay is covered (Q7); burn-without-reclaim
+  remains unit-only.
 - **Registrar extraction (Option 2)** — only if pricing must iterate within a release cycle.
 - **Research data** — Q1 pricing/demand, Q2 yield-vs-plain-ETH, Q3 commit-reveal MEV, Q4 migration
   rehearsal, Q5 resolver records across ownership, Q6 reserve griefing, Q8 staked end-to-end cost,

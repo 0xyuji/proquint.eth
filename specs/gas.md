@@ -29,7 +29,7 @@ git stash pop -q
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; resolver ~±0 |
 | **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 
-Test coverage: `forge test` = 274 tests (265 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
+Test coverage: `forge test` = 276 tests (267 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 9 fork tests skip without RPC).
 
 Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call

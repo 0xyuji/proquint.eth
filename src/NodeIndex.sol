@@ -23,12 +23,14 @@ interface IIdView {
 ///      do not own grants nothing.
 contract NodeIndex is INodeSource {
     error ZeroAddress();
+    error NotAContract();
 
     IIdView public immutable core;
     mapping(bytes32 node => uint32 id) public idOf;
 
     constructor(address core_) {
         require(core_ != address(0), ZeroAddress());
+        require(core_.code.length != 0, NotAContract());
         core = IIdView(core_);
     }
 

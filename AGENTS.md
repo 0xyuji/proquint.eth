@@ -3,7 +3,7 @@
 ## Commands
 
 - Build: `forge build`
-- Test: `forge test` (all suites must pass; 265 unit tests, plus 9 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 274 total)
+- Test: `forge test` (all suites must pass; 267 unit tests, plus 9 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 276 total)
 - Test (fast, Solar; never for production builds): `FOUNDRY_PROFILE=solar forge test`
 - Gas: `forge test --gas-report`
 - Deploy (local): `./script/anvil.sh` (anvil + `forge script script/Deploy.s.sol`)

@@ -18,7 +18,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (265 unit tests) plus 9 fork tests run green: **274 tests**.
+The core suite (267 unit tests) plus 9 fork tests run green: **276 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -41,9 +41,9 @@ The core suite (265 unit tests) plus 9 fork tests run green: **274 tests**.
 | Q2 | Is a yield-bearing stake variant ever justified (stETH/rETH/Aave)? | Monte Carlo over APY + exit/slippage cost vs plain-ETH prepaid credit, 1–10 y; track depletion vs top-ups | yield never covers median rent, or exit cost exceeds it — then the ETH sidecar stays the only version |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
 | Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
-| Q5 | Are resolver records safe across ownership changes? | adversarial read tests + ENSIP-10 integrations | stale record served to a new owner in a realistic integration |
+| Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
 | Q6 | Can reserves be griefed within `MAX_IDS`? | adversarial simulation of unsolicited transfers + `cleanReserve` | cheap permanent cap exhaustion |
-| Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork tests for lapse/reclaim/burn while relaying | mirror diverges from L1 on a supported path |
+| Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork test: lapse → re-register → bridge → relayed frame updates the mirror (done) | mirror diverges from L1 on a supported path |
 | Q8 | Does the staked-registration flow work end to end, and what does the sidecar cost? | fork/integration run: commit → `registerWithStake` → keeper `renewWithStake` → sale (auto-pay stops); `forge snapshot` for `deposit`/`registerWithStake`/`renewWithStake`/`withdraw` | any step unreachable, credit stranded, or unused-sidecar deployments change core gas |
 | Q9 | Do users keep credit topped up? | indexer sampling of `Deposited`/`StakedRenew` over a pilot | credit distribution collapses; stake pays for a negligible share of renewals |
 | Q10 | Is depositor-bound entitlement right, and what does the dapp need? | post-sale user research; indexer query design for `weightOf(id)` | buyers expect credit to follow the token in volume — then revisit A8 |
@@ -116,9 +116,9 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
 3. **Commit-reveal efficacy unmeasured (Q3)** — the window is a guess.
 4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
-6. **Resolver record lifecycle (A6)** — policy is decided (records persist; the core resolver pointer is cleared on reclaim/burn), still pending external integration validation (Q5/G4).
-7. **Core invariant suite covers one deployment shape** — missing: re-registration after burn + premium-reclaim scenarios in the random walk (covered by unit tests, not fuzz), multi-actor transfers, tombstone interactions (G5).
-8. **Bridge mirror lifecycle (Q7)** — no fork test for lapse/reclaim/burn while relaying.
+6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).
+7. **Core invariant suite** — multi-actor transfers/primary changes and re-registration after burn are covered; premium-reclaim in the random walk is blocked by `noBatching` (commit+reveal in one handler tx), so it stays unit-covered (G5).
+8. **Bridge mirror lifecycle (Q7)** — covered by `test_fork_lifecycle_reclaim_mirrorsNewOwner`; burn-without-reclaim still unit-only.
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Sidecar test floor** — credit-owner-only funding, grace renewal and keeper limits are now covered; still missing: fork end-to-end (Q8), reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing (G6).
 

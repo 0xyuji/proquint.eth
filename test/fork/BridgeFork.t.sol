@@ -20,6 +20,7 @@ import {L2Registry} from "src/bridge/l2/L2Registry.sol";
  *      forks use `script/anvil-forks.sh`.
  */
 contract BridgeForkTest is Test {
+    receive() external payable {}
     /// @dev OP mainnet `L1CrossDomainMessenger` proxy on ethereum mainnet.
     address internal constant L1_MESSENGER = 0x25ace71c97B33Cc4729CF772ae268934F7ab5fA1;
     /// @dev Canonical `L2CrossDomainMessenger` predeploy — same on every OP Stack chain.
@@ -182,6 +183,65 @@ contract BridgeForkTest is Test {
         assertTrue(ok, string(ret));
 
         assertEq(l2reg.ownerOfId(id), to);
+    }
+
+
+    /// A lapsed name reclaimed by a new owner can bridge again; the L2 mirror follows.
+    function test_fork_lifecycle_reclaim_mirrorsNewOwner() public onlyFork {
+        bytes4 id = bytes4(uint32(0x10203040));
+        bytes27 secret = bytes27(uint216(0x5eed));
+        address alice = address(0xA11CE);
+        address bob = address(0xB0B);
+
+        // L1: alice registers and bridges; apply the real frame on L2.
+        vm.selectFork(l1Fork);
+        vm.deal(alice, 1 ether);
+        vm.deal(bob, 1 ether);
+        bytes32 aliceCommitment = proquint.makeCommitment(id, secret, alice);
+        vm.prank(alice);
+        proquint.commit{value: 0.001 ether}(aliceCommitment);
+        vm.warp(block.timestamp + 30);
+        vm.prank(alice);
+        proquint.register{value: 0.001 ether}(bytes32(abi.encodePacked(uint8(1), id, secret)));
+
+        vm.recordLogs();
+        vm.prank(alice);
+        manager.bridge(id, L2_CHAIN_ID, alice);
+        (, bytes memory firstFrame,,) = abi.decode(_sentMessage().data, (address, bytes, uint256, uint256));
+
+        vm.selectFork(l2Fork);
+        _mockL1Sender(address(adapter));
+        vm.prank(L2_MESSENGER);
+        (bool ok1, bytes memory ret1) = address(l2bridge).call(firstFrame);
+        assertTrue(ok1, string(ret1));
+        assertEq(l2reg.ownerOfId(id), alice);
+
+        // L1: let it fully lapse; bob re-registers and bridges himself.
+        vm.selectFork(l1Fork);
+        uint64 exp = proquint.expiry(uint256(uint32(id)));
+        // Track time locally: via_ir may cache TIMESTAMP across `vm.warp`.
+        uint256 t = uint256(exp) + 400 days;
+        vm.warp(t);
+        bytes32 bobCommitment = proquint.makeCommitment(id, secret, bob);
+        vm.prank(bob);
+        proquint.commit{value: 0.001 ether}(bobCommitment);
+        t += 30;
+        vm.warp(t);
+        vm.prank(bob);
+        proquint.register{value: 0.001 ether}(bytes32(abi.encodePacked(uint8(1), id, secret)));
+        assertEq(proquint.ownerOfId(id), bob);
+
+        vm.recordLogs();
+        vm.prank(bob);
+        manager.bridge(id, L2_CHAIN_ID, bob);
+        (, bytes memory secondFrame,,) = abi.decode(_sentMessage().data, (address, bytes, uint256, uint256));
+
+        vm.selectFork(l2Fork);
+        _mockL1Sender(address(adapter));
+        vm.prank(L2_MESSENGER);
+        (bool ok2, bytes memory ret2) = address(l2bridge).call(secondFrame);
+        assertTrue(ok2, string(ret2));
+        assertEq(l2reg.ownerOfId(id), bob, "mirror follows the reclaimed owner");
     }
 
     /* ────────────────────────────── helpers ─────────────────────────── */

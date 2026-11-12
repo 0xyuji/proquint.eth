@@ -15,12 +15,14 @@ import {IMessenger} from "../common/IMessenger.sol";
 contract GenericMessengerAdapter is IBridgeAdapter {
     error ZeroAddress();
     error Unauthorized();
+    error NotAContract();
 
     IMessenger public immutable messenger;
     address public immutable manager;
 
     constructor(address messenger_, address manager_) {
         require(messenger_ != address(0) && manager_ != address(0), ZeroAddress());
+        require(messenger_.code.length != 0 && manager_.code.length != 0, NotAContract());
         messenger = IMessenger(messenger_);
         manager = manager_;
     }

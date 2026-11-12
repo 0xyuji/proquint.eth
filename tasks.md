@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 274 tests green (265 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 276 tests green (267 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -102,7 +102,8 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **Q4 migration rehearsal** — record copy over 1k/5k names.
 - [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
 - [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
-- [ ] **Q7 bridge lifecycle fork test** — lapse/reclaim/burn while relaying.
+- [x] **Q7 bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
+      re-register → bridge → real relayed frame updates the L2 mirror).
 - [ ] **Q8 staked end-to-end + sidecar cost** — commit → `registerWithStake` → keeper renewal → sale;
       snapshot `deposit`/`registerWithStake`/`renewWithStake`/`withdraw`.
 - [ ] **Q9 credit top-up behaviour** — indexer sampling of `Deposited`/`StakedRenew` in a pilot.
@@ -112,7 +113,9 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
 - [ ] **G4 (compat)** — resolver record policy (decided: persist) and ENSIP-10 check.
 - [ ] **G6 (sidecar)** — Q8 end-to-end + gas A/B; adoption data (Q9).
-- [ ] **G5** extend core invariants to re-registration/premium/multi-actor paths.
+- [ ] **G5** extend core invariants — done: multi-actor transfers/primaries (3 actors);
+      re-registration after burn already exercised. Remaining: premium-reclaim in the random walk
+      (commit+reveal cannot run inside one handler tx because of `noBatching`; covered by unit tests).
 - [ ] **Admin surface** — timelock vs renounce for `setDefaultResolver` / `withdraw`.
 
 ### Core / adapter (follow-ups)
@@ -163,6 +166,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 274 tests (265 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 276 tests (267 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

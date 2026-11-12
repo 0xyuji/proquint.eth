@@ -29,6 +29,7 @@ contract UniversalResolver {
     error LengthMismatch();
     error InvalidRequest();
     error InvalidDelegate();
+    error NotAContract();
 
     event Approval(bytes32 indexed node, address indexed operator, bool approved);
     event RecordUpdated(bytes32 indexed node, bytes32 indexed key);
@@ -49,6 +50,7 @@ contract UniversalResolver {
 
     constructor(address nodeSource_) {
         require(nodeSource_ != address(0), ZeroAddress());
+        require(nodeSource_.code.length != 0, NotAContract());
         nodeSource = INodeSource(nodeSource_);
     }
 

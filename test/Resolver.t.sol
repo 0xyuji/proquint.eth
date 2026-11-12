@@ -441,6 +441,27 @@ contract UniversalResolverTest is CoreFixture {
         bytes32 arbitraryNode = keccak256(abi.encodePacked("example.eth"));
         assertEq(arbitraryNode, keccak256(abi.encodePacked("example.eth")));
     }
+    function test_records_ownerScopedAfterTransfer() public {
+        bytes32 key = keccak256("addr");
+        vm.prank(alice);
+        resolver.write(node, key, abi.encode(alice));
+
+        // Transfer the name to bob.
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, uint256(uint32(TEST_ID)));
+
+        // The previous owner can no longer write; the new owner can overwrite.
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.Unauthorized.selector);
+        resolver.write(node, key, abi.encode(alice));
+        vm.prank(bob);
+        resolver.write(node, key, abi.encode(bob));
+
+        // Until overwritten, the old value is readable — documented persistence policy.
+        assertEq(resolver.records(node, key), abi.encode(bob));
+    }
 }
 
 contract SimpleContract {
@@ -449,4 +470,5 @@ contract SimpleContract {
     constructor(address owner_) {
         owner = owner_;
     }
+
 }

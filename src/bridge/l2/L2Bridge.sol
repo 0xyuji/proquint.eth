@@ -25,6 +25,7 @@ contract L2Bridge {
     error ZeroAddress();
     error BadOp();
     error ChainIdOverflow();
+    error NotAContract();
 
     event MessengerUpdated(address indexed previousMessenger, address indexed newMessenger);
     event L1SenderUpdated(address indexed previousSender, address indexed newSender);
@@ -44,6 +45,7 @@ contract L2Bridge {
             ZeroAddress()
         );
         require(l1ChainId_ <= type(uint64).max, ChainIdOverflow());
+        require(l2Messenger_.code.length != 0 && registry_.code.length != 0, NotAContract());
         owner = owner_;
         l2Messenger = l2Messenger_;
         l1Sender = l1Sender_;

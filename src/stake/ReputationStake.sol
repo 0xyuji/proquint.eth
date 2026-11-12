@@ -26,6 +26,7 @@ interface IProquintCore {
 ///      depositor, so a name sale cannot hand the credit to the buyer.
 contract ReputationStake is ReentrancyGuardTransient {
     error ZeroAddress();
+    error NotAContract();
     error ZeroAmount();
     error NotCreditOwner();
     error InsufficientCredit();
@@ -46,6 +47,7 @@ contract ReputationStake is ReentrancyGuardTransient {
 
     constructor(address core_) {
         require(core_ != address(0), ZeroAddress());
+        require(core_.code.length != 0, NotAContract());
         core = IProquintCore(core_);
     }
 

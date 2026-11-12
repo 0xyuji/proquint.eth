@@ -27,6 +27,7 @@ contract BridgeManager {
     error ZeroAddress();
     error UnknownChain(uint256 chainId);
     error ExtraOverflow();
+    error NotAContract();
 
     event ChainSet(uint256 indexed chainId, address adapter, address target, uint256 extra);
     event ChainRemoved(uint256 indexed chainId);
@@ -47,6 +48,7 @@ contract BridgeManager {
 
     constructor(address registry_) {
         require(registry_ != address(0), ZeroAddress());
+        require(registry_.code.length != 0, NotAContract());
         registry = registry_;
         owner = msg.sender;
     }

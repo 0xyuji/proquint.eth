@@ -22,6 +22,7 @@ contract OPStackAdapter is IBridgeAdapter {
     error Unauthorized();
     error GasLimitOverflow();
     error NonZeroValue();
+    error NotAContract();
 
     /// @dev The L2 receiver entry point (`bytes4(keccak256("onL1Message(bytes)")) == 0x33402ec6`).
     bytes4 internal constant ON_L1_MESSAGE_SELECTOR = bytes4(keccak256("onL1Message(bytes)"));
@@ -31,6 +32,7 @@ contract OPStackAdapter is IBridgeAdapter {
 
     constructor(address messenger_, address manager_) {
         require(messenger_ != address(0) && manager_ != address(0), ZeroAddress());
+        require(messenger_.code.length != 0 && manager_.code.length != 0, NotAContract());
         messenger = IL1CrossDomainMessenger(messenger_);
         manager = manager_;
     }

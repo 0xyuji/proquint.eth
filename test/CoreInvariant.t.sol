@@ -14,16 +14,18 @@ contract CoreHandler is Test {
     Proquint public immutable p;
     address public immutable a;
     address public immutable b;
+    address public immutable c;
 
     uint256[] public ids;
     mapping(uint256 => bool) public hasCommitment;
 
     bytes27 internal constant SECRET = bytes27(uint216(7));
 
-    constructor(Proquint p_, address a_, address b_, uint256[] memory ids_) {
+    constructor(Proquint p_, address a_, address b_, address c_, uint256[] memory ids_) {
         p = p_;
         a = a_;
         b = b_;
+        c = c_;
         for (uint256 i; i < ids_.length; ++i) {
             ids.push(ids_[i]);
         }
@@ -85,16 +87,19 @@ contract CoreHandler is Test {
         try p.setPrimary(bytes4(uint32(id))) {} catch {}
     }
 
-    function clearPrimary(address who) external {
-        vm.prank(who == b ? b : a);
+    function clearPrimary(uint8 whoIdx) external {
+        uint8 idx = uint8(bound(whoIdx, 0, 2));
+        address who = idx == 0 ? a : idx == 1 ? b : c;
+        vm.prank(who);
         try p.clearPrimary() {} catch {}
     }
 
-    function transfer(uint256 seed, bool toB) external {
+    function transfer(uint256 seed, uint8 toIdx) external {
         uint256 id = _pick(seed);
         address owner = _rawOwner(id);
         if (owner == address(0)) return;
-        address to = toB ? b : a;
+        uint8 idx = uint8(bound(toIdx, 0, 2));
+        address to = idx == 0 ? a : idx == 1 ? b : c;
         if (to == owner) return;
         vm.prank(owner);
         try p.transferFrom(owner, to, id) {} catch {}
@@ -137,6 +142,7 @@ contract CoreInvariantTest is Test {
 
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
+    address internal carol = makeAddr("carol");
     uint256[] internal ids;
 
     function setUp() public {
@@ -169,13 +175,14 @@ contract CoreInvariantTest is Test {
             index.index(bytes4(uint32(ids[i])));
         }
 
-        handler = new CoreHandler(p, alice, bob, ids);
+        handler = new CoreHandler(p, alice, bob, carol, ids);
         vm.deal(address(handler), 500 ether);
         targetContract(address(handler));
     }
 
     function _sumBalances() internal view returns (uint256 sum) {
-        sum = p.balanceOf(alice) + p.balanceOf(bob) + p.balanceOf(address(handler)) + p.balanceOf(address(this));
+        sum = p.balanceOf(alice) + p.balanceOf(bob) + p.balanceOf(carol) + p.balanceOf(address(handler))
+            + p.balanceOf(address(this));
     }
 
     /// @dev The tracked universe is bounded by the seeded ids (no phantom supply).
@@ -190,8 +197,8 @@ contract CoreInvariantTest is Test {
 
     /// @dev Every primary pointer references an existing token.
     function invariant_primaryPointsAtExistingToken() public view {
-        address[2] memory who = [alice, bob];
-        for (uint256 i; i < 2; ++i) {
+        address[3] memory who = [alice, bob, carol];
+        for (uint256 i; i < 3; ++i) {
             uint256 primary = p.primaryOf(who[i]);
             if (primary != 0) {
                 assertEq(p.ownerOf(primary), who[i], "primary owner matches");
