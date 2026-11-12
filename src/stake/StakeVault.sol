@@ -118,8 +118,8 @@ contract StakeVault is ReentrancyGuardTransient {
     ///      credits exactly what left the vault. A pending release blocks draws.
     function payRenewal(bytes4 id, uint256 maxStEthIn)
         external
-        onlyProquint
         nonReentrant
+        onlyProquint
         returns (uint256 paidEth)
     {
         bytes4 ID = LibProquint.normalize(id);

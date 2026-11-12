@@ -62,6 +62,8 @@ abstract contract Registry is Config {
     /// @notice Enable or disable the optional stake module (`address(0)` disables every hook).
     /// @dev A new vault must be bound to this deployment; the old vault must have no open
     ///      positions, so rotation can never strand stake that a later owner could claim.
+    // `address(0)` is the intentional "disabled" sentinel.
+    // forge-lint: disable-next-line(missing-zero-check)
     function setStakeVault(address newVault) external onlyOwner {
         address old = stakeVault;
         _requireVaultRotatable(old, newVault);
