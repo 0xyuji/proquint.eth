@@ -26,6 +26,7 @@ contract BridgeManager {
     error Unauthorized();
     error ZeroAddress();
     error UnknownChain(uint256 chainId);
+    error ExtraOverflow();
 
     event ChainSet(uint256 indexed chainId, address adapter, address target, uint256 extra);
     event ChainRemoved(uint256 indexed chainId);
@@ -34,8 +35,8 @@ contract BridgeManager {
 
     struct Chain {
         address adapter;
+        uint96 extra; // OP Stack minGasLimit; packed with `adapter` in one slot
         address target;
-        uint256 extra;
     }
 
     /// @notice L1 registry implementing `ownerOfId(bytes4)`.
@@ -58,7 +59,8 @@ contract BridgeManager {
     /// @notice Add or update the adapter/target for an L2 chain.
     function setChain(uint256 chainId, address adapter, address target, uint256 extra) external onlyOwner {
         require(adapter != address(0) && target != address(0), ZeroAddress());
-        chains[chainId] = Chain(adapter, target, extra);
+        require(extra <= type(uint96).max, ExtraOverflow());
+        chains[chainId] = Chain(adapter, uint96(extra), target);
         emit ChainSet(chainId, adapter, target, extra);
     }
 

@@ -71,16 +71,14 @@ contract TokenURI {
 
         return string.concat(
             "data:application/json,",
-            string.concat(
-                '{"name":"',
-                fullName,
-                '","description":"Proquint - human-readable pronouncable identifier",',
-                '"image":"',
-                image,
-                '","attributes":[',
-                attributes,
-                "]}"
-            )
+            '{"name":"',
+            fullName,
+            '","description":"Proquint - human-readable pronouncable identifier",',
+            '"image":"',
+            image,
+            '","attributes":[',
+            attributes,
+            "]}"
         );
     }
 }

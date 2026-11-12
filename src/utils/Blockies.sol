@@ -126,7 +126,7 @@ library Blockies {
         string[] memory data = new string[](3);
         string memory z;
         uint256 r;
-        for (uint256 y = 0; y < 8; y++) {
+        for (uint256 y = 0; y < 8;) {
             (r, s) = _rand(s);
             uint8 p0 = uint8(((r * 23) / 2147483648) / 10);
             (r, s) = _rand(s);
@@ -140,6 +140,9 @@ library Blockies {
             if (p1 > 0) data[p1] = string.concat(data[p1], '<use href="#r" x="200" y="', z, '"/>');
             if (p2 > 0) data[p2] = string.concat(data[p2], '<use href="#r" x="300" y="', z, '"/>');
             if (p3 > 0) data[p3] = string.concat(data[p3], '<use href="#r" x="400" y="', z, '"/>');
+            unchecked {
+                ++y;
+            }
         }
         bgColor = _colors[0];
         svg = string.concat(

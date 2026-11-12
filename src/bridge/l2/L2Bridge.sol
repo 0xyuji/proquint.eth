@@ -24,6 +24,7 @@ contract L2Bridge {
     error Unauthorized();
     error ZeroAddress();
     error BadOp();
+    error ChainIdOverflow();
 
     event MessengerUpdated(address indexed previousMessenger, address indexed newMessenger);
     event L1SenderUpdated(address indexed previousSender, address indexed newSender);
@@ -34,7 +35,7 @@ contract L2Bridge {
     address public owner;
     address public l2Messenger;
     address public l1Sender;
-    uint256 public l1ChainId;
+    uint64 public l1ChainId; // packed with `l1Sender` in one slot
     L2Registry public registry;
 
     constructor(address owner_, address l2Messenger_, address l1Sender_, address registry_, uint256 l1ChainId_) {
@@ -42,11 +43,12 @@ contract L2Bridge {
             owner_ != address(0) && l2Messenger_ != address(0) && l1Sender_ != address(0) && registry_ != address(0),
             ZeroAddress()
         );
+        require(l1ChainId_ <= type(uint64).max, ChainIdOverflow());
         owner = owner_;
         l2Messenger = l2Messenger_;
         l1Sender = l1Sender_;
         registry = L2Registry(registry_);
-        l1ChainId = l1ChainId_;
+        l1ChainId = uint64(l1ChainId_);
         emit OwnershipTransferred(address(0), owner_);
     }
 
@@ -68,8 +70,9 @@ contract L2Bridge {
     }
 
     function setL1ChainId(uint256 newChainId) external onlyOwner {
+        require(newChainId <= type(uint64).max, ChainIdOverflow());
         emit L1ChainIdUpdated(l1ChainId, newChainId);
-        l1ChainId = newChainId;
+        l1ChainId = uint64(newChainId);
     }
 
     function setRegistry(address newRegistry) external onlyOwner {

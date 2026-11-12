@@ -33,7 +33,7 @@ contract Proquint is Registry, Registrar, ERC721 {
     }
 
     function tokenURI(uint256 tokenId) public view returns (string memory) {
-        address o = _ownerOf[tokenId];
+        address o = _token[tokenId].owner;
         require(o != address(0), NotMinted());
         return tokenURIGenerator.tokenURI(tokenId, o);
     }

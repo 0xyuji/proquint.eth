@@ -90,26 +90,33 @@ abstract contract Config {
     uint256 public constant TWIN_MULTIPLIER = 5;
 
     // ============ State ============
+    /// @dev Token slot: `owner` + `expiry` share one storage slot (20 + 8 bytes).
+    struct Token {
+        address owner;
+        uint64 expiry;
+    }
+
+    /// @dev Account slot: `balance` + `primary` + `accepts` share one storage slot
+    ///      (2 + 4 + 1 bytes; balance is bounded by `MAX_IDS = 255`).
+    struct Account {
+        uint16 balance;
+        uint32 primary;
+        bool accepts;
+    }
+
     // Token
-    mapping(uint256 tokenId => address owner) internal _ownerOf;
-    mapping(address owner => uint256 balance) internal _balanceOf;
+    mapping(uint256 tokenId => Token token) internal _token;
+    mapping(address owner => Account account) internal _account;
     mapping(uint256 tokenId => address approved) internal _approvals;
     mapping(address owner => mapping(address operator => bool)) internal _operatorApprovals;
-    /// @dev Raw per-token registration deadline (`0` = never registered / burned).
-    mapping(uint256 tokenId => uint64 expiry) internal _expiryOf;
     /// @dev Per-token resolver — pinned to `defaultResolver` at registration, override via
-    ///      `setResolver`. `0` on an unminted/burned token.
+    ///      `setResolver`. `0` on an unminted token; may remain set after a burn (inert).
     mapping(uint256 tokenId => address resolver) internal _resolverOf;
-    uint256 internal _totalSupply;
-    // Registry
+    // Supply and owner share a slot (supply ≤ 2^32 − 2).
+    uint32 internal _totalSupply;
     address internal _owner;
     address public defaultResolver;
     mapping(bytes32 node => uint256 tokenId) internal _idsByNode;
-    mapping(address owner => uint256 tokenId) internal _primary;
-    /// @dev Addresses that accept reserve mints from someone else (`registerReserve` with
-    ///      `to != msg.sender`). Off by default so an address cannot be griefed by unsolicited
-    ///      mints filling its `MAX_IDS` balance.
-    mapping(address account => bool accepted) internal _acceptsReserves;
     // Registrar
     mapping(bytes32 commitment => uint256 committedAt) public commitments;
 
@@ -119,8 +126,8 @@ abstract contract Config {
         emit OwnershipTransferred(address(0), owner_);
         // Reserved tombstones: a max expiry makes them unavailable — the registration
         // gate rejects any slot whose record isn't zero, so they can never be registered.
-        _expiryOf[NULL_ID] = type(uint64).max;
-        _expiryOf[CONTROL_ID] = type(uint64).max;
+        _token[NULL_ID].expiry = type(uint64).max;
+        _token[CONTROL_ID].expiry = type(uint64).max;
     }
 
     /* ────────────────────────────── Shared admin ──────────────────────────── */

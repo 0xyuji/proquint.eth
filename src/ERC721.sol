@@ -30,17 +30,17 @@ abstract contract ERC721 is Config {
 
     function balanceOf(address owner_) public view returns (uint256) {
         require(owner_ != address(0), InvalidOwner());
-        return _balanceOf[owner_];
+        return _account[owner_].balance;
     }
 
     function ownerOf(uint256 tokenId) public view returns (address) {
-        address owner_ = _ownerOf[tokenId];
+        address owner_ = _token[tokenId].owner;
         require(owner_ != address(0), NonexistentToken());
         return owner_;
     }
 
     function getApproved(uint256 tokenId) public view returns (address) {
-        require(_ownerOf[tokenId] != address(0), NonexistentToken());
+        require(_token[tokenId].owner != address(0), NonexistentToken());
         return _approvals[tokenId];
     }
 
@@ -54,7 +54,7 @@ abstract contract ERC721 is Config {
 
     /// @notice Raw expiry deadline for a token.
     function expiry(uint256 tokenId) public view returns (uint64) {
-        return _expiryOf[tokenId];
+        return _token[tokenId].expiry;
     }
 
     /// @notice Per-token resolver (pinned to `defaultResolver` at registration).
@@ -65,7 +65,7 @@ abstract contract ERC721 is Config {
     /* ────────────────────────── ERC-721 approvals ─────────────────────────── */
 
     function approve(address to, uint256 tokenId) public {
-        address owner_ = _ownerOf[tokenId];
+        address owner_ = _token[tokenId].owner;
         // An unminted token has `owner_ == 0`, which can never match `msg.sender` and can
         // never hold an operator approval — the single auth check rejects it too.
         require(msg.sender == owner_ || _operatorApprovals[owner_][msg.sender], NotOwnerNorApproved());
@@ -90,7 +90,7 @@ abstract contract ERC721 is Config {
      *         grace -> premium -> free path.
      */
     function transferFrom(address from, address to, uint256 tokenId) public {
-        address owner_ = _ownerOf[tokenId];
+        address owner_ = _token[tokenId].owner;
         require(owner_ != address(0), NonexistentToken());
         require(from == owner_, TransferFromIncorrectOwner());
         require(to != address(0), TransferToZeroAddress());
@@ -98,8 +98,8 @@ abstract contract ERC721 is Config {
             msg.sender == from || _operatorApprovals[from][msg.sender] || msg.sender == _approvals[tokenId],
             NotOwnerNorApproved()
         );
-        require(_primary[from] != tokenId, PrimaryLocked());
-        uint64 exp = _expiryOf[tokenId];
+        require(_account[from].primary != tokenId, PrimaryLocked());
+        uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp, Expired());
 
         // A self-transfer moves nothing — no fee, no balance churn.
@@ -110,17 +110,18 @@ abstract contract ERC721 is Config {
         }
 
         // `count` is the receiver's resulting balance; capped at MAX_IDS by this require.
-        uint256 count = _balanceOf[to] + 1;
+        uint256 count = _account[to].balance + 1;
         require(count <= MAX_IDS, TooManyIds());
         // forge-lint: disable-next-line(unsafe-typecast)
-        _expiryOf[tokenId] = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
+        _token[tokenId].expiry = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
 
         delete _approvals[tokenId];
         unchecked {
-            --_balanceOf[from];
-            _balanceOf[to] = count;
+            --_account[from].balance;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _account[to].balance = uint16(count);
         }
-        _ownerOf[tokenId] = to;
+        _token[tokenId].owner = to;
         emit Transfer(from, to, tokenId);
     }
 

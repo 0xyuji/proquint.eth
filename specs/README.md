@@ -42,15 +42,15 @@ the three components read and write the same storage and there are **no cross-co
 ### Global invariants
 
 1. `sum(balanceOf) == totalSupply` — the owner address holds no tokens.
-2. A token is its owner's **primary** iff `_primary[owner] == tokenId`; a primary is transfer-locked.
+2. A token is its owner's **primary** iff `_account[owner].primary == tokenId`; a primary is transfer-locked.
 3. A name is **available** iff `expiry(bytes4) == 0` (never registered, burned, or at/past
    `expiry + PREMIUM_END`).
 4. `_idsByNode[namehash4(ID)] == tokenId` is deterministic and never deleted; reads validate
-   against `_ownerOf`/`_expiryOf`.
+   against `_token[].owner`/`_token[].expiry`.
 5. `NULL_ID` (`0x00000000`) and `CONTROL_ID` (`0xffffffff`) are max-expiry tombstones: never
    tokens, never registerable.
 6. A mint to a non-self recipient — `registerReserve` or `registerPremium` — requires that
-   recipient's opt-in (`_acceptsReserves[to]`); a fully-free reserve is burnable by anyone
+   recipient's opt-in (`_account[to].accepts`); a fully-free reserve is burnable by anyone
    (`cleanReserve`), so the `MAX_IDS` balance cap is self-healing.
 
 ### Lifecycle

@@ -8,8 +8,8 @@ they operate on the same storage — no value is read twice and there are no cro
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `NULL_ID` | `0` | reserved tombstone (`_expiryOf = max`) |
-| `CONTROL_ID` | `0xffffffff` | reserved tombstone (`_expiryOf = max`) |
+| `NULL_ID` | `0` | reserved tombstone (`_token[].expiry = max`) |
+| `CONTROL_ID` | `0xffffffff` | reserved tombstone (`_token[].expiry = max`) |
 | `REGISTRATION_PERIOD` | `365 days` | one year of registration time |
 | `MAX_YEARS` | `12` | max total registration length |
 | `GRACE_PERIOD` | `300 days` | owner renewal window after expiry |
@@ -32,20 +32,20 @@ these getters).
 
 ## State
 
+Per-key values are packed: `Token` (owner + expiry) and `Account` (balance + primary + accepts)
+each occupy one slot; `_totalSupply` (uint32) and `_owner` share one slot.
+
 | Slot | Type | Meaning |
 | --- | --- | --- |
-| `_ownerOf` | `mapping(uint256 => address)` | ERC-721 owner |
-| `_balanceOf` | `mapping(address => uint256)` | ERC-721 balance (primary + reserve) |
+| `_token` | `mapping(uint256 => Token{address owner; uint64 expiry})` | ERC-721 owner and raw deadline (`0` = never registered / burned) in one slot |
+| `_account` | `mapping(address => Account{uint16 balance; uint32 primary; bool accepts})` | balance (primary + reserve), primary tokenId, reserve opt-in, one slot |
 | `_approvals` | `mapping(uint256 => address)` | per-token approval |
 | `_operatorApprovals` | `mapping(address => mapping(address => bool))` | operator approvals |
-| `_expiryOf` | `mapping(uint256 => uint64)` | raw deadline (`0` = never registered / burned) |
-| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver (pinned to `defaultResolver` at registration) |
-| `_totalSupply` | `uint256` | live token count |
+| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver (pinned to `defaultResolver` at registration); may remain set after a burn (inert) |
+| `_totalSupply` | `uint32` | live token count (packed with `_owner`) |
 | `_owner` | `address` | ERC-173 contract owner |
 | `defaultResolver` | `address` | resolver pinned at registration (`_resolverOf` is written with it); no read-time fallback |
-| `_idsByNode` | `mapping(bytes32 => uint256)` | namehash → tokenId index (never deleted) |
-| `_primary` | `mapping(address => uint256)` | owner's primary tokenId |
-| `_acceptsReserves` | `mapping(address => bool)` | addresses that accept reserve mints from others (default off) |
+| `_idsByNode` | `mapping(bytes32 => uint256)` | namehash → tokenId index (written on fresh mint; never deleted) |
 | `commitments` | `mapping(bytes32 => uint256)` | commitment → commit timestamp |
 
 ## Errors

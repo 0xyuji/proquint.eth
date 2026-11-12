@@ -123,7 +123,7 @@ input).
 | Site | Hook | If the helper reverts |
 | --- | --- | --- |
 | `register` / `registerReserve` / `registerPremium` reclaim blocks (`prev_` already read) | release/claim before the record write | funds stay claimable; registration proceeds |
-| `renew` | quote + draw before `_expiryOf` write | caught; pure-payment path runs unchanged |
+| `renew` | quote + draw before the `_token[].expiry` write | caught; pure-payment path runs unchanged |
 | `rejectReserve` (owner burn) | release stake to the burner | fallback escrow |
 | `cleanReserve` (anyone, fully-free) | **none** — `claim(id)` survives the burn; `lastOwner` in the helper prevents stranding | — |
 | `transferFrom` / resolver writes / commit-reveal / bridge | none | — |

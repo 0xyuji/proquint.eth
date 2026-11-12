@@ -31,24 +31,29 @@ approval clearing on burn/reclaim, keep the `noBatching` placement, keep commit-
 Acceptance met: full suite green (240 tests incl. the 2 new regression tests), no ABI/event changes,
 spec wording for "write once each" retained (the write still happens exactly once per ID: fresh mint).
 
-## Tier 2 — decide, then apply (documented invariants or semantics change)
+## Tier 2 — applied
 
-| # | Site | Change | ~Saved | Trade-off |
-| --- | --- | --- | --- | --- |
-| 10 | `Registrar.sol:237-240` | `renew`: replace `require(_ownerOf[tokenId] != 0, NotMinted())` with `require(exp != 0 && exp != type(uint64).max, NotMinted())` using the already-loaded `exp`. | ~2,100 / renew (~7%) | Relies on owner↔expiry pairing; update `AGENTS.md`/`registrar.md` wording. Tombs still revert `NotMinted`. |
-| 11 | `Registrar.sol:267,291` | Stop clearing `_resolverOf` in `rejectReserve`/`cleanReserve`. | ~2.3k/burn + ~17k on next re-register (nonzero→nonzero) | Raw `resolver(uint256)` would return stale data for burned tokens (`resolverOfId` unaffected); needs explicit decision + spec change. |
-| 12 | `BridgeManager.sol:35-39` | Pack `Chain.extra` as `uint96/uint128` next to `adapter` (2 slots instead of 3). | ~2,100 / bridge+quote | Public struct getter ABI changes. |
-| 13 | `L2Bridge.sol:34-38` | Pack `l1ChainId` next to `l1Sender`. | ~2,100 / L2 message | Getter ABI `uint256 → uint64`. |
-| 14 | `Blockies.sol:129-142` | `unchecked` row increment; consider a pre-sized buffer instead of per-row `string.concat` (output must stay byte-identical). | ~24 / row, ~1–3k / tokenURI | Medium effort; verify artwork unchanged. |
-| 15 | `Blockies.sol:118-120` | Generate the 40 address hex chars without allocating a string. | ~500–1,500 / tokenURI | Must preserve the exact PRNG sequence. |
-
-## Tier 3 — big refactors (not for alpha)
-
-| # | Change | ~Saved | Notes |
+| # | Site | Change | ~Saved |
 | --- | --- | --- | --- |
-| 16 | Merge `_expiryOf` + `_ownerOf` into one `Token{address owner; uint64 expiry}` slot | ~22k first mint; ~2.9k/reclaim; ~2.1k/read; ~2–3k/transfer | Cleanest packing available (always written/read together); full test+spec rewrite. |
-| 17 | Merge `_balanceOf` + `_primary` + `_acceptsReserves` into one `Account{uint16,uint32,bool}` slot | ~22–24k first register; up to ~19k on `setPrimary`/`setAcceptsReserves` | Loses clean-clear refunds on some paths; getter casts; high touch count. |
-| 18 | `_totalSupply` + `_owner` share a slot | ~20k deploy only | Incidental if Config is edited. |
+| 10 ✅ | `Registrar.renew` | Guard `exp != 0 && exp != type(uint64).max` instead of the owner SLOAD. | ~2.1k / renew |
+| 11 ✅ | `rejectReserve` / `cleanReserve` | Stop clearing `_resolverOf`; the pointer survives burns and is overwritten on re-registration. Raw `resolver(uint256)` may return stale data for burned IDs; normalized views return 0 (non-live). | ~2.3k/burn + ~17k on re-register |
+| 12 ✅ | `BridgeManager.Chain` | `address adapter; uint96 extra; address target` → 2 slots; `ExtraOverflow` guard on `setChain`. Public getter ABI changed (extra is `uint96`). | ~2.1k / bridge+quote |
+| 13 ✅ | `L2Bridge.l1ChainId` | `uint64`, packed after `l1Sender`; constructor/setter keep `uint256` input with `ChainIdOverflow` guard. Getter ABI changed. | ~2.1k / L2 message |
+| 14 ✅ | `Blockies` | `unchecked` row increment. | ~24 / row |
+| 15 ❌ deferred | `Blockies._seedrand` allocation-free hex | Not applied: preserving the exact PRNG sequence is byte-sensitive and the win is small; revisit with an SVG snapshot test. |
+
+## Tier 3 — applied (storage packing)
+
+| # | Change | Measured |
+| --- | --- | --- |
+| 16 ✅ | `_expiryOf` + `_ownerOf` → `mapping(uint256 => Token{address owner; uint64 expiry})` `_token` | — |
+| 17 ✅ | `_balanceOf` + `_primary` + `_acceptsReserves` → `mapping(address => Account{uint16 balance; uint32 primary; bool accepts})` `_account` | — |
+| 18 ✅ | `_totalSupply` (`uint32`) + `_owner`, one slot | — |
+
+Combined effect (`forge test --gas-report`, median): **register 198,140 → 137,580 (−60.6k)**,
+registerPremium 27,202 → 25,064, renew 26,659 → 24,547, transferFrom 50,069 → 43,571,
+cleanReserve 29,032 → 27,049, rejectReserve 41,081 → 34,179, ownerOfId 5.3k → 3.4k.
+All 240 tests green; specs/AGENTS updated to the packed layout.
 
 ## Explicitly rejected (do not re-propose)
 

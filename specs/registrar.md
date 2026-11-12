@@ -44,8 +44,8 @@ submit the reveal for that recipient.
 ## Registration paths
 
 Shared structure: decode → compute price → require payment → **availability gate**
-(`now >= _expiryOf[tokenId] + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_expiryOf`/`_ownerOf`/`_resolverOf` once each and
+(`now >= _token[tokenId].expiry + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
+lapsed record in place → write `_token[].expiry`/`.owner`/`_resolverOf` once each and
 `_idsByNode` only on a fresh mint (the node is deterministic and never deleted, so a reclaim
 already has it) →
 refund excess. The gate precedes the commitment consumption, so a doomed reveal (too early, or on
@@ -58,23 +58,23 @@ The commitment recipient is `msg.sender` for `register` and `to` for `registerRe
 
 | Path | Extra behaviour |
 | --- | --- |
-| `register(bytes32)` `payable noBatching` | caller's primary must be free (a pointer to a fully-lapsed name self-clears; `_expiryOf[0]` is `max`, so an empty pointer falls through); require `_balanceOf[msg.sender] < MAX_IDS` after reclaim; set `_primary[msg.sender]`; emit `PrimarySet` |
-| `registerReserve(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _acceptsReserves[to]` (`UnsolicitedReserve`); no primary set; require `_balanceOf[to] < MAX_IDS` |
-| `registerPremium(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _acceptsReserves[to]` (`UnsolicitedReserve`), same as `registerReserve` (this path also writes `to`'s primary); no free-slot gate — requires `_ownerOf[tokenId] != 0 && _expiryOf[tokenId] <= now` (`NameNotAvailable`) and `now ∈ (expiry+GRACE, expiry+GRACE+PREMIUM)` (`NotInPremiumPeriod`) — the window is half-open, so exactly `expiry+GRACE` is still grace and only `renew` is accepted; adds the decaying premium; `to`'s primary must be free (self-id or a fully-lapsed pointer self-clears); unconditional reclaim; **no `_idsByNode` write** — the node is deterministic (`namehash4(ID)`) and already set by the prior registration |
+| `register(bytes32)` `payable noBatching` | caller's primary must be free (a pointer to a fully-lapsed name self-clears; `_token[0].expiry` is `max`, so an empty pointer falls through); require `_account[msg.sender].balance < MAX_IDS` after reclaim; set `_account[msg.sender].primary`; emit `PrimarySet` |
+| `registerReserve(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _account[to].accepts` (`UnsolicitedReserve`); no primary set; require `_account[to].balance < MAX_IDS` |
+| `registerPremium(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _account[to].accepts` (`UnsolicitedReserve`), same as `registerReserve` (this path also writes `to`'s primary); no free-slot gate — requires `_token[tokenId].owner != 0 && _token[tokenId].expiry <= now` (`NameNotAvailable`) and `now ∈ (expiry+GRACE, expiry+GRACE+PREMIUM)` (`NotInPremiumPeriod`) — the window is half-open, so exactly `expiry+GRACE` is still grace and only `renew` is accepted; adds the decaying premium; `to`'s primary must be free (self-id or a fully-lapsed pointer self-clears); unconditional reclaim; **no `_idsByNode` write** — the node is deterministic (`namehash4(ID)`) and already set by the prior registration |
 
 **Premium surcharge:** `PREMIUM_START × (premiumStart + PREMIUM_PERIOD − now) / PREMIUM_PERIOD`,
 decaying `65 ETH → 0`. The full premium accrues to the contract (no split).
 
 **Reclaim block (in place, no burn/mint round-trip):** clear the approval; if the previous owner's
-primary pointed at this token, clear it and emit `PrimarySet(prev, 0)`; `--_balanceOf[prev]`;
+primary pointed at this token, clear it and emit `PrimarySet(prev, 0)`; `--_account[prev].balance`;
 emit `Transfer(prev, 0, tokenId)` (or `++_totalSupply` if the slot was fresh). Then the new owner
 writes replace the record.
 
 ## Renewal
 
-`renew(bytes5)` `payable` — require `_ownerOf[tokenId] != 0` (`NotMinted`) and
-`now <= _expiryOf[tokenId] + GRACE_PERIOD` (`Expired`); compute `remaining`, price, and
-`newExpiry = _expiryOf[tokenId] + yrs·PERIOD`; write `_expiryOf`; refund excess; emit `Renewed`.
+`renew(bytes5)` `payable` — require `exp != 0 && exp != type(uint64).max` (`NotMinted`, no owner SLOAD) and
+`now <= _token[tokenId].expiry + GRACE_PERIOD` (`Expired`); compute `remaining`, price, and
+`newExpiry = _token[tokenId].expiry + yrs·PERIOD`; write it; refund excess; emit `Renewed`.
 Anyone may pay; ownership is unchanged. The cap is checked on raw seconds.
 
 > **Renewal is anchored to `expiry`, not `now`** (ENS-standard). A renewal made during grace
@@ -85,17 +85,17 @@ Anyone may pay; ownership is unchanged. The cap is checked on raw seconds.
 
 ## Reserve burns
 
-`rejectReserve(bytes4 id)` — require `_ownerOf[tokenId] == msg.sender` (`NotOwner`), not the
+`rejectReserve(bytes4 id)` — require `_token[tokenId].owner == msg.sender` (`NotOwner`), not the
 caller's primary (`PrimaryLocked`), and the name is **active or fully FREE**
-(`exp > now || now >= exp + PREMIUM_END`, `Expired`). Clears approval/`_expiryOf`/`_resolverOf`,
+(`exp > now || now >= exp + PREMIUM_END`, `Expired`). Clears approval/`expiry` (the resolver pointer intentionally survives the burn),
 decrements balances and `_totalSupply`, deletes `_ownerOf`, emits `Transfer(msg.sender, 0, id)`.
 No refund. A grace/premium burn is blocked so the owner cannot skip the premium window and
 re-register at base price.
 
-`cleanReserve(bytes4 id)` — permissionless. Require `_ownerOf[tokenId] != 0` (`NotMinted`), not the
+`cleanReserve(bytes4 id)` — permissionless. Require `_token[tokenId].owner != 0` (`NotMinted`), not the
 holder's primary (`PrimaryLocked`), and the name **fully FREE**
 (`now >= exp + PREMIUM_END`, `Expired`). Same burn as `rejectReserve` but keyed off the holder
-(`--_balanceOf[owner]`, `Transfer(owner, 0, id)`). Because a fully-free name is already
+(`--_account[owner].balance`, `Transfer(owner, 0, id)`). Because a fully-free name is already
 re-registrable, this only releases the holder's `MAX_IDS` balance slot — the self-healing
 counterpart to `rejectReserve`, so a balance filled with lapsed junk can be cleared without the
 holder acting.
