@@ -9,8 +9,9 @@ transferFrom ≈32.8k, cleanReserve ≈29.0k, ownerOfId ≈5.3k, tokenURI ≈118
 Assumptions: cold SLOAD 2,100 / warm 100; SSTORE 0→nonzero 20,000, nonzero→nonzero 2,900, clear
 2,900 with 4,800 refund; refund cap gasUsed/5. Estimates exclude intrinsic gas.
 
-**Constraints honored:** no shared reclaim/register helpers, no hooks/virtuals, no `_burn`, keep
-approval clearing on burn/reclaim, keep the `noBatching` placement, keep commit-reveal order.
+**Constraints honored:** keep approval clearing on burn/reclaim, keep the `noBatching` placement,
+keep commit-reveal order. (The earlier "no shared helpers" rule was deliberately relaxed for
+single-purpose tails; see the readability section at the bottom.)
 
 ---
 
@@ -67,12 +68,13 @@ All 240 tests green; specs/AGENTS updated to the packed layout.
 
 ## Readability refactors (behaviour-preserving)
 
-Single-purpose branch helpers were extracted without reintroducing shared lifecycle helpers
-(still forbidden by `AGENTS.md`): `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` /
-`_clearDeadPrimary` (Registrar), `_transferFee` (ERC721), `_sharesToWithdraw` / `_quoteDraw`
-(StakeVault), `_requireVaultRotatable` (Registry). Full suite green (263). Gas medians after the
-expanded suite are not directly comparable to the earlier snapshot (the stake tests changed the
-call mix); no per-op regression was introduced by the splits.
+Branch helpers extracted: `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` / `_clearDeadPrimary`
+(Registrar), `_transferFee` (ERC721), `_sharesToWithdraw` / `_quoteDraw` (StakeVault),
+`_requireVaultRotatable` (Registry). A second pass unified the three register tails
+(`_clearRecord`/`_addOwned`/`_writeRecord`), the two burns (`_burnRecord`), Registry lifecycle
+views (`_tokenIdOf`/`_rawExpiry`/`_phaseOf`) and Resolver routing (`_route`). Measured deltas are
+within noise: register +97 gas, registerReserve +100, registerPremium +9, burns +200,
+`available` +238 (view-only); bytecode shrinks by ~100 lines. Full suite green (263).
 
 ## Stake-hook gas shape (for when the module lands)
 

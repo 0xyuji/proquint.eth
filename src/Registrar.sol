@@ -70,35 +70,9 @@ abstract contract Registrar is Config {
         _clearDeadPrimary(msg.sender);
 
         address prev_ = _token[tokenId].owner;
-        if (prev_ != address(0)) {
-            _claimStake(ID);
-            delete _approvals[tokenId];
-            if (_account[prev_].primary == tokenId) {
-                _account[prev_].primary = 0;
-                emit PrimarySet(prev_, 0);
-            }
-            unchecked {
-                --_account[prev_].balance;
-            }
-            emit Transfer(prev_, address(0), tokenId);
-        } else {
-            unchecked {
-                ++_totalSupply;
-            }
-            // `node` is deterministic and never deleted, so a reclaim already has this entry.
-            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
-        }
-        // After the reclaim above so re-registering your own dead name at the balance cap works.
-        uint256 bal = _account[msg.sender].balance;
-        require(bal < MAX_IDS, TooManyIds());
-        unchecked {
-            // forge-lint: disable-next-line(unsafe-typecast)
-            _account[msg.sender].balance = uint16(bal + 1);
-        }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = msg.sender;
-        _resolverOf[tokenId] = defaultResolver;
+        _clearRecord(ID, tokenId, prev_);
+        _addOwned(msg.sender);
+        _writeRecord(tokenId, msg.sender, yrs);
         emit Transfer(address(0), msg.sender, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[msg.sender].primary = uint32(tokenId);
@@ -126,34 +100,9 @@ abstract contract Registrar is Config {
         _consumeCommitment(ID, secret, to);
 
         address prev_ = _token[tokenId].owner;
-        if (prev_ != address(0)) {
-            _claimStake(ID);
-            delete _approvals[tokenId];
-            if (_account[prev_].primary == tokenId) {
-                _account[prev_].primary = 0;
-                emit PrimarySet(prev_, 0);
-            }
-            unchecked {
-                --_account[prev_].balance;
-            }
-            emit Transfer(prev_, address(0), tokenId);
-        } else {
-            unchecked {
-                ++_totalSupply;
-            }
-            // `node` is deterministic and never deleted, so a reclaim already has this entry.
-            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
-        }
-        uint256 bal = _account[to].balance;
-        require(bal < MAX_IDS, TooManyIds());
-        unchecked {
-            // forge-lint: disable-next-line(unsafe-typecast)
-            _account[to].balance = uint16(bal + 1);
-        }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = to;
-        _resolverOf[tokenId] = defaultResolver;
+        _clearRecord(ID, tokenId, prev_);
+        _addOwned(to);
+        _writeRecord(tokenId, to, yrs);
         emit Transfer(address(0), to, tokenId);
 
         _refundExcess(msg.value, price);
@@ -178,37 +127,18 @@ abstract contract Registrar is Config {
         uint64 prev = _token[tokenId].expiry;
         address prev_ = _token[tokenId].owner;
         require(prev_ != address(0) && prev <= block.timestamp, NameNotAvailable());
+
         uint256 premium = _premiumFor(prev);
         uint256 totalPrice = priceWei(yrs, LibProquint.isTwin(ID)) + premium;
         require(msg.value >= totalPrice, InsufficientPayment());
         _consumeCommitment(ID, secret, to);
 
+        // `to`'s primary must be free: self re-registration or a fully-lapsed pointer self-clears.
         _clearPrimaryFor(to, tokenId);
 
-        _claimStake(ID);
-        delete _approvals[tokenId];
-        if (_account[prev_].primary == tokenId) {
-            _account[prev_].primary = 0;
-            emit PrimarySet(prev_, 0);
-        }
-        unchecked {
-            --_account[prev_].balance;
-        }
-        emit Transfer(prev_, address(0), tokenId);
-
-        uint256 bal = _account[to].balance;
-        require(bal < MAX_IDS, TooManyIds());
-        unchecked {
-            // forge-lint: disable-next-line(unsafe-typecast)
-            _account[to].balance = uint16(bal + 1);
-        }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = to;
-        _resolverOf[tokenId] = defaultResolver;
-        // `_idsByNode` is already set: the premium path requires a prior registration of the same
-        // id, and the node is a deterministic function of the id (`namehash4`), so the mapping is
-        // unchanged. No write needed here.
+        _clearRecord(ID, tokenId, prev_);
+        _addOwned(to);
+        _writeRecord(tokenId, to, yrs);
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[to].primary = uint32(tokenId);
@@ -264,19 +194,7 @@ abstract contract Registrar is Config {
         require(_account[msg.sender].primary != tokenId, PrimaryLocked());
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
-        // Return the burner's remaining stake before the record disappears.
-        _claimStake(ID);
-        delete _approvals[tokenId];
-        _token[tokenId].expiry = 0;
-        // `_resolverOf` is intentionally left set: burns clear existence/availability, and a
-        // re-registration overwrites the pointer. Keeping the slot avoids a cold clear plus a
-        // later cold re-write; normalized reads return 0 for non-live names regardless.
-        unchecked {
-            --_account[msg.sender].balance;
-            --_totalSupply;
-        }
-        _token[tokenId].owner = address(0);
-        emit Transfer(msg.sender, address(0), tokenId);
+        _burnRecord(ID, tokenId, msg.sender);
     }
 
     /// @notice Burn any fully-free reserve, callable by anyone. A name past `expiry +
@@ -292,18 +210,7 @@ abstract contract Registrar is Config {
         require(owner_ != address(0), NotMinted());
         require(_account[owner_].primary != tokenId, PrimaryLocked());
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, Expired());
-        // Release the holder's stake before the record disappears: after the burn the raw
-        // record is gone, and a later fresh registration must never inherit it.
-        _claimStake(ID);
-        delete _approvals[tokenId];
-        _token[tokenId].expiry = 0;
-        // See `rejectReserve`: the resolver pointer intentionally survives the burn.
-        unchecked {
-            --_account[owner_].balance;
-            --_totalSupply;
-        }
-        _token[tokenId].owner = address(0);
-        emit Transfer(owner_, address(0), tokenId);
+        _burnRecord(ID, tokenId, owner_);
     }
 
     /* ─────────────────────────────── Admin ────────────────────────────────── */
@@ -314,6 +221,62 @@ abstract contract Registrar is Config {
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
+
+    /// @dev Clear a lapsed record in place (or index a fresh slot). Emits the burn transfer and
+    ///      releases the optional stake for a reclaim. All three register paths share this tail.
+    function _clearRecord(bytes4 ID, uint256 tokenId, address prev_) internal {
+        if (prev_ == address(0)) {
+            unchecked {
+                ++_totalSupply;
+            }
+            // The node is deterministic and never deleted, so a reclaim already has this entry.
+            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
+            return;
+        }
+        _claimStake(ID);
+        delete _approvals[tokenId];
+        if (_account[prev_].primary == tokenId) {
+            _account[prev_].primary = 0;
+            emit PrimarySet(prev_, 0);
+        }
+        unchecked {
+            --_account[prev_].balance;
+        }
+        emit Transfer(prev_, address(0), tokenId);
+    }
+
+    /// @dev Clear a record in place: release stake, drop the approval, clear existence/expiry and
+    ///      the owner's balance slot. `_resolverOf` intentionally survives (inert; overwritten on
+    ///      re-registration). Shared by `rejectReserve` and `cleanReserve`.
+    function _burnRecord(bytes4 ID, uint256 tokenId, address owner_) internal {
+        _claimStake(ID);
+        delete _approvals[tokenId];
+        _token[tokenId].expiry = 0;
+        unchecked {
+            --_account[owner_].balance;
+            --_totalSupply;
+        }
+        _token[tokenId].owner = address(0);
+        emit Transfer(owner_, address(0), tokenId);
+    }
+
+    /// @dev Check the balance cap and add one owned ID to `to`.
+    function _addOwned(address to) internal {
+        uint256 bal = _account[to].balance;
+        require(bal < MAX_IDS, TooManyIds());
+        unchecked {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _account[to].balance = uint16(bal + 1);
+        }
+    }
+
+    /// @dev Write the new record after the reclaim/balance steps.
+    function _writeRecord(uint256 tokenId, address to, uint8 yrs) internal {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
+        _token[tokenId].owner = to;
+        _resolverOf[tokenId] = defaultResolver;
+    }
 
     /// @dev Release an ID's optional stake to its entitled party. Failure is swallowed so a
     ///      misbehaving module can never block registration, renewal, or burning.

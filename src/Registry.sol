@@ -94,8 +94,7 @@ abstract contract Registry is Config {
     ///         deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no
     ///         dead second where neither the premium nor the free path applies.
     function expiry(bytes4 id) external view returns (uint64) {
-        bytes4 ID = LibProquint.normalize(id);
-        uint64 exp = _token[uint256(uint32(ID))].expiry;
+        uint64 exp = _rawExpiry(_tokenIdOf(id));
         // `exp == 0` reads 0 anyway; `max` tombstones can never satisfy the bound.
         if (block.timestamp >= uint256(exp) + PREMIUM_END) return 0;
         return exp;
@@ -137,19 +136,13 @@ abstract contract Registry is Config {
     ///      half-open `(expiry + GRACE, expiry + GRACE + PREMIUM)`, and free is at or past
     ///      `expiry + PREMIUM_END`.
     function phase(bytes4 id) external view returns (Phase) {
-        uint256 exp = _token[uint256(uint32(LibProquint.normalize(id)))].expiry;
-        if (exp == type(uint64).max) return Phase.Reserved;
-        if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
-        if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
-        if (block.timestamp >= exp) return Phase.Grace;
-        return Phase.Active;
+        return _phaseOf(_rawExpiry(_tokenIdOf(id)));
     }
 
     /// @notice Whether `id` can be registered right now — the same `expiry + PREMIUM_END` gate as
     ///         the `register*` paths, so tombstones read `false`.
     function available(bytes4 id) external view returns (bool) {
-        uint256 exp = _token[uint256(uint32(LibProquint.normalize(id)))].expiry;
-        return block.timestamp >= exp + PREMIUM_END;
+        return _phaseOf(_rawExpiry(_tokenIdOf(id))) == Phase.Free;
     }
 
     function getNode(bytes4 id) external pure returns (bytes32) {
@@ -157,6 +150,25 @@ abstract contract Registry is Config {
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
+
+    /// @dev Normalized `bytes4` id → token id.
+    function _tokenIdOf(bytes4 id) internal pure returns (uint256) {
+        return uint256(uint32(LibProquint.normalize(id)));
+    }
+
+    /// @dev The stored (raw) deadline at `tokenId`, without lifecycle conversion.
+    function _rawExpiry(uint256 tokenId) internal view returns (uint64) {
+        return _token[tokenId].expiry;
+    }
+
+    /// @dev Phase for a raw deadline; the single source of truth for `phase`/`available`.
+    function _phaseOf(uint256 exp) internal view returns (Phase) {
+        if (exp == type(uint64).max) return Phase.Reserved;
+        if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
+        if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
+        if (block.timestamp >= exp) return Phase.Grace;
+        return Phase.Active;
+    }
 
     /// @dev The name's owner while the record is live; `0` once `expiry <= now` (grace onward).
     ///      Same `expiry > now` convention as `transferFrom`/`setPrimary`/`rejectReserve`.

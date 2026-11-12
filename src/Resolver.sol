@@ -183,18 +183,7 @@ contract UniversalResolver {
 
     fallback(bytes calldata request) external returns (bytes memory) {
         require(request.length > 35, InvalidRequest());
-        bytes32 node = bytes32(request[4:36]);
-
-        address delegate = _activeDelegate(node);
-        if (delegate != address(0)) {
-            return _delegateResolve(delegate, request);
-        }
-
-        bytes32 key = EfficientHashLib.hashCalldata(request);
-        bytes memory local = _getLocal(node, key);
-        assembly ("memory-safe") {
-            return(add(local, 0x20), mload(local))
-        }
+        return _route(bytes32(request[4:36]), request);
     }
 
     function resolve(bytes calldata name, bytes calldata request) external view returns (bytes memory) {
@@ -203,15 +192,14 @@ contract UniversalResolver {
             return abi.encode(_batchRead(data));
         }
         require(request.length > 35, InvalidRequest());
+        return _route(bytes32(request[4:36]), request);
+    }
 
-        bytes32 node = bytes32(request[4:36]);
+    /// @dev Route one request: an active delegate answers, otherwise local flat storage.
+    function _route(bytes32 node, bytes calldata request) internal view returns (bytes memory) {
         address delegate = _activeDelegate(node);
-        if (delegate != address(0)) {
-            return _delegateResolve(delegate, request);
-        }
-
-        bytes32 key = EfficientHashLib.hashCalldata(request);
-        return _getLocal(node, key);
+        if (delegate != address(0)) return _delegateResolve(delegate, request);
+        return _getLocal(node, EfficientHashLib.hashCalldata(request));
     }
 
     function multicall(bytes[] calldata data) external view returns (bytes[] memory results) {
