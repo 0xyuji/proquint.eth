@@ -229,13 +229,23 @@ contract UniversalResolver {
     function _batchRead(bytes[] memory calls) internal view returns (bytes[] memory results) {
         unchecked {
             results = new bytes[](calls.length);
+            bytes32 lastNode;
+            address lastDelegate;
             for (uint256 i; i < calls.length; ++i) {
                 bytes memory c = calls[i];
                 if (c.length <= 35) continue;
 
                 bytes32 node = LibBytes.load(c, 4);
-
-                address delegate = _activeDelegate(node);
+                // Cache the routing decision per node: a multicall usually targets one name, and
+                // `_activeDelegate` costs two SLOADs plus an external owner lookup.
+                address delegate;
+                if (node == lastNode) {
+                    delegate = lastDelegate;
+                } else {
+                    delegate = _activeDelegate(node);
+                    lastNode = node;
+                    lastDelegate = delegate;
+                }
                 if (delegate != address(0)) {
                     results[i] = _delegateResolve(delegate, c);
                 } else {

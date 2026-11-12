@@ -41,10 +41,10 @@ each occupy one slot; `_totalSupply` (uint32) and `_owner` share one slot.
 | `_account` | `mapping(address => Account{uint16 balance; uint32 primary; bool accepts})` | balance (primary + reserve), primary tokenId, reserve opt-in, one slot |
 | `_approvals` | `mapping(uint256 => address)` | per-token approval |
 | `_operatorApprovals` | `mapping(address => mapping(address => bool))` | operator approvals |
-| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver (pinned to `defaultResolver` at registration); may remain set after a burn (inert) |
+| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver override; `0` means "use `defaultResolver`" (registration does not write it); may remain set after a burn (inert) |
 | `_totalSupply` | `uint32` | live token count (packed with `_owner`) |
 | `_owner` | `address` | ERC-173 contract owner |
-| `defaultResolver` | `address` | resolver pinned at registration (`_resolverOf` is written with it); no read-time fallback |
+| `defaultResolver` | `address` | read-time fallback for tokens whose `_resolverOf` is `0` |
 | `_idsByNode` | `mapping(bytes32 => uint256)` | namehash → tokenId index (written on fresh mint; never deleted) |
 | `commitments` | `mapping(bytes32 => uint256)` | commitment → commit timestamp |
 

@@ -70,9 +70,9 @@ abstract contract Registrar is Config {
         _clearDeadPrimary(msg.sender);
 
         address prev_ = _token[tokenId].owner;
-        _clearRecord(ID, tokenId, prev_);
+        bool fresh = _clearRecord(ID, tokenId, prev_);
         _addOwned(msg.sender);
-        _writeRecord(tokenId, msg.sender, yrs);
+        _writeRecord(tokenId, msg.sender, yrs, fresh);
         emit Transfer(address(0), msg.sender, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[msg.sender].primary = uint32(tokenId);
@@ -100,9 +100,9 @@ abstract contract Registrar is Config {
         _consumeCommitment(ID, secret, to);
 
         address prev_ = _token[tokenId].owner;
-        _clearRecord(ID, tokenId, prev_);
+        bool fresh = _clearRecord(ID, tokenId, prev_);
         _addOwned(to);
-        _writeRecord(tokenId, to, yrs);
+        _writeRecord(tokenId, to, yrs, fresh);
         emit Transfer(address(0), to, tokenId);
 
         _refundExcess(msg.value, price);
@@ -138,7 +138,7 @@ abstract contract Registrar is Config {
 
         _clearRecord(ID, tokenId, prev_);
         _addOwned(to);
-        _writeRecord(tokenId, to, yrs);
+        _writeRecord(tokenId, to, yrs, false);
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[to].primary = uint32(tokenId);
@@ -224,14 +224,14 @@ abstract contract Registrar is Config {
 
     /// @dev Clear a lapsed record in place (or index a fresh slot). Emits the burn transfer and
     ///      releases the optional stake for a reclaim. All three register paths share this tail.
-    function _clearRecord(bytes4 ID, uint256 tokenId, address prev_) internal {
+    function _clearRecord(bytes4 ID, uint256 tokenId, address prev_) internal returns (bool fresh) {
         if (prev_ == address(0)) {
             unchecked {
                 ++_totalSupply;
             }
             // The node is deterministic and never deleted, so a reclaim already has this entry.
             _idsByNode[LibProquint.namehash4(ID)] = tokenId;
-            return;
+            return true;
         }
         _claimStake(ID);
         delete _approvals[tokenId];
@@ -270,12 +270,17 @@ abstract contract Registrar is Config {
         }
     }
 
-    /// @dev Write the new record after the reclaim/balance steps.
-    function _writeRecord(uint256 tokenId, address to, uint8 yrs) internal {
+    /// @dev Write the new record after the reclaim/balance steps. The resolver pointer is only
+    ///      written when it differs from the default, so a reclaim of an already-defaulted name
+    ///      avoids a redundant nonzero→nonzero SSTORE.
+    function _writeRecord(uint256 tokenId, address to, uint8 yrs, bool fresh) internal {
         // forge-lint: disable-next-line(unsafe-typecast)
         _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].owner = to;
-        _resolverOf[tokenId] = defaultResolver;
+        // A fresh record needs no resolver write: `0` means "use `defaultResolver`" (see
+        // `Registry._resolve`), saving a cold SSTORE. A reclaim only resets a custom pointer.
+        address resolver_ = defaultResolver;
+        if (!fresh && _resolverOf[tokenId] != resolver_) _resolverOf[tokenId] = resolver_;
     }
 
     /// @dev Release an ID's optional stake to its entitled party. Failure is swallowed so a

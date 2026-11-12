@@ -183,7 +183,9 @@ abstract contract Registry is Config {
     ///      unminted names.
     function _resolve(uint256 tokenId) internal view returns (address) {
         if (_token[tokenId].owner == address(0)) return address(0);
-        return _resolverOf[tokenId];
+        address resolver_ = _resolverOf[tokenId];
+        // `0` means "use the current default" — registration does not write the default pointer.
+        return resolver_ == address(0) ? defaultResolver : resolver_;
     }
 
     function _setResolver(uint256 tokenId, address newResolver) internal {

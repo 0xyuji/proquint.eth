@@ -60,7 +60,9 @@ contract L2Registry {
         // Reject the L1 reserved tombstones: NULL_ID (0x00000000) and CONTROL_ID (0xffffffff).
         require(id != bytes4(0) && id != bytes4(0xffffffff), InvalidId());
         _owners[id] = to;
-        _idsByNode[LibProquint.namehash4(id)] = id;
+        bytes32 node = LibProquint.namehash4(id);
+        // Bridge updates usually repeat the same id; avoid a redundant nonzero→nonzero SSTORE.
+        if (_idsByNode[node] != id) _idsByNode[node] = id;
         emit OwnerSet(id, to);
     }
 

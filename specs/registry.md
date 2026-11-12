@@ -39,7 +39,7 @@ behalf. Minting to yourself never needs consent.
 
 `_setResolver(tokenId, newResolver)` requires `_token[tokenId].owner == msg.sender` (`Unauthorized`)
 **and** `_token[tokenId].expiry > now` (`Expired`) — a stale owner cannot repoint resolution during
-grace/premium. The resolver pointer is pinned to `defaultResolver` at registration; `0` on a
+grace/premium. The resolver pointer defaults to `defaultResolver` (registration leaves it unset); `0` on a
 burned token.
 
 ## Views
@@ -47,7 +47,7 @@ burned token.
 | Function | Behaviour |
 | --- | --- |
 | `expiry(bytes4 id) → uint64` | **effective** deadline: `0` once `now >= _token[tokenId].expiry + PREMIUM_END` (never registered, burned, or FREE); otherwise the raw deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no dead second |
-| `resolverOfId(bytes4 id) → address` | `_resolve(tokenId)` — `0` if unminted, else `_resolverOf[tokenId]` |
+| `resolverOfId(bytes4 id) → address` | `_resolve(tokenId)` — `0` if unminted, else stored resolver or `defaultResolver` when unset |
 | `resolverOfNode(bytes32 node) → address` | `_resolve(_idsByNode[node])` |
 | `ownerOfId(bytes4 id) → address` | `_ownerOfLive(tokenId)` — owner while live, `0` once `expiry <= now` (grace onward) |
 | `ownerOfNode(bytes32 node) → address` | `_ownerOfLive(_idsByNode[node])` |
@@ -83,7 +83,7 @@ see `tasks.md`.
 ## Internal
 
 - `_ownerOfLive(tokenId)` — `_token[tokenId].expiry <= now ? 0 : _token[tokenId].owner`.
-- `_resolve(tokenId)` — `_token[tokenId].owner == 0 ? 0 : _resolverOf[tokenId]`.
+- `_resolve(tokenId)` — `_token[tokenId].owner == 0 ? 0 : (_resolverOf[tokenId] || defaultResolver)`.
 - `_setResolver(tokenId, newResolver)` — owner + liveness gate.
 
 ## Integration

@@ -66,6 +66,25 @@ All 240 tests green; specs/AGENTS updated to the packed layout.
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250–300 gas, wire-format churn).
 
+## Measurement caveat (important)
+
+`forge test --gas-report` aggregates **every** call, including early-revert calls and calls from
+suites with different setups (e.g. `StakeTest` leaves `defaultResolver = 0`, `ProquintTest` sets
+it). The resulting medians are not comparable across runs and hid a real 22k win. Use controlled
+A/B on one deterministic test (`git stash` → same test → compare its `[PASS] … (gas: N)`), or a
+dedicated gas benchmark.
+
+Controlled A/B for the lazy-resolver write (`test_register`, ProquintTest):
+**240,191 → 218,066 gas (−22,125)** — the cold `_resolverOf` SSTORE is gone on a fresh mint.
+
+## Gas pass: lazy default resolver (applied)
+
+`_writeRecord` no longer stores `defaultResolver` on a fresh mint; `Registry._resolve` falls back
+to the current `defaultResolver` when the stored pointer is `0` (raw `resolver(uint256)` still
+returns the stored `0`). Reclaims only reset a custom pointer. This trades a documented semantic
+change (no "opt out" of the default via `setResolverForId(id, 0)`) for ~22k gas per fresh
+registration.
+
 ## Readability refactors (behaviour-preserving)
 
 Branch helpers extracted: `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` / `_clearDeadPrimary`
