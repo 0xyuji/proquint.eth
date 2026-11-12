@@ -4,6 +4,12 @@ export interface CommitmentData {
   data: `0x${string}`
   commitment: `0x${string}`
   timestamp: number
+  /** Registration recipient — reserve/premium commitments are bound to this address. */
+  receiver?: `0x${string}`
+  /** Mint as reserve (registerReserve) rather than the caller's primary (register). */
+  isReserve?: boolean
+  /** Premium-window re-registration (registerPremium). */
+  isPremium?: boolean
 }
 
 /**
@@ -22,29 +28,27 @@ export function packRegistrationData(
 }
 
 /**
- * Create commitment matching ProquintNFT.makeCommitment:
- *   ID = normalize(bytes4(input << 8))
- *   secret = bytes27(input << 40)
- *   commitment = keccak256(abi.encodePacked(ID, secret, recipient))
- *
- * In the dapp we pre-normalize the ID, so the packed bytes31 = ID ++ secret
- * and commitment = keccak256(abi.encodePacked(bytes31(idSecret), recipient))
+ * Create commitment matching Registrar.makeCommitment(id, secret, recipient):
+ *   commitment = keccak256(abi.encodePacked(ID, secret, recipient, address(this), block.chainid))
+ * where ID is the normalized bytes4 and secret is bytes27. The contract address and chain id
+ * bind the commitment to this deployment so it can't be replayed elsewhere.
  */
 export function createCommitment(
   years: number,
   proquintId: `0x${string}`,
   secret: `0x${string}`,
-  recipientAddress: `0x${string}`
+  recipientAddress: `0x${string}`,
+  contractAddress: `0x${string}`,
+  chainId: number
 ): CommitmentData {
   // Pack: uint8 years + bytes4 id + bytes27 secret = bytes32
   const data = packRegistrationData(years, proquintId, secret)
 
-  // _checkCommitment uses bytes31(input << 8) = ID ++ secret (31 bytes)
-  // Remove first byte (years) → 62 hex chars = 31 bytes
-  const idSecret = ('0x' + data.slice(4, 66)) as `0x${string}`
-
   const commitment = keccak256(
-    encodePacked(['bytes31', 'address'], [idSecret, recipientAddress])
+    encodePacked(
+      ['bytes4', 'bytes27', 'address', 'address', 'uint256'],
+      [proquintId, secret, recipientAddress, contractAddress, BigInt(chainId)]
+    )
   )
 
   return {
@@ -67,8 +71,8 @@ export function getCommitment(commitment: `0x${string}`): CommitmentData | null 
 
 export function checkCommitmentAge(timestamp: number): { ready: boolean; expired: boolean; waitTime?: number } {
   const elapsed = Date.now() - timestamp
-  const MIN_WAIT = 25_000  // 25 seconds — MIN_COMMITMENT_AGE (2 blocks + 1s)
-  const MAX_WAIT = 15 * 60 * 1000 // 15 minutes — MAX_COMMITMENT_AGE
+  const MIN_WAIT = 25_000  // 25 seconds — MIN_COMMITMENT_AGE
+  const MAX_WAIT = 25 * 60 * 1000 // 25 minutes — MAX_COMMITMENT_AGE
 
   if (elapsed < MIN_WAIT) {
     return { ready: false, expired: false, waitTime: MIN_WAIT - elapsed }

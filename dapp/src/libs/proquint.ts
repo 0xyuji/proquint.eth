@@ -147,28 +147,29 @@ export function formatPrice(price: bigint): string {
 }
 
 export function calculatePrice(years: number, isTwin: boolean = false): bigint {
-  // Formula from Core.sol: (2^yrs - 1) * PRICE_PER_YEAR
-  // PRICE_PER_YEAR = 0.00036 ETH = 360_000_000_000_000 wei
-  const PRICE_PER_YEAR = 360_000_000_000_000n
-  const multiplier = (1n << BigInt(years)) - 1n
-  let price = multiplier * PRICE_PER_YEAR
+  // Formula from Registrar.sol priceWei: (2^yrs - 1) * PRICE_PER_YEAR
+  // PRICE_PER_YEAR = 0.000365 ETH = 365_000_000_000_000 wei (1 szabo/day base)
+  const PRICE_PER_YEAR = 365_000_000_000_000n
+  let price = ((1n << BigInt(years)) - 1n) * PRICE_PER_YEAR
   if (isTwin) price *= 5n
   return price
 }
 
 /**
- * Calculate renewal price using marginal exponential pricing.
- * Matches Core.sol renewPriceWei: fee = ((2^total - 2^floored) * PRICE_PER_YEAR) * twinMultiplier
+ * Calculate renewal price using marginal exponential pricing — pay only for the
+ * year boundaries the extension newly crosses.
+ * Matches Registrar.sol renewPriceWei: fee = ((2^total - 2^floored) * PRICE_PER_YEAR) * twinMultiplier,
+ * reverting when remaining + yrs exceeds the MAX_YEARS (12) raw-seconds cap.
  * @param years Extension years
  * @param remainingSeconds Seconds remaining until current expiry
  * @param isTwin Whether the ID is a twin
  */
 export function calculateRenewPrice(years: number, remainingSeconds: number, isTwin: boolean = false): bigint {
-  const PRICE_PER_YEAR = 360_000_000_000_000n
+  const PRICE_PER_YEAR = 365_000_000_000_000n
   const YEAR_SECONDS = 365 * 24 * 60 * 60
+  if (remainingSeconds + years * YEAR_SECONDS > 12 * YEAR_SECONDS) return 0n
   const floored = Math.floor(remainingSeconds / YEAR_SECONDS)
   const total = floored + years
-  if (total > 12) return 0n
   let price = ((1n << BigInt(total)) - (1n << BigInt(floored))) * PRICE_PER_YEAR
   if (isTwin) price *= 5n
   return price

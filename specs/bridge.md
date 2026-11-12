@@ -1,0 +1,92 @@
+# Spec — Bridge (`src/bridge/`)
+
+One-way **L1 → L2** ownership mirror. L1 is the source of truth; the L2 entry is a resolution
+mirror only. Bridging never transfers, locks, or mutates the L1 record. There is no L2 → L1 path.
+
+```
+common/
+  BridgeMessage.sol          wire format: abi.encode(uint8 op, bytes4 id, address to)
+  IBridgeAdapter.sol         L1 send/quote interface
+  IMessenger.sol             minimal generic L1→L2 messenger
+  OPStackInterfaces.sol      L1/L2 cross-domain messenger + IProquintOwner
+l1/
+  BridgeManager.sol          routing table (chainId → adapter/target/extra), authorization
+  OPStackAdapter.sol         IBridgeAdapter over L1CrossDomainMessenger
+  GenericMessengerAdapter.sol IBridgeAdapter over IMessenger
+l2/
+  L2Bridge.sol               authenticates the L1 sender, applies the message
+  L2Registry.sol             minimal `id → owner` mirror
+```
+
+## `BridgeMessage`
+
+`OP_SET_OWNER = 0`; `encodeSetOwner(id, to) = abi.encode(uint8 op, bytes4 id, address to)`;
+`decode(payload) → (op, id, to)`. The op byte is the first word so new ops can be added without
+changing the transport or receiver entry points.
+
+## `BridgeManager` (L1)
+
+- Immutable `registry` (implements `ownerOfId`), mutable `owner`.
+- `chains[chainId] = { adapter, target, extra }`; `setChain`/`removeChain` are `onlyOwner`.
+- `bridge(id, chainId, to)` `payable` — require `to != 0`, a configured route (`UnknownChain`), and
+  `msg.sender == owner || msg.sender == registry.ownerOfId(id)` (`Unauthorized`); call
+  `adapter.send{value: msg.value}(chainId, target, extra, BridgeMessage.encodeSetOwner(id, to))`;
+  emit `Bridged`.
+- `quoteBridge(id, chainId, to)` — `IBridgeAdapter(adapter).quote(chainId, target, extra,
+  BridgeMessage.encodeSetOwner(id, to))`. `to` is passed through so a payload-sensitive adapter
+  quotes the exact message `bridge` would send.
+
+`registry.ownerOfId(id)` returns `0` once a name expires, so during grace/premium only the manager
+owner can bridge it.
+
+## Adapters (`IBridgeAdapter`)
+
+`send(chainId, target, extra, payload)` `payable` and `quote(...) → uint256`. Each adapter stores an
+immutable `manager` and requires `msg.sender == manager` in `send`, so the L2 trust anchor (the
+adapter is the direct `sendMessage` caller, hence the reported L1 sender) is reachable only through
+an authorized `BridgeManager.bridge` call.
+
+| Adapter | Transport | `extra` |
+| --- | --- | --- |
+| `OPStackAdapter` | `L1CrossDomainMessenger.sendMessage(target, onL1Message(payload), minGasLimit)` | `minGasLimit` (`uint32`) |
+| `GenericMessengerAdapter` | `IMessenger.sendMessage(destChainId, target, payload)` | unused |
+
+Both `quote` return `0`.
+
+`OPStackAdapter` frames the payload in the L2 receiver entry point
+(`abi.encodeWithSelector(bytes4(keccak256("onL1Message(bytes)")), payload)`) because OP Stack's
+`relayMessage` invokes `target` with the message as raw calldata. The generic transport is
+responsible for delivering to `L2Bridge.onBridgeMessage`.
+
+## `L2Bridge`
+
+- `onL1Message(payload)` — OP Stack: require `msg.sender == l2Messenger` and
+  `IL2CrossDomainMessenger(l2Messenger).xDomainMessageSender() == l1Sender`.
+- `onBridgeMessage(srcChainId, srcSender, payload)` — generic: require `msg.sender == l2Messenger`,
+  `srcChainId == l1ChainId`, and `srcSender == l1Sender`.
+- `_apply(payload)` — decode, require `op == OP_SET_OWNER` (`BadOp`), call
+  `L2Registry.setOwner(id, to)`, emit `MessageApplied`.
+- Owner admin: `setMessenger`, `setL1Sender`, `setL1ChainId`, `setRegistry`, `transferOwnership`.
+
+## `L2Registry`
+
+Minimal mirror: `admin`, `bridge`, `_owners[id]`, `_idsByNode[node]`.
+`setOwner(id, to)` is `onlyBridge`, requires `to != 0` (`ZeroAddress`) and, after normalizing, an id
+outside the L1 reserved tombstones — `id != 0 && id != 0xffffffff` (`InvalidId`); stores the owner
+and the namehash index, emits `OwnerSet`. `ownerOfId` normalizes; `ownerOfNode` returns `0`
+for `id == 0` or a namehash mismatch. `getNode(id)` returns the namehash.
+
+## Invariants
+
+- One-way only; `L2Registry.setOwner` is callable only by the configured `L2Bridge`.
+- `L2Bridge` accepts messages only from the configured messenger reporting the configured L1
+  sender, and the adapter that is that L1 sender is callable only by the `BridgeManager`.
+- The payload carries no nonce/timestamp; `setOwner` is idempotent, so replay is harmless for the
+  current op set.
+
+## Known gaps
+
+- `L2Registry.setOwner` rejects `id == 0`, but `to != 0` means a mirror entry can never be reset to
+  "unowned" (tracked in `tasks.md`).
+- The bridge tests exercise the L2 logic directly (`onL1Message`/`onBridgeMessage` via mocks) plus
+  the adapter framing/auth; a real-transport fork test is still outstanding (tracked in `tasks.md`).

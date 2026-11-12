@@ -1,16 +1,12 @@
 import { ProquintInput } from '../utils/ProquintInput'
 import { ToggleButtons } from '../utils/ToggleButtons'
 import { Identicon } from '../utils/Identicon'
+import { AddressInput } from '../utils/AddressInput'
 import { monoStyle } from '../utils/styles'
 import { HelpDot } from '../utils/Tooltip'
 import { formatPrice, isTwin, proquintToBytes4 } from '../../libs/proquint'
-import { useState, useEffect, useMemo } from 'react'
-import { usePublicClient, useReadContract } from 'wagmi'
-import { normalize } from 'viem/ens'
-import { mainnet } from 'wagmi/chains'
-import { createPublicClient, http } from 'viem'
-import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
-import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
+import { useState, useEffect } from 'react'
+import { CONSTANTS } from '../../libs/contracts'
 import { explorerAddressUrl } from '../../libs/config'
 
 interface RegistrationSetupProps {
@@ -30,8 +26,10 @@ interface RegistrationSetupProps {
   isPending: boolean
   isConfirming: boolean
   onCommit: () => void
-  inboxCount?: number
-  userPrimaryId?: string
+  hasPrimary?: boolean
+  isPremium?: boolean
+  premiumBlocked?: boolean
+  consentBlocked?: boolean
 }
 
 export function RegistrationSetup({
@@ -51,28 +49,22 @@ export function RegistrationSetup({
   isPending,
   isConfirming,
   onCommit,
-  inboxCount = 0,
-  userPrimaryId,
+  hasPrimary = false,
+  isPremium = false,
+  premiumBlocked = false,
+  consentBlocked = false,
 }: RegistrationSetupProps) {
   const identiconSize = 200
   const [mintToSelf, setMintToSelf] = useState(true)
-  const [receiverInboxCount, setReceiverInboxCount] = useState<number>(0)
   const [resolvedReceiver, setResolvedReceiver] = useState<string | null>(null)
-  const [isResolving, setIsResolving] = useState(false)
 
-  // Inbox expiry time based on count
-  const inboxExpiryTime = (count: number) => {
-    if (count === 0) return { days: 42, hours: 0 }
-    const totalSec = CONSTANTS.BASE_PENDING_PERIOD - Math.floor(count * (CONSTANTS.BASE_PENDING_PERIOD - CONSTANTS.MIN_PENDING_PERIOD) / CONSTANTS.MAX_INBOX)
-    return { days: Math.floor(totalSec / 86400), hours: Math.floor((totalSec % 86400) / 3600) }
-  }
-
-  const effectiveInboxCount = !mintToSelf && resolvedReceiver ? receiverInboxCount : inboxCount
-
-  // Auto-clear receiver when switching to self
+  // Auto-clear receiver + any resolved address when switching to self
   useEffect(() => {
-    if (mintToSelf && receiver) setReceiver('')
-  }, [mintToSelf, receiver, setReceiver])
+    if (!mintToSelf) return
+    if (receiver) setReceiver('')
+    setResolvedReceiver(null)
+    onResolvedReceiverChange?.(null)
+  }, [mintToSelf, receiver, setReceiver, onResolvedReceiverChange])
 
   // Twin check
   let isPalin = false
@@ -80,96 +72,11 @@ export function RegistrationSetup({
     if (proquint && normalizedId) isPalin = isTwin(proquintToBytes4(proquint))
   } catch { isPalin = false }
 
-  // Inbox warning logic
-  const hasSelfPrimary = !!userPrimaryId && userPrimaryId !== '' && userPrimaryId !== '0x00000000'
   const isToSelf = mintToSelf || (!resolvedReceiver && !receiver.trim())
-  const shouldShowInboxWarning = hasSelfPrimary && isToSelf
-  const expiryTime = shouldShowInboxWarning ? inboxExpiryTime(effectiveInboxCount + 1) : { days: 42, hours: 0 }
-
-  // Resolve receiver address
-  const localClient = usePublicClient()
-  const mainnetClient = useMemo(() => createPublicClient({ chain: mainnet, transport: http() }), [])
-
-  const { data: receiverInboxData } = useReadContract({
-    address: CONTRACTS.ProquintNFT,
-    abi: PROQUINT_ABI,
-    functionName: 'inboxCount',
-    args: resolvedReceiver ? [resolvedReceiver as `0x${string}`] : undefined,
-    query: { enabled: !mintToSelf && !!resolvedReceiver },
-  })
-
-  useEffect(() => {
-    setReceiverInboxCount(!mintToSelf && receiverInboxData ? Number(receiverInboxData) : 0)
-  }, [mintToSelf, receiverInboxData])
-
-  useEffect(() => {
-    if (receiver && mintToSelf) setMintToSelf(false)
-    if (mintToSelf) {
-      setResolvedReceiver(null)
-      setIsResolving(false)
-      onResolvedReceiverChange?.(null)
-      return
-    }
-
-    const resolveAddress = async () => {
-      if (!receiver) {
-        setResolvedReceiver(null)
-        setIsResolving(false)
-        onResolvedReceiverChange?.(null)
-        return
-      }
-      if (receiver.startsWith('0x') && receiver.length === 42) {
-        setResolvedReceiver(receiver)
-        setIsResolving(false)
-        onResolvedReceiverChange?.(receiver)
-        return
-      }
-      if (receiver.startsWith('0x')) {
-        setResolvedReceiver(null)
-        setIsResolving(false)
-        onResolvedReceiverChange?.(null)
-        return
-      }
-      setIsResolving(true)
-      try {
-        if (receiver.includes('-') && receiver.length === 11) {
-          try {
-            const owner = await localClient?.readContract({
-              address: CONTRACTS.ProquintNFT,
-              abi: PROQUINT_ABI,
-              functionName: 'owner',
-              args: [proquintToBytes4(receiver)],
-            })
-            if (owner && owner !== '0x0000000000000000000000000000000000000000') {
-              setResolvedReceiver(owner as string)
-              setIsResolving(false)
-              onResolvedReceiverChange?.(owner as string)
-              return
-            }
-          } catch {}
-        }
-        if (receiver.endsWith('.eth')) {
-          try {
-            const ensAddress = await mainnetClient.getEnsAddress({ name: normalize(receiver) })
-            if (ensAddress) {
-              setResolvedReceiver(ensAddress)
-              setIsResolving(false)
-              onResolvedReceiverChange?.(ensAddress)
-              return
-            }
-          } catch {}
-        }
-        setResolvedReceiver(null)
-        onResolvedReceiverChange?.(null)
-      } catch (err) {
-        console.error('Resolution error:', err)
-      }
-      setIsResolving(false)
-    }
-
-    const timer = setTimeout(resolveAddress, 500)
-    return () => clearTimeout(timer)
-  }, [receiver, mintToSelf, localClient, mainnetClient, onResolvedReceiverChange])
+  // Reserve note: minting to self while already holding a primary → lands as reserve
+  const showReserveNote = hasPrimary && isToSelf && !isPremium
+  // Premium note: recipient must not already have a primary (registerPrimary reverts)
+  const showPremiumNote = isPremium
 
   return (
     <div className="card">
@@ -178,17 +85,11 @@ export function RegistrationSetup({
         {address && (
           <div className="registration-identicon">
             <div style={{ position: 'relative', width: '100%', maxWidth: '200px' }}>
-              {!mintToSelf && isResolving ? (
-                <div style={{ width: '200px', height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--surface)', borderRadius: '0.5rem', border: '1px solid var(--border)' }}>
-                  <span style={{ fontSize: '2rem' }}>⏳</span>
-                </div>
-              ) : (
-                <Identicon
-                  address={!mintToSelf && resolvedReceiver ? resolvedReceiver : address}
-                  size={identiconSize}
-                  overlayLabel={proquint || undefined}
-                />
-              )}
+              <Identicon
+                address={!mintToSelf && resolvedReceiver ? resolvedReceiver : address}
+                size={identiconSize}
+                overlayLabel={proquint || undefined}
+              />
             </div>
           </div>
         )}
@@ -203,10 +104,10 @@ export function RegistrationSetup({
           </div>
 
           {/* Hex ID and Year slider on same line - mobile first */}
-          <div style={{ 
-            display: 'grid', 
+          <div style={{
+            display: 'grid',
             gridTemplateColumns: '1fr',
-            gap: '1rem', 
+            gap: '1rem',
             marginBottom: '1rem'
           }} className="year-hex-grid">
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -278,24 +179,17 @@ export function RegistrationSetup({
             {address || 'Connect wallet'}
           </div>
         ) : (
-          <input
-            id="receiver-input"
-            type="text"
-            placeholder="0x… / name.eth / cvcvc-cvcvc"
+          <AddressInput
             value={receiver}
-            onChange={(e) => setReceiver(e.target.value)}
-            style={{
-              ...monoStyle,
-              width: '100%',
-              maxWidth: '100%',
-              minWidth: 0,
-              fontSize: '0.85rem',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              boxSizing: 'border-box',
+            onChange={setReceiver}
+            placeholder="0x… / name.eth / cvcvc-cvcvc"
+            currentAddress={address}
+            showHelperText={false}
+            onResolvedChange={(r) => {
+              setResolvedReceiver(r)
+              onResolvedReceiverChange?.(r)
             }}
-            title="Ethereum address, ENS name, or proquint name"
+            showResolvedSummary={false}
           />
         )}
       </div>
@@ -336,7 +230,7 @@ export function RegistrationSetup({
           </div>
           <div className="info-item">
             <div className="info-label">Status</div>
-            <div className="info-value">{proquint ? (isAvailable ? 'Available' : 'Not available') : '—'}</div>
+            <div className="info-value">{proquint ? (isPremium ? 'Premium' : isAvailable ? 'Available' : 'Not available') : '—'}</div>
           </div>
           {resolvedReceiver && (
             <div className="info-item" style={{ gridColumn: '1 / -1' }}>
@@ -356,8 +250,26 @@ export function RegistrationSetup({
         </div>
       )}
 
-      {/* Inbox warning */}
-      {shouldShowInboxWarning && (
+      {/* Reserve note — self-mint while holding a primary */}
+      {showReserveNote && (
+        <div style={{
+          padding: '1rem', marginBottom: '1rem', marginTop: '1rem',
+          backgroundColor: 'color-mix(in srgb, var(--primary) 8%, transparent)',
+          border: '1px solid color-mix(in srgb, var(--primary) 30%, transparent)',
+          borderRadius: '6px', fontSize: '0.95rem', lineHeight: 1.6
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+            <strong style={{ color: 'var(--primary)', fontSize: '1rem' }}>Reserve Name</strong>
+            <HelpDot text="You already have a primary. This name mints directly as a reserve — owned, transferable, and promotable to primary at any time." position="bottom" />
+          </div>
+          <span style={{ color: 'var(--text-dim)' }}>
+            You already have a primary name — this one will be owned as a <strong style={{ color: 'var(--text)' }}>reserve</strong>. Promote it later with <code>Set Primary</code>.
+          </span>
+        </div>
+      )}
+
+      {/* Premium note */}
+      {showPremiumNote && (
         <div style={{
           padding: '1rem', marginBottom: '1rem', marginTop: '1rem',
           backgroundColor: 'color-mix(in srgb, var(--warning) 10%, transparent)',
@@ -365,12 +277,34 @@ export function RegistrationSetup({
           borderRadius: '6px', fontSize: '0.95rem', lineHeight: 1.6
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-            <strong style={{ color: 'var(--warning)', fontSize: '1rem' }}>⚠️ Goes to Inbox</strong>
-            <HelpDot text="You have a primary. New names go to inbox with a decaying claim window (42d→7d). After expiry: 7d open claim, then burnable." position="bottom" />
+            <strong style={{ color: 'var(--warning)', fontSize: '1rem' }}>Premium Period</strong>
+            <HelpDot text="This name expired and is in the 65-day premium window. Price includes a decaying surcharge." position="bottom" />
           </div>
           <span style={{ color: 'var(--text-dim)' }}>
-            Claim window: <strong style={{ color: 'var(--text)' }}>{expiryTime.days}d {expiryTime.hours}h</strong>
-            {' · '}then 7d open claim{' · '}then burnable
+            Expired name in the <strong style={{ color: 'var(--text)' }}>65-day premium window</strong> — the price includes a decaying surcharge. The recipient must not already have a primary.
+          </span>
+          {premiumBlocked && (
+            <div style={{ marginTop: '0.6rem', color: 'var(--danger)', fontWeight: 600 }}>
+              The selected recipient already has a primary — premium registration would revert. Clear that primary first or choose a different recipient.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Consent note — minting to someone else (reserve or premium) requires their opt-in */}
+      {consentBlocked && (
+        <div style={{
+          padding: '1rem', marginBottom: '1rem', marginTop: '1rem',
+          backgroundColor: 'color-mix(in srgb, var(--danger) 10%, transparent)',
+          border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)',
+          borderRadius: '6px', fontSize: '0.95rem', lineHeight: 1.6
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+            <strong style={{ color: 'var(--danger)', fontSize: '1rem' }}>Recipient hasn't opted in</strong>
+            <HelpDot text="Minting to another address — registerReserve or registerPremium — requires that address to accept reserves first (setAcceptsReserves). This prevents unsolicited mints filling a balance, and unsolicited primary claims." position="bottom" />
+          </div>
+          <span style={{ color: 'var(--text-dim)' }}>
+            This recipient has not opted in to receiving names from others — the mint would revert. Ask them to enable <strong style={{ color: 'var(--text)' }}>Accept reserves</strong>, or mint to yourself.
           </span>
         </div>
       )}
@@ -382,8 +316,11 @@ export function RegistrationSetup({
           disabled={!canCommit || isPending || isConfirming}
           style={{ width: '100%', fontWeight: 600, fontSize: '1.05rem', padding: '0.9rem 1.5rem' }}
         >
-          {isPending || isConfirming ? 'Committing…' : isAvailable ? 'Commit' : 'Unavailable'}
+          {isPending || isConfirming ? 'Committing…' : premiumBlocked ? 'Recipient has primary' : consentBlocked ? 'Recipient not opted in' : isAvailable ? 'Commit' : 'Unavailable'}
         </button>
+        <div style={{ textAlign: 'center', marginTop: '0.5rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+          Commit fee: {formatPrice(CONSTANTS.COMMIT_FEE)} ETH (non-refundable)
+        </div>
       </div>
     </div>
   )

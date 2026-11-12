@@ -96,15 +96,8 @@ export function HomePage() {
     abi: PROQUINT_ABI,
     functionName: 'totalSupply',
   })
-  const { data: totalInbox } = useReadContract({
-    address: CONTRACTS.ProquintNFT,
-    abi: PROQUINT_ABI,
-    functionName: 'totalInbox',
-  })
 
   const supply = totalSupply ? Number(totalSupply) : 0
-  const inboxed = totalInbox ? Number(totalInbox) : 0
-  const active = supply - inboxed
 
   const allSettled = settled.every(Boolean)
 
@@ -177,11 +170,10 @@ export function HomePage() {
       }}>
         {[
           { label: 'Names', val: supply },
-          { label: 'Active', val: active },
-          { label: 'Inbox', val: inboxed },
+          { label: 'Namespace', val: '2.1B' },
         ].map(({ label, val }) => (
           <div key={label} style={{ textAlign: 'center', minWidth: '70px' }}>
-            <div style={{ ...mono, fontSize: '1.2rem', fontWeight: 700, color: 'var(--accent)' }}>{val.toLocaleString()}</div>
+            <div style={{ ...mono, fontSize: '1.2rem', fontWeight: 700, color: 'var(--accent)' }}>{typeof val === 'number' ? val.toLocaleString() : val}</div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{label}</div>
           </div>
         ))}
@@ -290,7 +282,7 @@ export function HomePage() {
         {[
           { title: 'Say It Out Loud', desc: 'Names like TOBAM-HABOB, VUJOH-BUGOV. Easy to say and remember.' },
           { title: '32 Bits', desc: 'Every address maps to a unique CVCVC-CVCVC pattern.' },
-          { title: 'Commit & Reveal', desc: 'Two-step to prevent front-running. Wait 60s, then register.' },
+          { title: 'Commit & Reveal', desc: 'Two-step to prevent front-running. Wait 25s, then register.' },
           { title: 'Fair Pricing', desc: 'Cheap for 1 year. Exponential cost for more. Prevents bots.' },
         ].map(({ title, desc }) => (
           <div key={title} style={{
@@ -305,19 +297,19 @@ export function HomePage() {
         ))}
       </div>
 
-      {/* One Primary + Inbox */}
+      {/* One Primary + Reserves */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '1.5rem 0 0.75rem' }}>
         <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-          One Primary + Inbox
+          One Primary + Reserves
         </span>
         <span style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
         {[
-          { title: 'One Name Per Address', desc: 'Each address has one primary. Extras go to inbox.' },
-          { title: 'Claim Window', desc: '42 days for first item. Decays to 7 days.' },
-          { title: 'Open Claim', desc: 'After 7 days, anyone can claim on your behalf.' },
-          { title: 'Burn or Keep', desc: 'Reject for refund, or accept as primary.' },
+          { title: 'One Primary Per Address', desc: 'Each address has one primary. Extras stay as reserves.' },
+          { title: 'Transfer Lock', desc: 'A primary cannot be transferred until cleared.' },
+          { title: 'Time Fee', desc: 'Every transfer deducts time from expiry — 7d flat, more at scale.' },
+          { title: 'Swap or Reject', desc: 'Promote a reserve to primary, or burn it outright.' },
         ].map(({ title, desc }) => (
           <div key={title} style={{
             padding: '0.75rem 1rem',

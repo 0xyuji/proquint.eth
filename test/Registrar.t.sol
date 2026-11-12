@@ -3,12 +3,13 @@ pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import {Registrar} from "src/Registrar.sol";
-import {Registry} from "src/Registry.sol";
+import {Proquint} from "src/Proquint.sol";
+import {Config} from "src/Config.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 
 /// @dev Harness to expose Registrar pricing internals for testing.
 contract RegistrarHarness is Registrar {
-    constructor(address owner_, address registry_) Registrar(owner_, registry_) {}
+    constructor(address owner_) Config(owner_) {}
 
     function exposed_priceWei(uint8 yrs, bool isTwin) external pure returns (uint256) {
         return priceWei(yrs, isTwin);
@@ -17,54 +18,29 @@ contract RegistrarHarness is Registrar {
     function exposed_renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) external pure returns (uint256) {
         return renewPriceWei(yrs, remaining, isTwin);
     }
-
-    function exposed_refundRate(bytes4 id) external pure returns (uint256) {
-        return _refundRate(id);
-    }
-}
-
-/// @dev Harness to expose Inbox721 inbox-duration internals for testing.
-contract RegistryHarness is Registry {
-    constructor(address owner_) Registry(owner_) {}
-
-    function exposed_inboxDuration(uint8 count) external view returns (uint256) {
-        return _computeInboxExpiry(count) - uint64(block.timestamp);
-    }
 }
 
 contract RegistrarTest is Test {
     RegistrarHarness public registrar;
-    RegistryHarness public registry;
+    Proquint public registry;
     address public deployer = makeAddr("deployer");
     address public alice = makeAddr("alice");
+    address public bob = makeAddr("bob");
 
     bytes4 constant TEST_ID = bytes4(0x00010002);
     bytes27 constant TEST_SECRET = bytes27(uint216(42));
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
-    uint256 constant PRICE_PER_YEAR = 0.00024 ether;
-    uint256 constant PRICE_PER_MONTH = 0.00002 ether;
+    uint256 constant COMMIT_FEE = 1e12; // 1 szabo
+    uint256 constant PRICE_PER_YEAR = 0.000365 ether; // 1 szabo/day
     uint256 constant REGISTRATION_PERIOD = 365 days;
+    uint64 constant DEFAULT_TRANSFER_FEE = 7 days;
 
     function setUp() public {
-        vm.warp(1_700_000_000);
-        registry = new RegistryHarness(deployer);
-        registrar = new RegistrarHarness(deployer, address(registry));
-        vm.prank(deployer);
-        registry.setRegistrar(address(registrar));
+        vm.warp(_t = 1_700_000_000);
+        registry = new Proquint(deployer);
+        registrar = new RegistrarHarness(deployer);
         vm.deal(alice, 100 ether);
-    }
-
-    function _commitAndRegister(address user, bytes4 id, uint8 yrs, bytes27 secret) internal returns (uint256 tokenId) {
-        bytes4 ID = LibProquint.normalize(id);
-        bytes32 input = bytes32(abi.encodePacked(yrs, ID, secret));
-        bytes32 commitment = registrar.makeCommitment(ID, secret, user);
-        vm.prank(user);
-        registrar.commit(commitment);
-        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
-        uint256 fee = registrar.exposed_priceWei(yrs, LibProquint.isTwin(ID));
-        vm.prank(user);
-        registrar.register{value: fee + 0.5 ether}(input);
-        tokenId = uint256(uint32(ID));
+        vm.deal(address(this), 100 ether);
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -72,12 +48,12 @@ contract RegistrarTest is Test {
     // ════════════════════════════════════════════════════════════════
 
     function test_priceWei_1year() public view {
-        // 1 year: (2^1 - 1) * 0.00024 ether
+        // 1 year: (2^1 - 1) * PRICE_PER_YEAR
         assertEq(registrar.exposed_priceWei(1, false), PRICE_PER_YEAR);
     }
 
     function test_priceWei_2years() public view {
-        // 2 years: (2^2 - 1) * 0.00024 ether = 0.00072 ether
+        // 2 years: (2^2 - 1) * PRICE_PER_YEAR = 3 * PPY
         assertEq(registrar.exposed_priceWei(2, false), 3 * PRICE_PER_YEAR);
     }
 
@@ -93,17 +69,18 @@ contract RegistrarTest is Test {
     }
 
     function test_priceWei_revert_zeroYears() public {
-        vm.expectRevert(Registrar.InvalidYears.selector);
+        vm.expectRevert(Config.InvalidYears.selector);
         registrar.exposed_priceWei(0, false);
     }
 
     function test_priceWei_revert_tooManyYears() public {
-        vm.expectRevert(Registrar.InvalidYears.selector);
+        vm.expectRevert(Config.InvalidYears.selector);
         registrar.exposed_priceWei(13, false);
     }
 
     // ════════════════════════════════════════════════════════════════
-    //  Renew Pricing (marginal: only pay for newly crossed year boundaries)
+    //  Renew Pricing (marginal: pay only for newly crossed year boundaries;
+    //  the cap is on raw remaining seconds, matching `newExpiry <= now + 12y`)
     // ════════════════════════════════════════════════════════════════
 
     function test_renewPriceWei_noRemaining() public view {
@@ -117,7 +94,7 @@ contract RegistrarTest is Test {
     }
 
     function test_renewPriceWei_partialYearIgnored() public view {
-        // 1.5 years remaining floors to 1 full year
+        // 1.5 years remaining floors to 1 full year for pricing
         assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 3 / 2, false), 2 * PRICE_PER_YEAR);
     }
 
@@ -127,54 +104,133 @@ contract RegistrarTest is Test {
         assertEq(twin, normal * 5);
     }
 
+    function test_renewPriceWei_maxYearsAllowed() public view {
+        // 0 remaining + 12 yrs → total 12 → allowed, same as registering 12 years.
+        assertEq(registrar.exposed_renewPriceWei(12, 0, false), ((uint256(1) << 12) - 1) * PRICE_PER_YEAR);
+    }
+
     function test_renewPriceWei_revert_exceedsMaxYears() public {
-        // 11 full years remaining + 1 yr → total 12 → revert
-        vm.expectRevert(Registrar.InvalidYears.selector);
-        registrar.exposed_renewPriceWei(1, 11 * REGISTRATION_PERIOD, false);
+        // 12 full years remaining + 1 yr → total 13 → revert
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.exposed_renewPriceWei(1, 12 * REGISTRATION_PERIOD, false);
+    }
+
+    function test_renewPriceWei_revert_partialExceedsMax() public {
+        // 11.5y remaining + 1y extension exceeds the raw 12y cap, even though the
+        // floored-year count (11 + 1) would fit.
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 23 / 2, false);
     }
 
     function test_renewPriceWei_revert_zeroYears() public {
-        vm.expectRevert(Registrar.InvalidYears.selector);
+        vm.expectRevert(Config.InvalidYears.selector);
         registrar.exposed_renewPriceWei(0, 0, false);
     }
 
+    // ── Fuzz: pricing ───────────────────────────────────────────────
+
+    function testFuzz_priceWei_matchesFormula(uint8 yrs, bool isTwin) public view {
+        yrs = uint8(bound(uint256(yrs), 1, 12));
+        uint256 expected = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
+        if (isTwin) expected *= 5;
+        assertEq(registrar.exposed_priceWei(yrs, isTwin), expected);
+    }
+
+    function testFuzz_priceWei_strictlyIncreasing(uint8 a, uint8 b, bool isTwin) public view {
+        a = uint8(bound(uint256(a), 1, 11));
+        b = uint8(bound(uint256(b), uint256(a) + 1, 12));
+        assertLt(registrar.exposed_priceWei(a, isTwin), registrar.exposed_priceWei(b, isTwin));
+    }
+
+    function testFuzz_renewPriceWei_pathIndependentAtYearBoundary(uint8 t, uint8 k, bool isTwin) public view {
+        // With `remaining` exactly `t` full years, renewing `k` more costs exactly the difference:
+        // paying `t` then `k` equals paying `t+k` upfront. The yearly-renewal activity discount
+        // only appears once `remaining` is fractional (i.e. after time has actually elapsed).
+        t = uint8(bound(uint256(t), 1, 11));
+        k = uint8(bound(uint256(k), 1, 12 - t));
+        uint256 upfront = registrar.exposed_priceWei(t + k, isTwin);
+        uint256 split = registrar.exposed_priceWei(t, isTwin)
+            + registrar.exposed_renewPriceWei(k, uint256(t) * REGISTRATION_PERIOD, isTwin);
+        assertEq(split, upfront);
+    }
+
     // ════════════════════════════════════════════════════════════════
-    //  Refund Rate (PRICE_PER_MONTH, twin multiplier)
+    //  Transfer fee (receiver-side): flat 7d below 12 owned IDs, then
+    //  1 day per resulting ID, capped by the MAX_IDS = 255 balance limit.
     // ════════════════════════════════════════════════════════════════
 
-    function test_refundRate_normal() public view {
-        assertEq(registrar.exposed_refundRate(TEST_ID), PRICE_PER_MONTH);
+    uint256 internal _nextReserveId = 0x00010002;
+    uint256 internal _t;
+
+    /// @dev Mint a reserve to `to` through the real commit-reveal path and return its tokenId.
+    ///      `id`s from `_nextReserveId` are distinct, non-twin, non-reserved (0x0001xxxx).
+    function _mintReserve(address to, uint32 rawId) internal returns (uint256 tokenId) {
+        bytes4 ID = LibProquint.normalize(bytes4(rawId));
+        registry.commit{value: COMMIT_FEE}(registry.makeCommitment(ID, TEST_SECRET, to));
+        vm.warp(_t += MIN_COMMITMENT_AGE + 1); // local accumulator — TIMESTAMP hoists in via_ir
+        vm.prank(to);
+        registry.setAcceptsReserves(true); // an unsolicited mint needs the recipient's consent
+        registry.registerReserve{value: PRICE_PER_YEAR}(bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET)), to);
+        tokenId = uint256(uint32(ID));
     }
 
-    function test_refundRate_twin() public view {
-        bytes4 twinId = bytes4(0x12341234);
-        assertTrue(LibProquint.isTwin(twinId));
-        assertEq(registrar.exposed_refundRate(twinId), 5 * PRICE_PER_MONTH);
-    }
-
-    // ════════════════════════════════════════════════════════════════
-    //  Inbox Duration (decays from 42 days to 7 days over inbox cap)
-    // ════════════════════════════════════════════════════════════════
-
-    function test_inboxDuration_zero() public view {
-        assertEq(registry.exposed_inboxDuration(0), 42 days);
-    }
-
-    function test_inboxDuration_one() public view {
-        assertEq(registry.exposed_inboxDuration(1), 42 days);
-    }
-
-    function test_inboxDuration_max() public view {
-        // count=45 → BASE - range*(44)/44 = MIN_PENDING_PERIOD (7 days)
-        assertEq(registry.exposed_inboxDuration(45), 7 days);
-    }
-
-    function test_inboxDuration_monotonicallyDecreasing() public view {
-        uint256 prev = registry.exposed_inboxDuration(0);
-        for (uint8 i = 1; i <= 45; i++) {
-            uint256 curr = registry.exposed_inboxDuration(i);
-            assertTrue(curr <= prev, "duration should decrease with count");
-            prev = curr;
+    /// @dev Give `to` `n` more reserve IDs (each call allocates a fresh id range).
+    function _loadReserves(address to, uint256 n) internal {
+        for (uint256 i; i < n; ++i) {
+            _mintReserve(to, uint32(_nextReserveId++));
         }
+    }
+
+    function test_transferFee_flatBelowThreshold() public {
+        uint256 tokenId = _mintReserve(alice, 0x00020003);
+        uint64 exp0 = registry.expiry(tokenId);
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId); // bob holds 0 -> resulting balance 1
+        assertEq(registry.expiry(tokenId), exp0 - DEFAULT_TRANSFER_FEE);
+    }
+
+    function test_transferFee_linearFromThreshold() public {
+        _loadReserves(bob, 11); // bob holds 11 -> next received is #12 -> 12-day fee
+        uint256 tokenId = _mintReserve(alice, 0x00020003);
+        uint64 exp0 = registry.expiry(tokenId);
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+        assertEq(registry.expiry(tokenId), exp0 - uint64(12 days));
+
+        _loadReserves(bob, 88); // bob holds 100 -> next received is #101 -> 101-day fee
+        uint256 tokenId2 = _mintReserve(alice, 0x00020004);
+        uint64 exp1 = registry.expiry(tokenId2);
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId2);
+        assertEq(registry.expiry(tokenId2), exp1 - uint64(101 days));
+    }
+
+    function test_transferFee_maxedOut() public {
+        _loadReserves(bob, 254); // bob holds 254 -> next received is #255 -> 255-day fee
+        uint256 tokenId = _mintReserve(alice, 0x00020003);
+        uint64 exp0 = registry.expiry(tokenId);
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+        assertEq(registry.expiry(tokenId), exp0 - uint64(255 days));
+    }
+
+    function test_transferFee_revert_overMaxIds() public {
+        _loadReserves(bob, 255); // at the cap -> receiving any further ID reverts
+        uint256 tokenId = _mintReserve(alice, 0x00020003);
+        vm.prank(alice);
+        vm.expectRevert(Config.TooManyIds.selector);
+        registry.transferFrom(alice, bob, tokenId);
+    }
+
+    function test_register_ownDeadName_atBalanceCap() public {
+        // The cap check runs after the dead record is reclaimed, so re-registering your own
+        // fully-expired name works even at MAX_IDS.
+        uint256 tokenId = _mintReserve(bob, 0x00020003);
+        vm.warp(registry.expiry(tokenId) + 365 days + 1); // GRACE(300d) + PREMIUM(65d) -> dead
+        _t = block.timestamp;
+        _loadReserves(bob, 254); // bob at the 255 cap, still owning the dead record
+        _mintReserve(bob, 0x00020003); // re-register the dead name as a reserve
+        assertEq(registry.ownerOf(tokenId), bob);
+        assertEq(registry.balanceOf(bob), 255);
     }
 }

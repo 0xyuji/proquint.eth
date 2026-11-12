@@ -1,75 +1,41 @@
-// ABI for ProquintNFT (L1) — single standalone contract
-// Covers: ERC-721, commit-reveal, register/registerTo/registerPremium, renew,
-//         inbox (acceptInbox, rejectInbox, cleanInbox, shelve), registry helpers
+// ABIs for the Proquint system — one contract:
+//   Proquint is Registry + Registrar + ERC-721 (abstract components merged into a single
+//   deployment over a shared Config). Both ABI lists target the same contract address.
+
 export const PROQUINT_ABI = [
   // ============ ERC-721 ============
+  { type: 'function', name: 'name', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+  { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
   {
-    type: 'function',
-    name: 'name',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ type: 'string' }],
+    type: 'function', name: 'balanceOf', stateMutability: 'view',
+    inputs: [{ name: 'a', type: 'address' }], outputs: [{ type: 'uint256' }],
   },
   {
-    type: 'function',
-    name: 'symbol',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ type: 'string' }],
+    type: 'function', name: 'ownerOf', stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'balanceOf',
-    stateMutability: 'view',
-    inputs: [{ name: 'a', type: 'address' }],
-    outputs: [{ type: 'uint256' }],
+    type: 'function', name: 'tokenURI', stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'string' }],
   },
   {
-    type: 'function',
-    name: 'ownerOf',
-    stateMutability: 'view',
-    inputs: [{ name: 'tokenId', type: 'uint256' }],
-    outputs: [{ type: 'address' }],
+    type: 'function', name: 'getApproved', stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'tokenURI',
-    stateMutability: 'view',
-    inputs: [{ name: 'tokenId', type: 'uint256' }],
-    outputs: [{ type: 'string' }],
+    type: 'function', name: 'isApprovedForAll', stateMutability: 'view',
+    inputs: [{ name: 'a', type: 'address' }, { name: 'op', type: 'address' }], outputs: [{ type: 'bool' }],
   },
   {
-    type: 'function',
-    name: 'getApproved',
-    stateMutability: 'view',
-    inputs: [{ name: 'tokenId', type: 'uint256' }],
-    outputs: [{ type: 'address' }],
+    type: 'function', name: 'approve', stateMutability: 'nonpayable',
+    inputs: [{ name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }], outputs: [],
   },
   {
-    type: 'function',
-    name: 'isApprovedForAll',
-    stateMutability: 'view',
-    inputs: [{ name: 'a', type: 'address' }, { name: 'op', type: 'address' }],
-    outputs: [{ type: 'bool' }],
+    type: 'function', name: 'setApprovalForAll', stateMutability: 'nonpayable',
+    inputs: [{ name: 'operator', type: 'address' }, { name: 'approved', type: 'bool' }], outputs: [],
   },
   {
-    type: 'function',
-    name: 'approve',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'to', type: 'address' }, { name: 'tokenId', type: 'uint256' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'setApprovalForAll',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'operator', type: 'address' }, { name: 'approved', type: 'bool' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'transferFrom',
-    stateMutability: 'nonpayable',
+    type: 'function', name: 'transferFrom', stateMutability: 'nonpayable',
     inputs: [
       { name: 'from', type: 'address' },
       { name: 'to', type: 'address' },
@@ -78,9 +44,7 @@ export const PROQUINT_ABI = [
     outputs: [],
   },
   {
-    type: 'function',
-    name: 'safeTransferFrom',
-    stateMutability: 'nonpayable',
+    type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable',
     inputs: [
       { name: 'from', type: 'address' },
       { name: 'to', type: 'address' },
@@ -89,9 +53,7 @@ export const PROQUINT_ABI = [
     outputs: [],
   },
   {
-    type: 'function',
-    name: 'safeTransferFrom',
-    stateMutability: 'nonpayable',
+    type: 'function', name: 'safeTransferFrom', stateMutability: 'nonpayable',
     inputs: [
       { name: 'from', type: 'address' },
       { name: 'to', type: 'address' },
@@ -101,242 +63,115 @@ export const PROQUINT_ABI = [
     outputs: [],
   },
   {
-    type: 'function',
-    name: 'supportsInterface',
-    stateMutability: 'pure',
-    inputs: [{ name: 'interfaceId', type: 'bytes4' }],
-    outputs: [{ type: 'bool' }],
+    type: 'function', name: 'supportsInterface', stateMutability: 'pure',
+    inputs: [{ name: 'interfaceId', type: 'bytes4' }], outputs: [{ type: 'bool' }],
+  },
+  { type: 'function', name: 'totalSupply', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+
+  // ============ Token records ============
+  {
+    type: 'function', name: 'expiry', stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'uint64' }],
   },
   {
-    type: 'function',
-    name: 'totalSupply',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ type: 'uint256' }],
+    type: 'function', name: 'resolver', stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ type: 'address' }],
   },
 
-  // ============ Commit-Reveal ============
+  // ============ Primary (reverse registrar) ============
   {
-    type: 'function',
-    name: 'makeCommitment',
-    stateMutability: 'pure',
-    inputs: [{ name: 'input', type: 'bytes32' }, { name: 'recipient', type: 'address' }],
-    outputs: [{ type: 'bytes32' }],
+    type: 'function', name: 'primaryOf', stateMutability: 'view',
+    inputs: [{ name: 'owner', type: 'address' }], outputs: [{ type: 'uint256' }],
   },
   {
-    type: 'function',
-    name: 'commit',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'commitment', type: 'bytes32' }],
-    outputs: [],
+    type: 'function', name: 'setPrimary', stateMutability: 'nonpayable',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
+  },
+  { type: 'function', name: 'clearPrimary', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  {
+    type: 'function', name: 'setAcceptsReserves', stateMutability: 'nonpayable',
+    inputs: [{ name: 'accepts', type: 'bool' }], outputs: [],
   },
   {
-    type: 'function',
-    name: 'register',
-    stateMutability: 'payable',
-    inputs: [{ name: 'input', type: 'bytes32' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'registerTo',
-    stateMutability: 'payable',
-    inputs: [{ name: 'input', type: 'bytes32' }, { name: 'to', type: 'address' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'registerPremium',
-    stateMutability: 'payable',
-    inputs: [{ name: 'input', type: 'bytes32' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'renew',
-    stateMutability: 'payable',
-    inputs: [{ name: 'input', type: 'bytes5' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'burn',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'acceptsReserves', stateMutability: 'view',
+    inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'bool' }],
   },
 
-  // ============ Inbox ============
+  // ============ Registry views ============
+  // No overloads: each key type has its own name (`ownerOfId` / `ownerOfNode`, …), so a call can
+  // never be resolved to the wrong argument shape. (`expiry` is the one overloaded pair, and it is
+  // unambiguous — `uint256` takes a bigint, `bytes4` takes a hex string.)
   {
-    type: 'function',
-    name: 'inboxCount',
-    stateMutability: 'view',
-    inputs: [{ name: 'user', type: 'address' }],
-    outputs: [{ type: 'uint8' }],
+    type: 'function', name: 'ownerOfNode', stateMutability: 'view',
+    inputs: [{ name: 'node', type: 'bytes32' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'inboxExpiry',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'uint64' }],
+    type: 'function', name: 'ownerOfId', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'totalInbox',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ type: 'uint256' }],
+    type: 'function', name: 'expiry', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'uint64' }],
   },
   {
-    type: 'function',
-    name: 'acceptInbox',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'recordExists', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'bool' }],
   },
   {
-    type: 'function',
-    name: 'acceptInboxOnBehalf',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'getNode', stateMutability: 'pure',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'bytes32' }],
   },
   {
-    type: 'function',
-    name: 'shelve',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'resolverOfNode', stateMutability: 'view',
+    inputs: [{ name: 'node', type: 'bytes32' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'rejectInbox',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'resolverOfId', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'address' }],
   },
   {
-    type: 'function',
-    name: 'cleanInbox',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [],
+    type: 'function', name: 'setResolverForId', stateMutability: 'nonpayable',
+    inputs: [{ name: 'id', type: 'bytes4' }, { name: 'newResolver', type: 'address' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'phase', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'uint8' }],
+  },
+  {
+    type: 'function', name: 'available', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'bool' }],
   },
 
-  // ============ Registry helpers ============
-  {
-    type: 'function',
-    name: 'owner',
-    stateMutability: 'view',
-    inputs: [{ name: 'node', type: 'bytes32' }],
-    outputs: [{ type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'owner',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'recordExists',
-    stateMutability: 'view',
-    inputs: [{ name: 'node', type: 'bytes32' }],
-    outputs: [{ type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'recordExists',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'isProquint',
-    stateMutability: 'view',
-    inputs: [{ name: 'node', type: 'bytes32' }],
-    outputs: [{ type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'primaryName',
-    stateMutability: 'view',
-    inputs: [{ name: 'user', type: 'address' }],
-    outputs: [{ type: 'bytes4' }],
-  },
-  {
-    type: 'function',
-    name: 'commitments',
-    stateMutability: 'view',
-    inputs: [{ name: '', type: 'bytes32' }],
-    outputs: [{ type: 'uint256' }],
-  },
-  {
-    type: 'function',
-    name: 'expiry',
-    stateMutability: 'view',
-    inputs: [{ name: '', type: 'bytes4' }],
-    outputs: [{ type: 'uint64' }],
-  },
-  {
-    type: 'function',
-    name: 'getNode',
-    stateMutability: 'pure',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'bytes32' }],
-  },
-  {
-    type: 'function',
-    name: 'getExpiry',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'uint64' }],
-  },
-  {
-    type: 'function',
-    name: 'isAvailable',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'inPremium',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }],
-    outputs: [{ type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'getPrice',
-    stateMutability: 'view',
-    inputs: [{ name: 'id', type: 'bytes4' }, { name: 'yrs', type: 'uint8' }],
-    outputs: [{ type: 'uint256' }],
-  },
+  // ============ Lifecycle / pricing constants (read them, don't mirror them) ============
+  { type: 'function', name: 'GRACE_PERIOD', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+  { type: 'function', name: 'PREMIUM_PERIOD', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+  { type: 'function', name: 'MAX_YEARS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'REGISTRATION_PERIOD', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'MAX_IDS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'FEE_FREE_COUNT', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'DEFAULT_TRANSFER_FEE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+  { type: 'function', name: 'MIN_COMMITMENT_AGE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'MAX_COMMITMENT_AGE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'COMMIT_FEE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'PREMIUM_START', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'PRICE_PER_YEAR', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'TWIN_MULTIPLIER', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
 
-  // ============ ERC-173 ============
+  // ============ Admin / wiring ============
+  { type: 'function', name: 'owner', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'defaultResolver', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   {
-    type: 'function',
-    name: 'owner',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ type: 'address' }],
+    type: 'function', name: 'transferOwnership', stateMutability: 'nonpayable',
+    inputs: [{ name: 'newOwner', type: 'address' }], outputs: [],
   },
   {
-    type: 'function',
-    name: 'setTokenURI',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'newGenerator', type: 'address' }],
-    outputs: [],
+    type: 'function', name: 'setTokenURI', stateMutability: 'nonpayable',
+    inputs: [{ name: 'newGenerator', type: 'address' }], outputs: [],
   },
 
   // ============ Events ============
   {
-    type: 'event',
-    name: 'Transfer',
+    type: 'event', name: 'Transfer',
     inputs: [
       { name: 'from', type: 'address', indexed: true },
       { name: 'to', type: 'address', indexed: true },
@@ -344,8 +179,7 @@ export const PROQUINT_ABI = [
     ],
   },
   {
-    type: 'event',
-    name: 'Approval',
+    type: 'event', name: 'Approval',
     inputs: [
       { name: 'owner', type: 'address', indexed: true },
       { name: 'approved', type: 'address', indexed: true },
@@ -353,8 +187,7 @@ export const PROQUINT_ABI = [
     ],
   },
   {
-    type: 'event',
-    name: 'ApprovalForAll',
+    type: 'event', name: 'ApprovalForAll',
     inputs: [
       { name: 'owner', type: 'address', indexed: true },
       { name: 'operator', type: 'address', indexed: true },
@@ -362,52 +195,104 @@ export const PROQUINT_ABI = [
     ],
   },
   {
-    type: 'event',
-    name: 'Committed',
+    type: 'event', name: 'PrimarySet',
     inputs: [
-      { name: 'commitment', type: 'bytes32', indexed: true },
-      { name: 'committer', type: 'address', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'tokenId', type: 'uint256', indexed: true },
     ],
   },
   {
-    type: 'event',
-    name: 'Renewed',
-    inputs: [
-      { name: 'id', type: 'bytes4', indexed: true },
-      { name: 'newExpiry', type: 'uint64', indexed: false },
-    ],
-  },
-  {
-    type: 'event',
-    name: 'PrimaryUpdated',
-    inputs: [
-      { name: 'user', type: 'address', indexed: true },
-      { name: 'id', type: 'bytes4', indexed: true },
-    ],
-  },
-  {
-    type: 'event',
-    name: 'InboxUpdated',
-    inputs: [
-      { name: 'user', type: 'address', indexed: true },
-      { name: 'id', type: 'bytes4', indexed: true },
-      { name: 'inboxExpiry', type: 'uint64', indexed: true },
-    ],
-  },
-  {
-    type: 'event',
-    name: 'OwnershipTransferred',
+    type: 'event', name: 'OwnershipTransferred',
     inputs: [
       { name: 'previousOwner', type: 'address', indexed: true },
       { name: 'newOwner', type: 'address', indexed: true },
     ],
   },
   {
-    type: 'event',
-    name: 'TokenURIUpdated',
+    type: 'event', name: 'DefaultResolverUpdated',
+    inputs: [
+      { name: 'oldResolver', type: 'address', indexed: true },
+      { name: 'newResolver', type: 'address', indexed: true },
+    ],
+  },
+  {
+    type: 'event', name: 'TokenURIUpdated',
     inputs: [
       { name: 'oldGenerator', type: 'address', indexed: true },
       { name: 'newGenerator', type: 'address', indexed: true },
+    ],
+  },
+] as const
+
+// ============ Registrar (abstract component — same contract as Proquint) ============
+export const REGISTRAR_ABI = [
+  {
+    type: 'function', name: 'makeCommitment', stateMutability: 'view',
+    inputs: [
+      { name: 'id', type: 'bytes4' },
+      { name: 'secret', type: 'bytes27' },
+      { name: 'recipient', type: 'address' },
+    ],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function', name: 'commit', stateMutability: 'payable',
+    inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'commitments', stateMutability: 'view',
+    inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [{ type: 'uint256' }],
+  },
+  {
+    type: 'function', name: 'register', stateMutability: 'payable',
+    inputs: [{ name: 'input', type: 'bytes32' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'registerReserve', stateMutability: 'payable',
+    inputs: [{ name: 'input', type: 'bytes32' }, { name: 'to', type: 'address' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'registerPremium', stateMutability: 'payable',
+    inputs: [{ name: 'input', type: 'bytes32' }, { name: 'to', type: 'address' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'renew', stateMutability: 'payable',
+    inputs: [{ name: 'input', type: 'bytes5' }], outputs: [{ type: 'uint64' }],
+  },
+  {
+    type: 'function', name: 'rejectReserve', stateMutability: 'nonpayable',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
+  },
+  {
+    type: 'function', name: 'cleanReserve', stateMutability: 'nonpayable',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
+  },
+  { type: 'function', name: 'owner', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  {
+    type: 'function', name: 'transferOwnership', stateMutability: 'nonpayable',
+    inputs: [{ name: 'newOwner', type: 'address' }], outputs: [],
+  },
+
+  // ============ Events ============
+  {
+    type: 'event', name: 'Committed',
+    inputs: [
+      { name: 'commitment', type: 'bytes32', indexed: true },
+      { name: 'committer', type: 'address', indexed: true },
+    ],
+  },
+  {
+    type: 'event', name: 'Renewed',
+    inputs: [
+      { name: 'id', type: 'bytes4', indexed: true },
+      { name: 'newExpiry', type: 'uint64', indexed: false },
+    ],
+  },
+  {
+    type: 'event', name: 'OwnershipTransferred',
+    inputs: [
+      { name: 'previousOwner', type: 'address', indexed: true },
+      { name: 'newOwner', type: 'address', indexed: true },
     ],
   },
 ] as const

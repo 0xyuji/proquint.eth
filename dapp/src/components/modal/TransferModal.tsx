@@ -10,7 +10,7 @@ interface TransferModalProps {
   open: boolean
   onClose: () => void
   nameId: `0x${string}`
-  onBurnRequest: () => void
+  onBurnRequest?: () => void
   proquintName?: string
   expiryTimestamp?: bigint | number | null
 }
@@ -83,6 +83,10 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
     }
 
     if (isZeroAddress) {
+      if (!onBurnRequest) {
+        setError('Transfers to the zero address are not supported — burn via Reject instead')
+        return
+      }
       onClose()
       onBurnRequest()
       return
@@ -112,7 +116,7 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
             Transfer
           </div>
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0', color: 'var(--text)', textTransform: 'uppercase', ...monoStyle }}>
-            {proquintName ?? 'Inbox Name'}
+            {proquintName ?? 'Name'}
           </h2>
           <div style={{ ...monoStyle, fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
             Expires {formattedExpiry}
@@ -125,8 +129,10 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
           border: '1px solid var(--border)',
           fontSize: '0.85rem', color: 'var(--text-dim)', lineHeight: 1.5, textAlign: 'center',
         }}>
-          Sends this name to another address's inbox.
-          <span style={{ color: 'var(--warning)' }}> 7-day penalty</span> subtracted from expiry.
+          Transfers this name to another address.
+          <span style={{ color: 'var(--warning)' }}> A time fee</span> is deducted from expiry
+          (flat 7d under 12 owned IDs; +1d per ID above, capped at 255d).
+          Primary names are locked — clear the primary flag first.
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
@@ -189,14 +195,14 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
           )}
         </div>
 
-        {!hash && (
+        {!hash && onBurnRequest && (
           <div style={{ textAlign: 'center', marginTop: '0.75rem' }}>
             <button
               type="button"
               onClick={() => { onClose(); onBurnRequest() }}
               style={{ padding: 0, border: 'none', background: 'none', color: 'var(--text-dim)', fontSize: '0.8rem', cursor: 'pointer', textDecoration: 'underline' }}
             >
-              Refund instead?
+              Burn instead?
             </button>
           </div>
         )}

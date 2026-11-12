@@ -8,7 +8,7 @@ const STORAGE_KEY_PREFIX = 'pq_events_'
 const BLOCK_KEY_PREFIX = 'pq_lastblock_'
 
 export interface CachedEvent {
-  type: 'Transfer' | 'PrimaryUpdated' | 'InboxUpdated' | 'Renewed' | 'Committed'
+  type: 'Transfer' | 'PrimarySet' | 'Renewed' | 'Committed'
   blockNumber: number
   transactionHash: string
   logIndex: number

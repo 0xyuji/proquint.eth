@@ -17,19 +17,11 @@ function shortAddr(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`
 }
 
-function tokenIdToProquint(tokenId: string): string {
-  try {
-    const num = BigInt(tokenId)
-    const hex = num.toString(16).padStart(8, '0')
-    return bytes4ToProquint(`0x${hex}` as `0x${string}`)
-  } catch {
-    return tokenId
-  }
-}
-
+/** Convert a tokenId (decimal string) or bytes4 id (hex string) to a proquint name. */
 function toPqName(raw: string): string | null {
   try {
-    return bytes4ToProquint(raw as `0x${string}`).toUpperCase()
+    const hex = `0x${BigInt(raw).toString(16).padStart(8, '0')}` as `0x${string}`
+    return bytes4ToProquint(hex).toUpperCase()
   } catch {
     return null
   }
@@ -40,27 +32,23 @@ function describeEvent(e: CachedEvent): { label: string; proquintName: string | 
     case 'Transfer': {
       const from = (e.args.from as string || '').toLowerCase()
       const to = (e.args.to as string || '').toLowerCase()
-      const name = tokenIdToProquint(e.args.tokenId as string || '0').toUpperCase()
+      const name = toPqName(e.args.tokenId as string || '0')
       if (from === ZERO_ADDR) return { label: 'Mint', proquintName: name, extra: null, color: 'var(--success)' }
       if (to === ZERO_ADDR) return { label: 'Burn', proquintName: name, extra: null, color: 'var(--danger)' }
       return { label: 'Transfer', proquintName: name, extra: `${shortAddr(from)} → ${shortAddr(to)}`, color: 'var(--primary)' }
     }
-    case 'PrimaryUpdated': {
-      const id = e.args.id as string || '0x00000000'
-      if (id === '0x00000000') return { label: 'Primary Cleared', proquintName: null, extra: null, color: 'var(--text-dim)' }
-      return { label: 'Primary Set', proquintName: toPqName(id), extra: null, color: 'var(--success)' }
-    }
-    case 'InboxUpdated': {
-      const id = e.args.id as string || '0x00000000'
-      const ie = e.args.inboxExpiry as bigint | string
-      const name = toPqName(id)
-      const expiryNum = typeof ie === 'bigint' ? Number(ie) : parseInt(ie as string || '0')
-      if (expiryNum === 0) return { label: 'Inbox Removed', proquintName: name, extra: null, color: 'var(--text-dim)' }
-      return { label: 'Inbox Received', proquintName: name, extra: null, color: 'var(--primary)' }
+    case 'PrimarySet': {
+      const tokenId = e.args.tokenId as string || '0'
+      if (tokenId === '0') return { label: 'Primary Cleared', proquintName: null, extra: null, color: 'var(--text-dim)' }
+      return { label: 'Primary Set', proquintName: toPqName(tokenId), extra: null, color: 'var(--success)' }
     }
     case 'Renewed': {
       const id = e.args.id as string || '0x00000000'
       return { label: 'Renewed', proquintName: toPqName(id), extra: null, color: 'var(--success)' }
+    }
+    case 'Committed': {
+      const commitment = e.args.commitment as string || ''
+      return { label: 'Committed', proquintName: null, extra: commitment ? shortAddr(commitment) : null, color: 'var(--text-dim)' }
     }
     default:
       return { label: e.type, proquintName: null, extra: null, color: 'var(--text-dim)' }

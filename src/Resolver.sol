@@ -4,11 +4,7 @@ pragma solidity ^0.8.30;
 import {LibBytes} from "solady/utils/LibBytes.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 import {EfficientHashLib} from "solady/utils/EfficientHashLib.sol";
-
-interface IRegistryReadable {
-    function owner(bytes32 node) external view returns (address);
-    function isApprovedForAll(address owner_, address operator) external view returns (bool);
-}
+import {IRegistry} from "./IRegistry.sol";
 
 interface IERC173 {
     function owner() external view returns (address);
@@ -32,6 +28,7 @@ contract UniversalResolver {
     error ZeroAddress();
     error LengthMismatch();
     error InvalidRequest();
+    error InvalidDelegate();
 
     event Approval(bytes32 indexed node, address indexed operator, bool approved);
     event RecordUpdated(bytes32 indexed node, bytes32 indexed key);
@@ -40,15 +37,18 @@ contract UniversalResolver {
     bytes4 internal constant CD_DECOMPRESS_SELECTOR = bytes4(keccak256("cdDecompress(bytes)"));
     bytes4 internal constant FLZ_DECOMPRESS_SELECTOR = bytes4(keccak256("flzDecompress(bytes)"));
 
-    IRegistryReadable public immutable registry;
+    IRegistry public immutable registry;
 
     mapping(bytes32 node => mapping(bytes32 key => bytes data)) public records;
     mapping(address owner => mapping(bytes32 node => mapping(address operator => bool))) public approval;
     mapping(bytes32 node => address delegateResolver) public delegates;
+    /// @dev The owner that set `delegates[node]`. A delegate is only served while its setter is the
+    ///      node's current owner, so a previous owner's delegate cannot hijack the next owner.
+    mapping(bytes32 node => address setter) public delegateSetBy;
 
     constructor(address registry_) {
         require(registry_ != address(0), ZeroAddress());
-        registry = IRegistryReadable(registry_);
+        registry = IRegistry(registry_);
     }
 
     function approve(bytes32 node, address operator, bool approved) external {
@@ -60,10 +60,21 @@ contract UniversalResolver {
     }
 
     function setDelegate(bytes32 node, address delegate) external {
+        // A self-delegate would recurse through `_delegateResolve` on every read and burn all gas.
+        require(delegate != address(this), InvalidDelegate());
         address o = _nodeOwner(node);
         require(msg.sender == o || msg.sender == _contractOwner(o), Unauthorized());
+        delegateSetBy[node] = o;
         delegates[node] = delegate;
         emit DelegateSet(node, delegate);
+    }
+
+    /// @dev The node's active delegate: `0` unless a delegate is set and its setter is still the
+    ///      current node owner. Clears nothing on-chain; a stale delegate is simply not served.
+    function _activeDelegate(bytes32 node) internal view returns (address) {
+        address d = delegates[node];
+        if (d == address(0)) return address(0);
+        return delegateSetBy[node] == _nodeOwner(node) ? d : address(0);
     }
 
     function isApproved(bytes32 node, address operator) external view returns (bool) {
@@ -71,7 +82,7 @@ contract UniversalResolver {
     }
 
     function _nodeOwner(bytes32 node) internal view returns (address) {
-        return registry.owner(node);
+        return registry.ownerOfNode(node);
     }
 
     function _contractOwner(address o) internal view returns (address oo) {
@@ -139,10 +150,22 @@ contract UniversalResolver {
         }
     }
 
+    /// @dev Batch delegation uses the custom wire format `resolve("", abi.encode(node, keys))`
+    ///      returning `bytes[]`. This differs from single delegation, which forwards the original
+    ///      ENSIP-10 getter calldata. A delegate must implement both to serve both paths.
     function readBatch(bytes32 node, bytes32[] calldata keys) external view returns (bytes[] memory datas) {
-        address delegate = delegates[node];
+        address delegate = _activeDelegate(node);
         if (delegate != address(0)) {
-            return _delegateReadBatch(delegate, node, keys);
+            try IResolver(delegate).resolve("", abi.encode(node, keys)) returns (bytes memory result) {
+                if (result.length >= 64) {
+                    // Decode via an external self-call so a malformed payload is caught rather than
+                    // reverting the whole batch, and only accept a length that matches the request.
+                    try this.decodeBatch(result) returns (bytes[] memory decoded) {
+                        if (decoded.length == keys.length) return decoded;
+                    } catch {}
+                }
+            } catch {}
+            return new bytes[](keys.length);
         }
         unchecked {
             datas = new bytes[](keys.length);
@@ -152,11 +175,17 @@ contract UniversalResolver {
         }
     }
 
+    /// @notice ABI-decode a delegate's batch answer (`bytes[]`). External so callers can catch a
+    ///         malformed payload; never called directly by users.
+    function decodeBatch(bytes calldata result) external pure returns (bytes[] memory) {
+        return abi.decode(result, (bytes[]));
+    }
+
     fallback(bytes calldata request) external returns (bytes memory) {
         require(request.length > 35, InvalidRequest());
         bytes32 node = bytes32(request[4:36]);
 
-        address delegate = delegates[node];
+        address delegate = _activeDelegate(node);
         if (delegate != address(0)) {
             return _delegateResolve(delegate, request);
         }
@@ -170,14 +199,13 @@ contract UniversalResolver {
 
     function resolve(bytes calldata name, bytes calldata request) external view returns (bytes memory) {
         if (request.length > 4 && bytes4(request[0:4]) == bytes4(keccak256("multicall(bytes[])"))) {
-            // For now, don't delegate in multicall path to avoid memory/calldata issues
             bytes[] memory data = abi.decode(request[4:], (bytes[]));
             return abi.encode(_batchRead(data));
         }
         require(request.length > 35, InvalidRequest());
 
         bytes32 node = bytes32(request[4:36]);
-        address delegate = delegates[node];
+        address delegate = _activeDelegate(node);
         if (delegate != address(0)) {
             return _delegateResolve(delegate, request);
         }
@@ -190,6 +218,11 @@ contract UniversalResolver {
         return _batchRead(data);
     }
 
+    function supportsInterface(bytes4 interfaceId) external pure returns (bool) {
+        return interfaceId == 0x01ffc9a7 // ERC-165
+            || interfaceId == 0x9061b923; // ENSIP-10 resolve(bytes,bytes)
+    }
+
     function _batchRead(bytes[] memory calls) internal view returns (bytes[] memory results) {
         unchecked {
             results = new bytes[](calls.length);
@@ -200,7 +233,7 @@ contract UniversalResolver {
                 bytes32 node = LibBytes.load(c, 4);
                 bytes32 key = EfficientHashLib.hash(c);
 
-                address delegate = delegates[node];
+                address delegate = _activeDelegate(node);
                 if (delegate != address(0)) {
                     results[i] = _delegateResolve(delegate, c);
                 } else {
@@ -214,26 +247,22 @@ contract UniversalResolver {
         bytes memory data = records[node][key];
         if (data.length < 5) return data;
         bytes4 sig = bytes4(LibBytes.load(data, 0));
-        if (sig == CD_DECOMPRESS_SELECTOR) {
-            return LibZip.cdDecompress(LibBytes.slice(data, 4));
-        }
-        if (sig == FLZ_DECOMPRESS_SELECTOR) {
-            return LibZip.flzDecompress(LibBytes.slice(data, 4));
+        if (sig == CD_DECOMPRESS_SELECTOR || sig == FLZ_DECOMPRESS_SELECTOR) {
+            // Decompress via an external self-call so a malformed payload falls back to the raw
+            // stored bytes instead of reverting the whole read.
+            try this.decompress(sig, data) returns (bytes memory out) {
+                return out;
+            } catch {}
         }
         return data;
     }
 
-    function _delegateReadBatch(address delegate, bytes32 node, bytes32[] calldata keys) internal view returns (bytes[] memory datas) {
-        try IResolver(delegate).resolve("", abi.encode(node, keys)) returns (bytes memory result) {
-            return abi.decode(result, (bytes[]));
-        } catch {
-            unchecked {
-                datas = new bytes[](keys.length);
-                for (uint256 i; i < keys.length; ++i) {
-                    datas[i] = "";
-                }
-            }
-        }
+    /// @notice Decompress a payload tagged with `CD_DECOMPRESS_SELECTOR` / `FLZ_DECOMPRESS_SELECTOR`.
+    ///         External so callers can catch a malformed payload; never called directly by users.
+    function decompress(bytes4 sig, bytes calldata data) external pure returns (bytes memory) {
+        bytes calldata body = data[4:];
+        if (sig == CD_DECOMPRESS_SELECTOR) return LibZip.cdDecompress(body);
+        return LibZip.flzDecompress(body);
     }
 
     function _delegateResolve(address delegate, bytes memory request) internal view returns (bytes memory) {
@@ -241,19 +270,6 @@ contract UniversalResolver {
             return result;
         } catch {
             return "";
-        }
-    }
-
-    function _delegateMulticall(address delegate, bytes[] calldata data) internal view returns (bytes[] memory results) {
-        try IResolver(delegate).resolve("", abi.encode(bytes4(keccak256("multicall(bytes[])")), data)) returns (bytes memory result) {
-            return abi.decode(result, (bytes[]));
-        } catch {
-            unchecked {
-                results = new bytes[](data.length);
-                for (uint256 i; i < data.length; ++i) {
-                    results[i] = "";
-                }
-            }
         }
     }
 }

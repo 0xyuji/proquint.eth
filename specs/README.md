@@ -1,0 +1,67 @@
+# Proquint — Specifications
+
+Per-module specifications for the Proquint Name System. Each file documents one module's
+responsibility, public API, invariants, errors/events, and integration points.
+
+| Spec | Module | Source |
+| --- | --- | --- |
+| [`config.md`](config.md) | Shared core | `src/Config.sol` |
+| [`erc721.md`](erc721.md) | Token surface | `src/ERC721.sol` |
+| [`registry.md`](registry.md) | Name domain | `src/Registry.sol` |
+| [`registrar.md`](registrar.md) | Business end | `src/Registrar.sol` |
+| [`proquint.md`](proquint.md) | Deployment | `src/Proquint.sol` |
+| [`resolver.md`](resolver.md) | Metadata records | `src/Resolver.sol` |
+| [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
+| [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
+
+## System overview
+
+One deployment: `Proquint is Registry, Registrar, ERC721`, all on the shared `Config` core.
+`Config` holds every constant, error, event, and state mapping, plus the shared ERC-173 owner, so
+the three components read and write the same storage and there are **no cross-contract calls** and
+**no virtuals/overrides** — each function is defined exactly once.
+
+```
+                    ┌──────────────────────── Proquint (deployed) ────────────────────────┐
+                    │  Registry            Registrar              ERC721                  │
+                    │  primary/resolver    commit-reveal          transferFrom/safe…      │
+                    │  namehash views      pricing/premium/renew  approvals               │
+                    └───────────────────────────────┬────────────────────────────────────┘
+                                                    │ shared
+                                              ┌─────┴─────┐
+                                              │  Config   │  constants · errors · events · state · owner
+                                              └───────────┘
+
+  UniversalResolver (separate)  ← resolver pointer per token / defaultResolver
+  BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
+```
+
+### Global invariants
+
+1. `sum(balanceOf) == totalSupply` — the owner address holds no tokens.
+2. A token is its owner's **primary** iff `_primary[owner] == tokenId`; a primary is transfer-locked.
+3. A name is **available** iff `expiry(bytes4) == 0` (never registered, burned, or at/past
+   `expiry + PREMIUM_END`).
+4. `_idsByNode[namehash4(ID)] == tokenId` is deterministic and never deleted; reads validate
+   against `_ownerOf`/`_expiryOf`.
+5. `NULL_ID` (`0x00000000`) and `CONTROL_ID` (`0xffffffff`) are max-expiry tombstones: never
+   tokens, never registerable.
+6. A mint to a non-self recipient — `registerReserve` or `registerPremium` — requires that
+   recipient's opt-in (`_acceptsReserves[to]`); a fully-free reserve is burnable by anyone
+   (`cleanReserve`), so the `MAX_IDS` balance cap is self-healing.
+
+### Lifecycle
+
+```
+ACTIVE   now < expiry
+GRACE    expiry <= now < expiry + 300d          owner may renew; stored records still read
+PREMIUM  expiry + 300d <= now < expiry + 365d   anyone may re-register with decaying surcharge
+FREE     now >= expiry + 365d                    available; expiry() reads 0
+```
+
+### Conventions
+
+- `id` = raw user input (`bytes4`, pre-normalization); `ID` = normalized canonical value;
+  `tokenId = uint256(uint32(ID))`.
+- Errors are declared on `Config`; reference them as `Config.<Error>.selector`.
+- Token IDs are always `uint256(uint32(ID))`.

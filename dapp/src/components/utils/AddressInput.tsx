@@ -32,10 +32,19 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
 
   useEffect(() => {
     const resolveInput = async () => {
-      if (!value || value.startsWith('0x')) {
+      if (!value) {
         setResolvedAddress(null)
         setResolveError(null)
         if (onResolvedChange) onResolvedChange(null)
+        return
+      }
+
+      // A raw address needs no lookup — resolve it to itself
+      if (value.startsWith('0x')) {
+        const r = /^0x[0-9a-fA-F]{40}$/.test(value) ? value : null
+        setResolvedAddress(r)
+        setResolveError(null)
+        if (onResolvedChange) onResolvedChange(r)
         return
       }
 
@@ -51,7 +60,7 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
             const owner = await localClient?.readContract({
               address: CONTRACTS.ProquintNFT,
               abi: PROQUINT_ABI,
-              functionName: 'owner',
+              functionName: 'ownerOfId',
               args: [proquintId],
             })
             

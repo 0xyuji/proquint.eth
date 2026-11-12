@@ -12,3 +12,13 @@ node_modules
 *.log
 test/svg
 *.info
+# third-party audit skills (kept locally, not tracked)
+pashov/
+
+# env
+.env
+.env.local
+*.env.local
+
+# research archive — lookup only, not tracked (originals live in the .OLD repos)
+research/

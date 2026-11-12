@@ -2,41 +2,58 @@
 
 Human-readable, pronounceable 4-byte identifiers as ERC-721 NFTs with an on-chain registry.
 
-A **proquint** encodes 4 bytes (`bytes4`) into an 11-character label like `babab-dabab` using a consonant-vowel pattern (CVCVC-CVCVC). IDs are **normalized** so the smaller half always comes first — `dabab-babab` and `babab-dabab` resolve to the same token. Two IDs are reserved forever via max-expiry constructor records: `0x00000000` is the unowned null/blank tombstone (never mintable), and `0xffffffff` is the control NFT — holding it means holding admin rights.
+A **proquint** encodes 4 bytes (`bytes4`) into an 11-character label like `babab-dabab` using a consonant-vowel pattern (CVCVC-CVCVC). IDs are **normalized** so the smaller half always comes first — `dabab-babab` and `babab-dabab` resolve to the same token. Two IDs are reserved forever via max-expiry constructor tombstones: `0x00000000` is the unowned null/blank sentinel (never mintable), and `0xffffffff` is reserved (never mintable). Admin authority is the shared ERC-721 contract owner (`owner()`), outside the ERC-721 token namespace.
 
 ## Architecture
 
 ```
-src/Inbox721.sol           — ERC-721 ownership, transfer rules, inbox state machine and bytes4 views
-src/Registry.sol           — ENS-style ownership, expiry, resolver defaults and root controls
-src/Registrar.sol          — commit-reveal registration, premium registration, renewals, burns and refunds
+src/Proquint.sol           — the deployment: `Proquint is Registry, Registrar, ERC721` (+ name/symbol/tokenURI)
+src/Config.sol             — abstract core: all constants, errors, events, state mappings, owner
+src/ERC721.sol             — abstract: EIP-721 transfer surface + approvals + expiry fee + primary lock
+src/Registry.sol           — abstract: primary (reverse registrar), resolver pointers, namehash views
+src/Registrar.sol          — abstract: business end — commit-reveal, exponential pricing, renewals, burns
 src/Resolver.sol           — UniversalResolver: flat `node → key → bytes` storage for any namehash-based system (ENS/.eth, Proquint, .wei, .gwei, etc.), delegation support, ENSIP-10/ENSIP-23 compatibility
 ```
 
+`Config` is the single shared core — every component reads and writes the same state, so each check
+exists exactly once, inline, and there is no cross-contract wiring (no `setRegistrar`, no external
+calls between components). `Proquint` is the only concrete contract and the only deployment.
+
 **Supporting contracts:**
 - `utils/LibProquint.sol` — encode/decode/normalize/namehash (pure assembly, gas-optimized)
-- `IProquint.sol` / `IRegistry.sol` — Registry interface + bytes32 registry interface for resolver integration
+- `IProquint.sol` — the full external interface for the deployment; `IRegistry.sol` — the minimal `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
-- `LibZip.sol` — compressed resolver payload support
+- `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
+
+**Bridge** (`src/bridge/`, L1 authoritative, L2 resolution mirror — see `src/bridge/README.md`):
+- `l1/BridgeManager.sol` — standalone routing table (`chainId → adapter/target/extra`), auth via `registry.ownerOfId(id)`
+- `l1/OPStackAdapter.sol`, `l1/GenericMessengerAdapter.sol` — pluggable transports implementing `IBridgeAdapter`
+- `l2/L2Bridge.sol` + `l2/L2Registry.sol` — authenticate the L1 sender and apply `setOwner` to the L2 mirror
+- `common/BridgeMessage.sol` — wire format `abi.encode(uint8 op, bytes4 id, address to)`
 
 ## Token States
 
-Each token is in exactly one state:
+`Proquint` (via `Registry`/`ERC721`) is a minimal, non-assembly ERC-721. Each token is either its owner's **primary** or part of the owner's
+**reserve** (owned but not primary). There is no separate reserve clock — one deadline, `expiry`,
+drives ACTIVE / GRACE / PREMIUM / FREE.
 
 | State | Condition | How it enters | How it exits |
 |-------|-----------|---------------|--------------|
-| **Inbox** | `inboxExpiry != 0` | `transferFrom`, `registerInbox`, `moveToInbox`, `claimInboxAsPrimary` | `claimInbox`, `rejectInbox`, `cleanInbox` |
-| **Primary** | `_primary[owner] == id` | `register`, `registerPremium`, `claimInbox`, `claimInboxAsPrimary` | `moveToInbox`, `transferFrom`, `burn` |
+| **Reserve** | `owner != 0 && primaryOf(owner) != ID` | `transferFrom`, `registerReserve`, `clearPrimary`, `setPrimary` (switch) | `setPrimary`, `rejectReserve`, `cleanReserve`, re-registration after expiry |
+| **Primary** | `primaryOf(owner) == ID` | `register`, `registerPremium`, `setPrimary` | `clearPrimary`, `setPrimary` (switch), expiry |
+
+A **primary is transfer-locked**: it cannot be transferred until the owner switches primary with
+`setPrimary` or clears it with `clearPrimary`. This is the reverse-registrar equivalent of ENS.
 
 ## Registration Flow
 
-1. **`commit(hash)`** — submit `keccak256(ID, secret, recipient)`. Wait 25s–25min.
+1. **`commit(hash)`** — submit `keccak256(abi.encodePacked(ID, secret, recipient, address(this), block.chainid))` (build it with `makeCommitment(id, secret, recipient)`; the digest is bound to this deployment and chain). Wait 25s–25min.
 2. **`register(input)`** — reveal & mint as the caller's primary. Caller must have no active primary.
-3. **`registerInbox(input, to)`** — reveal & mint into `to`'s inbox. Recipient must `claimInbox` to activate.
-4. **`registerPremium(input, to)`** — re-register an expired name during the premium window with a decaying surcharge.
-5. **`renew(input)`** — extend expiry for any active name.
+3. **`registerReserve(input, to)`** — reveal & mint into `to`'s reserve. Minting to someone else requires that address to have opted in with `setAcceptsReserves(true)`; you can always mint to yourself. Recipient calls `setPrimary` to activate.
+4. **`registerPremium(input, to)`** — re-register an expired name during the premium window with a decaying surcharge; the name becomes `to`'s primary. Minting to someone else requires that address to have opted in with `setAcceptsReserves(true)` (the same consent gate as `registerReserve`); you can always mint to yourself.
+5. **`renew(input)`** — extend expiry for a live or in-grace name. Anyone may pay; ownership is unchanged.
 
-`input` layout: `bytes1(years) ++ bytes4(id) ++ bytes27(secret)` packed into `bytes32`.
+`input` layout for the `register*` paths: `bytes1(years) ++ bytes4(id) ++ bytes27(secret)` packed into `bytes32`. `renew` takes `bytes5`: `bytes1(years) ++ bytes4(id)`.
 
 ## Pricing
 
@@ -44,24 +61,34 @@ Fixed ETH pricing — **no oracle dependency**.
 
 | Duration | Base Price |
 |----------|-----------|
-| 1 year | 0.00024 ETH |
-| 2 years | 0.00072 ETH |
-| N years | `(2^N - 1) × 0.00024 ETH` |
+| 1 year | 365 szabo (0.000365 ETH) |
+| 2 years | 1,095 szabo (0.001095 ETH) |
+| N years | `(2^N − 1) × 365 szabo` |
+
+Rent accrues at **1 szabo/day**; longer commitments grow exponentially. Renewals are priced
+marginally — you only pay for the year boundaries the extension newly crosses. Because `remaining`
+is floored, renewing **yearly** costs only `≈ 365 szabo` per year (`≈ N × 365 szabo` over N years)
+rather than the upfront `(2^N − 1) × 365 szabo` — a deliberate activity discount for coming back
+each year; long-term prepayment is intentionally not discounted.
 
 - **Symmetric (palindrome) IDs** (e.g. `babab-babab`): **5× multiplier**
-- **Refund rate**: 0.00002 ETH per remaining whole month
-- **Twin refund rate**: symmetric IDs refund at the same 5× monthly rate
-- **Premium period**: linearly decaying surcharge from **65 ETH** to **0** over 65 days (50% paid to the previous owner)
+- **Premium period**: linearly decaying surcharge from **65 ETH** to **0** over 65 days
 
 ## Anti-Sybil & Transfer Mechanics
 
 - **Commit-reveal**: 25-second minimum delay prevents front-running. Commitments expire after 25 minutes.
-- **Transient no-batching guard**: commit and registration/re-registration entry points require `tload(0) == 0` and then `tstore(0, 1)`, preserving the reveal delay. Transfers and renewals remain batchable; every transfer still pays its expiry-time penalty.
-- **Inbox system**: all transfers and inbox registrations land in the recipient inbox — not directly as primary. Recipient must explicitly `claimInbox`.
-- **Transfer penalty**: every transfer, `moveToInbox`, or inbox swap subtracts **7 days** from expiry.
-- **Decaying inbox duration**: first inbox item gets 42 days pending period; subsequent items approach 7 days (linear decay over the inbox cap). Discourages inbox spam.
-- **One primary per address**: `register` and `claimInbox` enforce that the address has no existing primary name.
-- **Inbox cap**: max 45 pending items per address.
+- **Non-refundable commit fee**: 1 szabo per `commit`, swept by `withdraw()`.
+- **Transient no-batching guard**: commit and registration/re-entry points require `tload(0) == 0` then `tstore(0, 1)`, preserving the reveal delay. Transfers and renewals remain batchable.
+- **Reserve system**: transfers and reserve registrations land in the recipient's reserve. The recipient calls `setPrimary` to make one primary.
+- **Receiver-side time fee**: a transfer charges rent off `expiry` inline in `ERC721.transferFrom` (no transfer hooks, no layer hops), computed from the **receiver's** resulting balance (the sender already paid when they registered or received):
+  - `count < 12`: flat **7 days**
+  - `count >= 12`: **1 day per owned ID** — the `MAX_IDS = 255` balance cap bounds it at **255 days**
+  The bound is below the 300-day grace, so a transfer can never consume more than the grace window — even in the worst case the name stays recoverable.
+- **Grace, not a second clock**: if a fee pushes `expiry` into the past, the name enters the normal 300-day grace → 65-day premium → available path. Since the fee cap (255d) is below grace (300d), at least ~45 days of grace always remain — a transfer can never make a name instantly available.
+- **One primary per address**: `register`/`registerPremium` enforce that the address has no existing primary (a pointer to a fully-lapsed name self-clears).
+- **Balance cap**: max 255 owned IDs per address (primary + reserve), enforced on registration and transfer.
+- **Unsolicited mints require consent**: `registerReserve(input, to)` and `registerPremium(input, to)` with `to != msg.sender` both revert `UnsolicitedReserve` unless `to` has opted in (`setAcceptsReserves(true)`), so a balance cannot be filled with junk mints to exhaust the cap — and the premium path (which also writes `to`'s primary) cannot claim a name or a reverse record on someone else's behalf. Minting to yourself never needs consent.
+- **Self-healing cap**: `cleanReserve(id)` lets anyone burn a fully-free reserve (a name past `expiry + PREMIUM_END`, already re-registrable), releasing the holder's balance slot. Together with the consent gate this bounds the push-griefing surface; unsolicited ERC-721 transfers remain possible (standard) but cost the sender the token, which the holder can burn with `rejectReserve`/`cleanReserve`.
 
 ## Lifecycle Timeline
 
@@ -72,19 +99,20 @@ Registration ──────── Expiry ──── Grace (300d) ───
      │  & transfer       │  only        │  re-registration │  register      │
 ```
 
-- **Grace period** (300 days): owner can still renew, record still resolves.
-- **Premium period** (65 days): anyone can re-register with a decaying surcharge (50% goes to old owner).
+- **Grace period** (300 days): owner can still renew, and stored resolver records still read; `ownerOfId/ownerOfNode` returns `0` and resolver writes are blocked (`Expired`).
+- **Premium period** (65 days): anyone can re-register with a decaying surcharge. The window is airtight — an expired name can't be burned or transferred, so the owner can't skip the premium to reclaim it at base price.
 - **After 365 days**: fully available, no premium.
 
-## Inbox Actions
+## Primary & Reserve Actions
 
 | Action | Who | When | Effect |
 |--------|-----|------|--------|
-| `claimInbox` | Receiver | Before inbox expiry | Inbox → Primary |
-| `moveToInbox` | Owner | While active | Primary → Inbox (with penalty) |
-| `claimInboxAsPrimary` | Owner of active primary | Before inbox expiry | Inbox primary swap with penalty |
-| `rejectInbox` | Receiver | Before inbox expiry | Burn + refund receiver |
-| `cleanInbox` | Anyone | After inbox expiry + 7d | Burn + reward split |
+| `setPrimary` | Token owner | While active | Set/switch primary; the previous primary becomes reserve |
+| `clearPrimary` | Token owner | Any time | Unlock the primary for transfer; it becomes reserve |
+| `setAcceptsReserves` | Anyone | Any time | Opt in/out of names minted to you by others (`registerReserve` + `registerPremium`) |
+| `transferFrom` | Owner/approved | While active, not primary | Move to receiver's reserve (receiver-side fee) |
+| `rejectReserve` | Receiver | Active or fully-free | Burn a reserve token, no refund. Blocked during grace/premium so an owner can't skip the premium window |
+| `cleanReserve` | Anyone | Fully-free only | Burn a lapsed reserve, releasing the holder's balance slot |
 
 ## Universal Resolver
 

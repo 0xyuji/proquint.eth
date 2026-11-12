@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+import {LibString} from "solady/utils/LibString.sol";
 
 /// @dev Mock wrapper so forge --gas-report can measure library function gas.
 contract LibProquintMock {
@@ -104,6 +105,56 @@ contract LibProquintTest is Test {
     function test_decode1_rejects_invalid_character() public {
         vm.expectRevert(LibProquint.InvalidCharacter.selector);
         mock.decode1(bytes5("bebab"));
+    }
+
+    /// @dev A vowel at a consonant position must not alias to consonant index 0 (`b`).
+    function test_decode1_rejects_vowel_at_consonant() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode1(bytes5("aabab"));
+    }
+
+    /// @dev `-` is in the alphabet but only valid at the separator position.
+    function test_decode1_rejects_separator_at_consonant() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode1(bytes5("-abab"));
+    }
+
+    function test_decode_rejects_vowel_at_consonant() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode(bytes11("-abab-babab"));
+    }
+
+    function test_decode_rejects_nonAscii() public {
+        // 0x80 in the first consonant position; high bit set must not alias a lookup slot.
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode(bytes11(0x80616261622d6261626162));
+    }
+
+    function test_decode1_rejects_nonAscii() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode1(bytes5(0x8061626162));
+    }
+
+    function test_decode_rejects_uppercase() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode(bytes11("BABAB-BABAB"));
+    }
+
+    function test_decode_rejects_digit() public {
+        vm.expectRevert(LibProquint.InvalidCharacter.selector);
+        mock.decode(bytes11("1abab-babab"));
+    }
+
+    /// @dev The hardcoded masks must equal Solady's generated allowed-lookups for the alphabets.
+    function test_masks_match_generatedLookups() public pure {
+        assertEq(
+            uint256(LibProquint.CONSONANT_MASK),
+            uint256(LibString.to7BitASCIIAllowedLookup("bdfghjklmnprstvz")),
+            "consonant mask drift"
+        );
+        assertEq(
+            uint256(LibProquint.VOWEL_MASK), uint256(LibString.to7BitASCIIAllowedLookup("aiou")), "vowel mask drift"
+        );
     }
 
     function test_encode_normalizes_halves() public view {

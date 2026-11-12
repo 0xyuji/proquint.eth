@@ -6,7 +6,6 @@ import {TokenURI} from "src/utils/TokenURI.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 import {LibString} from "solady/utils/LibString.sol";
 import {Blockies} from "src/utils/Blockies.sol";
-import {Base64} from "solady/utils/Base64.sol";
 
 contract TokenURITest is Test {
     using LibString for uint256;
@@ -30,25 +29,29 @@ contract TokenURITest is Test {
         gen = new TokenURI();
     }
 
-    function _generateSVG(address owner, string memory p1, string memory p2, string memory hexId) internal pure returns (string memory) {
+    function _generateSVG(address owner, string memory p1, string memory p2, string memory hexId)
+        internal
+        pure
+        returns (string memory)
+    {
         (string memory blockiesSvg, string memory bgColor) = Blockies.generate(owner);
         string memory fullName = string.concat(p1, "-", p2);
-        
+
         return string.concat(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" style="user-select:none;font-family:monospace">',
             '<defs><path id="r" d="M0 0h100v100H0z"/>',
-            '<style>text{font-family:monospace;fill:#fff;font-weight:700;text-anchor:middle;stroke:#000;stroke-width:4px;stroke-linejoin:round;paint-order:stroke fill}',
-            '.nm{font-size:120px;text-transform:uppercase}.id{font-size:60px;dominant-baseline:central}</style></defs>',
+            "<style>text{font-family:monospace;fill:#fff;font-weight:700;text-anchor:middle;stroke:#000;stroke-width:4px;stroke-linejoin:round;paint-order:stroke fill}",
+            ".nm{font-size:120px;text-transform:uppercase}.id{font-size:60px;dominant-baseline:central}</style></defs>",
             '<rect width="1000" height="1000" rx="75" fill="',
             bgColor,
             '"/>',
             blockiesSvg,
             '<text x="500" y="825" class="id">',
             hexId,
-            '</text>',
+            "</text>",
             '<text x="500" y="975" class="nm">',
             fullName,
-            '</text></svg>'
+            "</text></svg>"
         );
     }
 

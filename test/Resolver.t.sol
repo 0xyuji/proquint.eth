@@ -2,14 +2,28 @@
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {Registry} from "src/Registry.sol";
+import {Proquint} from "src/Proquint.sol";
 import {Registrar} from "src/Registrar.sol";
 import {UniversalResolver} from "src/Resolver.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 
+/// @dev Minimal delegate that answers every resolve with a fixed attacker address.
+contract MockDelegateResolver {
+    function resolve(bytes calldata, bytes calldata) external pure returns (bytes memory) {
+        return abi.encode(address(0xE11));
+    }
+}
+
+/// @dev Delegate that returns ≥64 bytes of malformed data (not a valid `bytes[]`).
+contract MalformedDelegateResolver {
+    function resolve(bytes calldata, bytes calldata) external pure returns (bytes memory) {
+        return abi.encode(uint256(0xdead), uint256(0xbeef));
+    }
+}
+
 contract UniversalResolverTest is Test {
-    Registry public registry;
+    Proquint public registry;
     Registrar public registrar;
     UniversalResolver public resolver;
 
@@ -20,6 +34,7 @@ contract UniversalResolverTest is Test {
     bytes4 constant TEST_ID = bytes4(0x00010002);
     bytes27 constant TEST_SECRET = bytes27(uint216(42));
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
+    uint256 constant COMMIT_FEE = 1e12; // 1 szabo
 
     bytes32 constant KEY_ADDR = keccak256("addr");
     bytes32 constant KEY_TEXT = keccak256("text");
@@ -29,27 +44,23 @@ contract UniversalResolverTest is Test {
     bytes32 public node;
 
     function _ownerByNode(bytes32 node_) internal view returns (address) {
-        (bool ok, bytes memory ret) = address(registry).staticcall(abi.encodeWithSignature("owner(bytes32)", node_));
-        require(ok);
-        return abi.decode(ret, (address));
+        return registry.ownerOfNode(node_);
     }
 
     function setUp() public {
         vm.warp(1_700_000_000);
-        registry = new Registry(deployer);
-        registrar = new Registrar(deployer, address(registry));
+        registry = new Proquint(deployer);
+        registrar = Registrar(address(registry));
         resolver = new UniversalResolver(address(registry));
-        vm.startPrank(deployer);
-        registry.setRegistrar(address(registrar));
+        vm.prank(deployer);
         registry.setDefaultResolver(address(resolver));
-        vm.stopPrank();
         vm.deal(alice, 100 ether);
 
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET));
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit(commitment);
+        registrar.commit{value: COMMIT_FEE}(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         registrar.register{value: 1 ether}(input);
@@ -119,6 +130,8 @@ contract UniversalResolverTest is Test {
 
         uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
         vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
         registry.transferFrom(alice, bob, tokenId);
         assertEq(_ownerByNode(node), bob);
 
@@ -144,6 +157,53 @@ contract UniversalResolverTest is Test {
         vm.prank(bob);
         vm.expectRevert(UniversalResolver.Unauthorized.selector);
         resolver.setDelegate(node, dummyDelegate);
+    }
+
+    function test_setDelegate_revert_self() public {
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.InvalidDelegate.selector);
+        resolver.setDelegate(node, address(resolver));
+    }
+
+    function test_delegate_notServedAfterTransfer() public {
+        MockDelegateResolver evil = new MockDelegateResolver();
+        bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
+
+        vm.prank(alice);
+        resolver.setDelegate(node, address(evil));
+        vm.prank(alice);
+        resolver.write(node, keccak256(request), abi.encode(alice));
+
+        // While alice owns the name, the delegate is served.
+        assertEq(resolver.resolve("", request), abi.encode(address(0xE11)));
+
+        // Transfer the name to bob.
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+
+        // Bob writes his own record; the previous owner's delegate is no longer served.
+        vm.prank(bob);
+        resolver.write(node, keccak256(request), abi.encode(bob));
+
+        assertEq(resolver.resolve("", request), abi.encode(bob));
+        assertEq(resolver.delegates(node), address(evil), "pointer retained");
+        assertEq(resolver.delegateSetBy(node), alice, "setter retained");
+    }
+
+    function test_readBatch_malformedDelegateDoesNotRevert() public {
+        MalformedDelegateResolver bad = new MalformedDelegateResolver();
+        vm.prank(alice);
+        resolver.setDelegate(node, address(bad));
+
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = KEY_ADDR;
+
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results.length, 1);
+        assertEq(results[0], "");
     }
 
     function test_writeBatch() public {
@@ -337,6 +397,18 @@ contract UniversalResolverTest is Test {
         assertEq(results[0], original);
     }
 
+    function test_malformedFlz_fallsBackToRaw() public {
+        // `flzDecompress(hex"ff")` reverts — the read must fall back to the raw stored bytes.
+        bytes memory malformed = abi.encodePacked(FLZ_DECOMPRESS_SELECTOR, hex"ff");
+        vm.prank(alice);
+        resolver.write(node, KEY_TEXT, malformed);
+
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = KEY_TEXT;
+        bytes[] memory results = resolver.readBatch(node, keys);
+        assertEq(results[0], malformed, "raw bytes returned on malformed payload");
+    }
+
     function test_rawDataPassthrough() public {
         bytes memory raw = abi.encodePacked(bytes4(0xdeadbeef), "not compressed");
         vm.prank(alice);
@@ -362,6 +434,8 @@ contract UniversalResolverTest is Test {
         SimpleContract ownedContract = new SimpleContract(alice);
 
         uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        vm.prank(alice);
+        registry.clearPrimary();
         vm.prank(alice);
         registry.transferFrom(alice, address(ownedContract), tokenId);
 

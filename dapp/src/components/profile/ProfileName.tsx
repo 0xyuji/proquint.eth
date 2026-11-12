@@ -1,0 +1,306 @@
+import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useParams, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
+import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
+import { proquintToBytes4 } from '../../libs/proquint'
+import { ProfileSearchBar } from './ProfileSearchBar'
+import { ProfileHero } from './ProfileHero'
+import { ReserveActionsSection } from './ReserveActionsSection'
+import { OwnedNamesSection } from './OwnedNamesSection'
+import { ProfileActivity } from './ProfileActivity'
+import { ExtendModal } from '../modal/ExtendModal'
+import { ActionButtons } from '../utils/ActionButtons'
+import { LoadingState } from '../utils/LoadingState'
+import { formatTimeRemaining } from '../utils/time'
+import { useOwnedNames } from '../../hooks/useOwnedNames'
+import { useEvents } from '../../hooks/EventIndexerContext'
+
+/**
+ * Profile page for a single proquint name (/:cvcvc-cvcvc).
+ * Shows ownership, lifecycle status, and owner actions:
+ *   primary  — the owner's primary (transfer-locked; Extend/Transfer blocked, Clear Primary available)
+ *   reserve  — owned but not primary (Set Primary / Transfer / Reject)
+ *   grace    — expired, within 300d grace (owner can renew)
+ *   premium  — expired, within 65d premium (anyone can re-register at premium)
+ *   free     — fully expired (anyone can register)
+ */
+export function ProfileName() {
+  const { param: urlParam } = useParams<{ param: string }>()
+  const { address: connectedAddress } = useAccount()
+  const navigate = useNavigate()
+
+  const proquintBytes4 = urlParam ? proquintToBytes4(urlParam.toLowerCase()) as `0x${string}` : undefined
+  const tokenId = proquintBytes4 ? BigInt(parseInt(proquintBytes4.slice(2), 16)) : undefined
+
+  const { data: proquintOwner, isLoading: isLoadingOwner } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'ownerOf',
+    args: tokenId !== undefined ? [tokenId] : undefined,
+    query: { enabled: tokenId !== undefined },
+  })
+
+  const { data: expiryTimestamp } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'expiry',
+    args: proquintBytes4 ? [proquintBytes4] : undefined,
+    query: { enabled: !!proquintBytes4 },
+  })
+
+  const { data: ownerPrimaryTokenId } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'primaryOf',
+    args: proquintOwner ? [proquintOwner] : undefined,
+    query: { enabled: !!proquintOwner },
+  })
+
+  const proquintName = urlParam || ''
+  const isOwner = !!(proquintOwner && connectedAddress && proquintOwner.toLowerCase() === connectedAddress.toLowerCase())
+  const isPrimary = !!(tokenId !== undefined && ownerPrimaryTokenId !== undefined && BigInt(ownerPrimaryTokenId as bigint) === tokenId)
+  const hasPrimary = !!(ownerPrimaryTokenId && BigInt(ownerPrimaryTokenId as bigint) !== 0n)
+
+  const [showExtendModal, setShowExtendModal] = useState(false)
+  const { writeContract, data: clearHash, isPending: isClearing } = useWriteContract()
+  const { isSuccess: clearSuccess } = useWaitForTransactionReceipt({ hash: clearHash })
+
+  const handleClearPrimary = () => {
+    writeContract({
+      address: CONTRACTS.ProquintNFT,
+      abi: PROQUINT_ABI,
+      functionName: 'clearPrimary',
+    })
+  }
+  const { items: ownerItems, loading: ownerItemsLoading } = useOwnedNames(proquintOwner as `0x${string}` | undefined)
+  const { events, loading: eventsLoading, lastBlock } = useEvents()
+
+  const now = Math.floor(Date.now() / 1000)
+  const expiry = expiryTimestamp ? Number(expiryTimestamp) : 0
+  const isActive = expiry > now
+  const inGrace = !isActive && expiry > 0 && now <= expiry + CONSTANTS.GRACE_PERIOD
+  const inPremium = !isActive && expiry > 0 && now > expiry + CONSTANTS.GRACE_PERIOD && now <= expiry + CONSTANTS.GRACE_PLUS_PREMIUM
+
+  const statusLabel = isPrimary && isActive ? 'Primary'
+    : isActive ? 'Reserve'
+    : inGrace ? 'Grace Period'
+    : inPremium ? 'Premium'
+    : 'Expired'
+  const statusColor = isPrimary && isActive ? 'var(--success)'
+    : isActive ? 'var(--primary)'
+    : inGrace ? 'var(--warning)'
+    : inPremium ? 'var(--warning)'
+    : 'var(--text-dim)'
+
+  if (isLoadingOwner) {
+    return (
+      <div className="container">
+        <div className="card">
+          <LoadingState message="Loading profile…" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!proquintOwner) {
+    return (
+      <div className="container">
+        <div className="card">
+          <ProfileSearchBar />
+          <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
+            <div style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.75rem' }}>
+              Name not registered
+            </div>
+            <div style={{ color: 'var(--text-dim)', marginBottom: '1.5rem' }}>
+              <strong>{proquintName.toUpperCase()}</strong> is not registered or has been burned.
+            </div>
+            <button
+              onClick={() => navigate('/register')}
+              style={{ minWidth: '180px' }}
+            >
+              Register
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="container">
+      <div className="card">
+        <ProfileSearchBar />
+
+        <ProfileHero
+          title={proquintName}
+          subtitle={proquintBytes4}
+          ownerAddress={proquintOwner}
+          identiconAddress={proquintOwner}
+          identiconId={proquintBytes4}
+          identiconSize={200}
+        />
+
+        {/* Info grid */}
+        <div className="info-grid">
+          <div className="info-item">
+            <div className="info-label">Status</div>
+            <div className="info-value" style={{ color: statusColor }}>
+              {statusLabel}
+            </div>
+          </div>
+          <div className="info-item">
+            <div className="info-label">Expires</div>
+            <div className="info-value">{formatTimeRemaining(expiryTimestamp).main}</div>
+            <div className="info-sub" style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.15rem' }}>
+              {formatTimeRemaining(expiryTimestamp).sub}
+            </div>
+          </div>
+          <div className="info-item">
+            <div className="info-label">Grace Period</div>
+            <div className="info-value">
+              {expiryTimestamp ? formatTimeRemaining(Number(expiryTimestamp) + CONSTANTS.GRACE_PERIOD).main : '—'}
+            </div>
+            <div className="info-sub" style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.15rem' }}>
+              {expiryTimestamp ? formatTimeRemaining(Number(expiryTimestamp) + CONSTANTS.GRACE_PERIOD).sub : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Reserve actions for the owner */}
+        {!isPrimary && isActive && isOwner && proquintBytes4 && (
+          <ReserveActionsSection
+            nameId={proquintBytes4}
+            isOwner={isOwner}
+            ownerHasPrimary={hasPrimary}
+            expiryTimestamp={expiryTimestamp}
+          />
+        )}
+
+        {isPrimary && isOwner && (
+          <div style={{
+            textAlign: 'center', padding: '1.25rem',
+            color: 'var(--text-dim)', fontSize: '0.95rem',
+            backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px',
+            marginTop: '1.5rem'
+          }}>
+            Your primary name — transfer-locked until cleared.
+          </div>
+        )}
+
+        {/* Grace-period owned reserve: renew only (transfers/setPrimary/reject need an active name) */}
+        {isOwner && !isPrimary && inGrace && proquintBytes4 && (
+          <ActionButtons
+            style={{ marginTop: '1.5rem' }}
+            actions={[
+              { label: 'Extend', onClick: () => setShowExtendModal(true) },
+            ]}
+          />
+        )}
+
+        {isPrimary && !isOwner && (
+          <div style={{
+            textAlign: 'center', padding: '1.25rem',
+            color: 'var(--text-dim)', fontSize: '0.95rem',
+            backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px',
+            marginTop: '1.5rem'
+          }}>
+            The owner's primary name.
+          </div>
+        )}
+
+        {/* Grace notice */}
+        {inGrace && (
+          <div style={{
+            textAlign: 'center', padding: '1.25rem',
+            color: 'var(--text-dim)', fontSize: '0.95rem',
+            backgroundColor: 'color-mix(in srgb, var(--warning) 8%, transparent)',
+            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)', borderRadius: '6px',
+            marginTop: '1.5rem'
+          }}>
+            {isOwner
+              ? 'Expired — within the 300-day grace period. Renew to keep it.'
+              : 'Expired — within the 300-day grace period. Anyone can pay to renew it.'}
+          </div>
+        )}
+
+        {/* Premium notice */}
+        {inPremium && (
+          <div style={{
+            textAlign: 'center', padding: '1.25rem',
+            color: 'var(--text-dim)', fontSize: '0.95rem',
+            backgroundColor: 'color-mix(in srgb, var(--warning) 8%, transparent)',
+            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)', borderRadius: '6px',
+            marginTop: '1.5rem'
+          }}>
+            In the 65-day premium window — anyone can re-register it at a decaying premium.
+          </div>
+        )}
+
+        {/* Owner Actions — primary is transfer-locked; reserves handled above */}
+        {isOwner && isPrimary && (
+          <>
+            <ActionButtons
+              style={{ marginTop: '1.5rem' }}
+              actions={[
+                { label: 'Extend', onClick: () => setShowExtendModal(true) },
+                { label: isClearing ? 'Clearing…' : 'Clear Primary', onClick: handleClearPrimary, variant: 'secondary' },
+              ]}
+            />
+            {clearSuccess && (
+              <div style={{
+                marginTop: '0.75rem', padding: '0.6rem',
+                backgroundColor: 'color-mix(in srgb, var(--success) 10%, transparent)',
+                border: '1px solid color-mix(in srgb, var(--success) 30%, transparent)',
+                borderRadius: '6px', color: 'var(--success)', textAlign: 'center', fontSize: '0.85rem',
+              }}>
+                ✓ Primary cleared — the name is now a reserve
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Non-owner can gift extend (active or grace-period names are renewable by anyone) */}
+        {!isOwner && (isActive || inGrace) && proquintOwner && (
+          <ActionButtons
+            style={{ marginTop: '1.5rem' }}
+            actions={[
+              { label: 'Extend', onClick: () => setShowExtendModal(true) }
+            ]}
+          />
+        )}
+
+        {/* Register CTA once the name is re-registerable (premium or free) */}
+        {!isActive && !inGrace && (
+          <div className="actions" style={{ marginTop: '1.5rem', justifyContent: 'center' }}>
+            <button onClick={() => navigate('/register')} style={{ minWidth: '180px' }}>
+              {inPremium ? 'Register at Premium' : 'Register'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isActive && (
+        <OwnedNamesSection
+          items={ownerItems.filter((i) => i.id !== proquintBytes4)}
+          loading={ownerItemsLoading}
+          onItemClick={(proquint) => navigate(`/${proquint.toLowerCase()}`)}
+        />
+      )}
+
+      {isActive && (
+        <ProfileActivity events={events} loading={eventsLoading} lastBlock={lastBlock} />
+      )}
+
+      {proquintBytes4 && (
+        <ExtendModal
+          open={showExtendModal}
+          onClose={() => setShowExtendModal(false)}
+          nameId={proquintBytes4}
+          currentExpiry={expiryTimestamp}
+        />
+      )}
+
+    </div>
+  )
+}

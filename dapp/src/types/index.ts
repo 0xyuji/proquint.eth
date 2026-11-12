@@ -1,10 +1,12 @@
-export type AvailabilityStatus = 'available' | 'taken' | 'grace' | 'premium'
+export type AvailabilityStatus = 'loading' | 'available' | 'taken' | 'grace' | 'premium'
 
 export interface AvailabilityResult {
   status: AvailabilityStatus
   type?: 'new' | 'expired'
   message?: string
   expiryDate?: Date
+  /** Raw expiry deadline in seconds (0 when never registered / fully expired) */
+  expiry?: number
 }
 
 export interface PremiumPrice {

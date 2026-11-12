@@ -3,7 +3,19 @@ pragma solidity ^0.8.30;
 
 /**
  * @title LibProquint
- * @notice Proquint encode/decode and namehash only. Constants and pricing live in Core.sol.
+ * @notice Proquint encode/decode and namehash only. Constants and pricing live in Config.sol.
+ * @dev Decoding is validated against the proquint alphabet. Without validation an invalid byte
+ *      would still decode: `DECODE_LOOKUP[byte - 97]` underflows for `byte < 97` and indexes out
+ *      of range for `byte >= 128`, and `byte()` of an out-of-range index is `0`, a valid value
+ *      (consonant `b` / vowel `a`). Validation makes invalid input revert `InvalidCharacter`
+ *      instead of silently aliasing to a valid ID.
+ *
+ *      Every input position is checked against its role's 128-bit allowed-character mask —
+ *      consonants at consonant positions, vowels at vowel positions, `-` at the separator.
+ *      The masks alone pin each byte: a non-ASCII byte or an out-of-alphabet letter fails its
+ *      mask, and a vowel at a consonant position can't silently decode (via `DECODE_LOOKUP`)
+ *      to consonant index 0. Without the per-position checks, `aabab`, `-abab`, etc. would
+ *      silently alias to `babab`.
  */
 library LibProquint {
     error TokenIdOverflow();
@@ -13,8 +25,16 @@ library LibProquint {
     bytes32 private constant VOWEL_LOOKUP = 0x61696F7500000000000000000000000000000000000000000000000000000000;
     bytes32 private constant DECODE_LOOKUP = 0x0000000100020304010506070809020a000b0c0d030e0000000f000000000000;
 
+    /// @dev 128-bit allowed-character lookups (bit `c` set iff byte `c` is in the set), the same
+    ///      shape Solady's `LibString.is7BitASCII(s, allowed)` consumes. These values are the
+    ///      output of `LibString.to7BitASCIIAllowedLookup(...)` for the given alphabets and are
+    ///      asserted against it in `test/LibProquint.t.sol` so they cannot silently drift.
+    ///      Consonants: b d f g h j k l m n p r s t v z. Vowels: a i o u. Separator: `-`.
+    uint128 internal constant CONSONANT_MASK = 0x045d7dd4000000000000000000000000;
+    uint128 internal constant VOWEL_MASK = 0x00208202000000000000000000000000;
+
     /**
-     * @notice Encode a 2-byte half into a 5-character proquint quint (CVCCV pattern).
+     * @notice Encode a 2-byte half into a 5-character proquint quint (CVCVC pattern).
      * @param id 2-byte input (one half of a proquint ID).
      * @return out 5-byte ASCII quint (e.g. `babab`).
      */
@@ -93,29 +113,33 @@ library LibProquint {
         }
     }
 
-    function _isConsonant(bytes1 c) private pure returns (bool) {
-        return c == "b" || c == "d" || c == "f" || c == "g" || c == "h" || c == "j" || c == "k"
-            || c == "l" || c == "m" || c == "n" || c == "p" || c == "r" || c == "s" || c == "t"
-            || c == "v" || c == "z";
+    /// @dev Returns true iff byte `c` is in the 128-bit `allowed` set. This is the per-byte
+    ///      membership primitive behind Solady's `LibString.is7BitASCII(s, allowed)`.
+    function _inSet(bytes1 c, uint128 allowed) private pure returns (bool ok) {
+        assembly ("memory-safe") {
+            ok := and(1, shr(byte(0, c), allowed))
+        }
     }
 
-    function _isVowel(bytes1 c) private pure returns (bool) {
-        return c == "a" || c == "i" || c == "o" || c == "u";
-    }
-
+    /// @dev Validate a 5-byte quint (CVCVC). Every position is checked against its role mask,
+    ///      which alone pins the byte: anything non-ASCII, out-of-alphabet, or wrong-role
+    ///      (e.g. a vowel or `-` at a consonant position) fails and reverts.
     function _validateQuint(bytes5 input) private pure {
         require(
-            _isConsonant(input[0]) && _isVowel(input[1]) && _isConsonant(input[2]) && _isVowel(input[3])
-                && _isConsonant(input[4]),
+            _inSet(input[0], CONSONANT_MASK) && _inSet(input[1], VOWEL_MASK) && _inSet(input[2], CONSONANT_MASK)
+                && _inSet(input[3], VOWEL_MASK) && _inSet(input[4], CONSONANT_MASK),
             InvalidCharacter()
         );
     }
 
+    /// @dev Validate an 11-byte `quint-quint` label: `-` at index 5 + the vowel positions
+    ///      (1, 3, 7, 9) + the consonant positions (0, 2, 4, 6, 8, 10).
     function _validateLabel(bytes11 input) private pure {
         require(
-            _isConsonant(input[0]) && _isVowel(input[1]) && _isConsonant(input[2]) && _isVowel(input[3])
-                && _isConsonant(input[4]) && input[5] == "-" && _isConsonant(input[6]) && _isVowel(input[7])
-                && _isConsonant(input[8]) && _isVowel(input[9]) && _isConsonant(input[10]),
+            input[5] == "-" && _inSet(input[0], CONSONANT_MASK) && _inSet(input[1], VOWEL_MASK)
+                && _inSet(input[2], CONSONANT_MASK) && _inSet(input[3], VOWEL_MASK) && _inSet(input[4], CONSONANT_MASK)
+                && _inSet(input[6], CONSONANT_MASK) && _inSet(input[7], VOWEL_MASK) && _inSet(input[8], CONSONANT_MASK)
+                && _inSet(input[9], VOWEL_MASK) && _inSet(input[10], CONSONANT_MASK),
             InvalidCharacter()
         );
     }

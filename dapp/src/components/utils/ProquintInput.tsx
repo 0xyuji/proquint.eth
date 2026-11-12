@@ -21,10 +21,10 @@ export function ProquintInput({ value, onChange, showRandom = true, showBytes4 =
     setSecond(b)
     if (!editingHex.current && showBytes4) {
       try {
-        if (a.length === 5 && b.length === 5) {
-          setHexInput(proquintToBytes4(value))
-        }
-      } catch { /* incomplete proquint */ }
+        setHexInput(a.length === 5 && b.length === 5 ? proquintToBytes4(value) : '')
+      } catch {
+        setHexInput('')
+      }
     }
   }, [value, showBytes4])
 

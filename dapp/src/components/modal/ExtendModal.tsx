@@ -2,8 +2,7 @@ import { useState, useEffect } from 'react'
 import { useAccount, useWriteContract, useWaitForTransactionReceipt, useReadContract } from 'wagmi'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
 import { monoStyle } from '../utils/styles'
-import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
-import { encodePacked } from 'viem'
+import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { bytes4ToProquint, calculateRenewPrice, formatPrice } from '../../libs/proquint'
 
 interface ExtendModalProps {
@@ -23,7 +22,7 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   const { data: expiryTs } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
-    functionName: 'getExpiry',
+    functionName: 'expiry',
     args: [nameId],
     query: { enabled: !!nameId },
   })
@@ -34,15 +33,20 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   const remaining = expiry ? Math.max(0, Number(expiry) - Math.floor(Date.now() / 1000)) : 0
   const price = calculateRenewPrice(years, remaining, isTwin)
 
-  const canExtend = years >= 1 && years <= CONSTANTS.MAX_YEARS && price > 0n
+  // `renew` is only valid while the name is active or inside its grace window
+  // (Registrar: `block.timestamp <= expiry + GRACE_PERIOD`). The `expiry(bytes4)` view
+  // returns 0 for free names, which is also correctly blocked here.
+  const expiryNum = expiry ? Number(expiry) : 0
+  const renewable = expiryNum > 0 && Math.floor(Date.now() / 1000) <= expiryNum + CONSTANTS.GRACE_PERIOD
+  const canExtend = renewable && years >= 1 && years <= CONSTANTS.MAX_YEARS && price > 0n
 
   const handleExtend = () => {
     if (!address || !nameId) return
-    // Pack: bytes1(yrs) ++ bytes4(id)
-    const input = encodePacked(['uint8', 'bytes4'], [years, nameId])
+    // renew(input: bytes5) — bytes1(yrs) ++ bytes4(id)
+    const input = `0x${years.toString(16).padStart(2, '0')}${nameId.slice(2)}` as `0x${string}`
     writeContract({
       address: CONTRACTS.ProquintNFT,
-      abi: PROQUINT_ABI,
+      abi: REGISTRAR_ABI,
       functionName: 'renew',
       args: [input],
       value: price,
@@ -68,6 +72,7 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   if (!open) return null
 
   const expiryDate = expiry ? new Date(Number(expiry) * 1000) : null
+  // Registrar extends from the existing expiry, including during grace.
   const newExpiryDate = expiry ? new Date((Number(expiry) + years * 365 * 24 * 60 * 60) * 1000) : null
 
   return (
@@ -127,6 +132,28 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
           </div>
         </div>
 
+        {!renewable && expiryNum > 0 && (
+          <div style={{
+            marginBottom: '1rem', padding: '0.65rem',
+            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
+            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)',
+            borderRadius: '6px', color: 'var(--text-dim)', fontSize: '0.85rem',
+          }}>
+            Past the grace window — this name is in premium and can no longer be renewed.
+          </div>
+        )}
+
+        {!renewable && expiryNum === 0 && (expiryTs !== undefined || currentExpiry !== undefined) && (
+          <div style={{
+            marginBottom: '1rem', padding: '0.65rem',
+            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
+            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)',
+            borderRadius: '6px', color: 'var(--text-dim)', fontSize: '0.85rem',
+          }}>
+            This name isn't registered or has fully lapsed — it's available for registration, not extension.
+          </div>
+        )}
+
         {price > 0n && (
           <div style={{
             display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.4rem 0.75rem',
@@ -135,7 +162,7 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
             fontSize: '0.85rem', marginBottom: '1rem',
           }}>
             <span style={{ color: 'var(--text-dim)' }}>Remaining</span>
-            <span>{Math.floor(remaining / (365 * 24 * 60 * 60))} years + {Math.floor((remaining % (365 * 24 * 60 * 60)) / CONSTANTS.MONTH_DURATION)} months</span>
+            <span>{Math.floor(remaining / (365 * 24 * 60 * 60))} years + {Math.floor((remaining % (365 * 24 * 60 * 60)) / (30 * 24 * 60 * 60))} months</span>
             
             <span style={{ color: 'var(--text-dim)' }}>Cost</span>
             <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{formatPrice(price)} ETH</span>

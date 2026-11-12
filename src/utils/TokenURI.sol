@@ -22,36 +22,39 @@ contract TokenURI {
      * @return data URI containing JSON metadata with embedded SVG image.
      */
     function tokenURI(uint256 tokenId, address owner) public pure returns (string memory) {
+        // forge-lint: disable-next-line(unsafe-typecast)
         bytes4 proquintId = bytes4(uint32(tokenId));
         bytes4 ID = LibProquint.normalize(proquintId);
         string memory hexId = LibString.toHexString(abi.encodePacked(ID));
+        // forge-lint: disable-next-line(unsafe-typecast)
         bytes5 p1Bytes = LibProquint.encode1(bytes2(uint16(uint32(ID) >> 16)));
+        // forge-lint: disable-next-line(unsafe-typecast)
         bytes5 p2Bytes = LibProquint.encode1(bytes2(uint16(uint32(ID) & 0xFFFF)));
         string memory p1 = string(abi.encodePacked(p1Bytes));
         string memory p2 = string(abi.encodePacked(p2Bytes));
         string memory fullName = string.concat(p1, "-", p2);
-        
+
         (string memory blockiesSvg, string memory bgColor) = Blockies.generate(owner);
-        
+
         string memory svg = string.concat(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" style="user-select:none;font-family:monospace">',
             '<defs><path id="r" d="M0 0h100v100H0z"/>',
-            '<style>text{font-family:monospace;fill:#fff;font-weight:700;text-anchor:middle;stroke:#000;stroke-width:4px;stroke-linejoin:round;paint-order:stroke fill}',
-            '.nm{font-size:120px;text-transform:uppercase}.id{font-size:60px;dominant-baseline:central}</style></defs>',
+            "<style>text{font-family:monospace;fill:#fff;font-weight:700;text-anchor:middle;stroke:#000;stroke-width:4px;stroke-linejoin:round;paint-order:stroke fill}",
+            ".nm{font-size:120px;text-transform:uppercase}.id{font-size:60px;dominant-baseline:central}</style></defs>",
             '<rect width="1000" height="1000" rx="75" fill="',
             bgColor,
             '"/>',
             blockiesSvg,
             '<text x="500" y="825" class="id">',
             hexId,
-            '</text>',
+            "</text>",
             '<text x="500" y="975" class="nm">',
             fullName,
-            '</text></svg>'
+            "</text></svg>"
         );
-        
+
         string memory image = string.concat("data:image/svg+xml;base64,", Base64.encode(bytes(svg)));
-        
+
         string memory attributes = string.concat(
             '{"trait_type":"Name","value":"',
             fullName,
@@ -65,7 +68,7 @@ contract TokenURI {
             p2,
             '"}'
         );
-        
+
         return string.concat(
             "data:application/json,",
             string.concat(

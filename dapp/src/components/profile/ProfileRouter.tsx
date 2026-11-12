@@ -1,7 +1,7 @@
 import { useParams } from 'react-router-dom'
 import { ProfileDefault } from './ProfileDefault'
 import { ProfileAddress } from './ProfileAddress'
-import { ProfileInbox } from './ProfileInbox'
+import { ProfileName } from './ProfileName'
 
 export function ProfileRouter() {
   const { param } = useParams<{ param: string }>()
@@ -15,7 +15,7 @@ export function ProfileRouter() {
   const isProquint = param.match(/^[a-zA-Z]{5}-[a-zA-Z]{5}$/)
   
   if (isProquint) {
-    return <ProfileInbox />
+    return <ProfileName />
   }
 
   // Otherwise treat as address (0x... or ENS)

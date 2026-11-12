@@ -1,0 +1,86 @@
+# Spec — `UniversalResolver` (`src/Resolver.sol`)
+
+Standalone, registry-agnostic storage resolver. Works with **any** bytes32 namehash (ENS/.eth,
+Proquint, .wei, .gwei, …). Flat storage: `node → key → bytes`, where keys are
+`keccak256(getter calldata)`. Supports delegation to other on-chain resolvers, ENSIP-10
+`resolve(bytes,bytes)`, ENSIP-23 `multicall`, and a fallback for getter-style calls.
+
+## State
+
+| Slot | Type | Meaning |
+| --- | --- | --- |
+| `registry` | `IRegistry` (immutable) | registry queried for `ownerOfNode` / `isApprovedForAll` |
+| `records` | `mapping(bytes32 => mapping(bytes32 => bytes))` | `node → key → value` |
+| `approval` | `mapping(address => mapping(bytes32 => mapping(address => bool)))` | owner-scoped per-node operator approvals |
+| `delegates` | `mapping(bytes32 => address)` | per-node delegate resolver |
+| `delegateSetBy` | `mapping(bytes32 => address)` | the owner that set `delegates[node]` |
+
+## Authorization
+
+`_checkAuth(node, operator)`:
+1. `o = registry.ownerOfNode(node)`; if `o == 0` → false.
+2. `operator == o` or `approval[o][node][operator]` → true.
+3. `registry.isApprovedForAll(o, operator)` → true.
+4. `operator == _contractOwner(o)` (EIP-173 owner of a contract/7702 account) → true.
+
+`_contractOwner` inspects `extcodesize` and rejects 7702-delegated EOAs before calling `owner()`.
+
+## Write API
+
+| Function | Behaviour |
+| --- | --- |
+| `write(node, key, data)` | `_authorized(node)` (`Unauthorized`); overwrite; emit `RecordUpdated` |
+| `writeBatch(node, keys[], datas[])` | `_authorized`; `keys.length == datas.length` (`LengthMismatch`); loop write |
+| `deleteRecord(node, key)` | `_authorized`; delete; emit |
+| `deleteBatch(node, keys[])` | `_authorized`; loop delete |
+
+## Read API
+
+| Function | Behaviour |
+| --- | --- |
+| `records(node, key)` | raw storage accessor |
+| `readBatch(node, keys[]) → bytes[]` | if a delegate is set, forward; else `_getLocal` per key |
+| `resolve(name, request) → bytes` | ENSIP-10: `multicall(bytes[])` branch, else decode `node` from `request[4:36]`, forward to delegate or `_getLocal` |
+| `multicall(data[]) → bytes[]` | `_batchRead` |
+| `fallback(bytes) → bytes` | getter-style call: require `request.length > 35`, decode node, delegate or `_getLocal`, return raw |
+| `supportsInterface(bytes4)` | `0x01ffc9a7` (ERC-165), `0x9061b923` (ENSIP-10) |
+
+`_getLocal(node, key)` returns the stored value, decompressing when the first 4 bytes are
+`cdDecompress(bytes)` or `flzDecompress(bytes)`. Decompression runs through the external
+`decompress(bytes4, bytes)` self-call inside a `try/catch`; a malformed payload falls back to the
+raw stored bytes instead of reverting the read.
+
+## Delegation
+
+- `setDelegate(node, delegate)` — authorized by the current node owner (or its EIP-173 owner);
+  rejects `delegate == address(this)` (`InvalidDelegate`) so a node cannot self-delegate and recurse
+  through every read; records `delegateSetBy[node] = owner`; emit `DelegateSet`.
+- `approve(node, operator, approved)` — authorized by the current node owner; emit `Approval`.
+- `isApproved(node, operator) → bool`.
+
+Single delegation forwards the original ENSIP-10 getter calldata; batch delegation uses the custom
+wire format `resolve("", abi.encode(node, keys))` returning `bytes[]`. A delegate must implement
+both to serve both paths.
+
+A delegate is served only while its setter is still the node's owner: every read path resolves the
+delegate through `_activeDelegate(node)`, which returns `0` once
+`delegateSetBy[node] != _nodeOwner(node)`. A previous owner's delegate therefore cannot hijack the
+next owner's reads, and a name that lapses into grace/premium (owner `0`) serves local records
+instead of the stale delegate. The stored pointer is retained (not deleted) so the owner can still
+clear it with `setDelegate(node, 0)`.
+
+## Invariants / known gaps
+
+- `approval` is **owner-scoped** (`approval[o][node][operator]`), so a transfer silently drops it.
+- `delegateSetBy` makes a delegate owner-scoped in effect: it is only served while the setter is
+  the current owner.
+- `records` are node-scoped and persist across re-registration (tracked in `tasks.md`).
+- `readBatch` decodes a delegate's `bytes[]` via an external self-call (`decodeBatch`) so a
+  malformed ≥64-byte return is caught rather than reverting the batch, and it only accepts a
+  decoded array whose length matches `keys.length`.
+
+## Integration
+
+- Constructed with the `Proquint` address; called by `Proquint`'s `defaultResolver` / per-token
+  `_resolverOf` pointers.
+- Registry-agnostic: the same deployment serves any namehash-based naming system.

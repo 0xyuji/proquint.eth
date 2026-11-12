@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ConnectButton } from './components/utils/ConnectButton'
 import { HomePage } from './components/home/HomePage'
 import { RegisterForm } from './components/register/RegisterForm'
+import { ExtendForm } from './components/utils/ExtendForm'
 import { ProfileRouter } from './components/profile/ProfileRouter'
 import { DocsPage } from './components/DocsPage'
 import { ConfigModal } from './components/modal/ConfigModal'
@@ -78,6 +79,7 @@ function AppContent() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/register" element={<RegisterForm />} />
+          <Route path="/extend" element={<ExtendForm />} />
           <Route path="/profile" element={<ProfileRouter />} />
           <Route path="/docs" element={<DocsPage />} />
           <Route path="/:param" element={<ProfileRouter />} />

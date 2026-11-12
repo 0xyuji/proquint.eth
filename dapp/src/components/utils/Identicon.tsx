@@ -37,7 +37,7 @@ export function Identicon({ address, proquintId, size = 40, onImageTypeChange, o
   const { data: expiryData } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
-    functionName: 'getExpiry',
+    functionName: 'expiry',
     args: normalizedId ? [normalizedId] : undefined,
     query: { enabled: Boolean(normalizedId) },
   })

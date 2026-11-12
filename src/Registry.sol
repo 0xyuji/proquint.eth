@@ -1,115 +1,161 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import {Inbox721} from "./Inbox721.sol";
-import {IRegistry} from "./IRegistry.sol";
-import {TokenURI} from "./utils/TokenURI.sol";
+import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
 
-contract Registry is Inbox721, IRegistry {
-    event RegistrarUpdated(address indexed oldRegistrar, address indexed newRegistrar);
-    event DefaultResolverUpdated(address indexed oldResolver, address indexed newResolver);
-    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
-    event TokenURIUpdated(address indexed oldGenerator, address indexed newGenerator);
+/**
+ * @title Registry
+ * @notice Registry domain of the proquint contract: the primary (reverse-registrar) pointer,
+ *         ENS-style namehash lookups, resolver pointers, and the `defaultResolver` admin.
+ * @dev Abstract component on `Config` — reads and writes the shared state mappings directly.
+ *      Registration/renewal business lives in `Registrar`; token transfers in `ERC721`.
+ */
+abstract contract Registry is Config {
+    /* ───────────────────── Primary (reverse registrar) ────────────────────── */
 
-    constructor(address controlOwner_) Inbox721(controlOwner_) {
-        emit OwnershipTransferred(address(0), controlOwner_);
+    /// @notice Set one of your active tokens as your primary name. The primary is transfer-locked
+    ///         until you switch it.
+    function setPrimary(bytes4 id) external {
+        bytes4 ID = LibProquint.normalize(id);
+        uint256 tokenId = uint256(uint32(ID));
+        require(_ownerOf[tokenId] == msg.sender, NotOwner());
+        require(_expiryOf[tokenId] > block.timestamp, Expired());
+        _primary[msg.sender] = tokenId;
+        emit PrimarySet(msg.sender, tokenId);
     }
 
-    function transferOwnership(address newOwner) external onlyControlOwner {
-        address previousOwner = _records[CONTROL_ID].owner;
-        _transferControlOwnership(newOwner);
-        emit OwnershipTransferred(previousOwner, newOwner);
+    /// @notice Clear your primary name, unlocking it for transfer.
+    function clearPrimary() external {
+        delete _primary[msg.sender];
+        emit PrimarySet(msg.sender, 0);
     }
 
-    function setRegistrar(address newRegistrar) external onlyControlOwner {
-        require(newRegistrar != address(0), ZeroAddress());
-        address old = registrar;
-        registrar = newRegistrar;
-        emit RegistrarUpdated(old, newRegistrar);
+    function primaryOf(address owner_) external view returns (uint256) {
+        return _primary[owner_];
     }
 
-    function setDefaultResolver(address newResolver) external onlyControlOwner {
+    /* ───────────────────────── Reserve acceptance ─────────────────────────── */
+
+    /// @notice Opt in to reserve mints from someone else (`registerReserve` with `to == you`).
+    ///         Off by default, so an address cannot be griefed by unsolicited mints filling its
+    ///         `MAX_IDS` balance. You can always mint a reserve to yourself.
+    function setAcceptsReserves(bool accepts) external {
+        _acceptsReserves[msg.sender] = accepts;
+        emit ReserveAcceptanceSet(msg.sender, accepts);
+    }
+
+    function acceptsReserves(address account) external view returns (bool) {
+        return _acceptsReserves[account];
+    }
+
+    /* ────────────────────────────── Resolvers ─────────────────────────────── */
+
+    function setDefaultResolver(address newResolver) external onlyOwner {
         require(newResolver != address(0), ZeroAddress());
-        address old = defaultResolver;
+        emit DefaultResolverUpdated(defaultResolver, newResolver);
         defaultResolver = newResolver;
-        emit DefaultResolverUpdated(old, newResolver);
     }
 
-    function setTokenURI(address newGenerator) external onlyControlOwner {
-        require(newGenerator != address(0), ZeroAddress());
-        address old = address(tokenURIGenerator);
-        tokenURIGenerator = TokenURI(newGenerator);
-        emit TokenURIUpdated(old, newGenerator);
+    /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
+    ///         the same expiry gate as `ownerOfId`/`ownerOfNode`, so a stale owner can't repoint
+    ///         resolution during grace/premium.
+    function setResolverForId(bytes4 id, address newResolver) external {
+        _setResolver(uint256(uint32(LibProquint.normalize(id))), newResolver);
     }
 
-    function name() external pure returns (string memory) {
-        return "Proquint Name System";
+    function setResolverForNode(bytes32 node, address newResolver) external {
+        _setResolver(_idsByNode[node], newResolver);
     }
 
-    function symbol() external pure returns (string memory) {
-        return "PROQUINT";
+    /* ──────────────────────────────── Views ───────────────────────────────── */
+
+    /// @notice Effective expiry: `0` once the name is available (never registered, burned, or at or
+    ///         past `expiry + PREMIUM_END`). Active, grace, and premium names return their raw
+    ///         deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no
+    ///         dead second where neither the premium nor the free path applies.
+    function expiry(bytes4 id) external view returns (uint64) {
+        bytes4 ID = LibProquint.normalize(id);
+        uint64 exp = _expiryOf[uint256(uint32(ID))];
+        // `exp == 0` reads 0 anyway; `max` tombstones can never satisfy the bound.
+        if (block.timestamp >= uint256(exp) + PREMIUM_END) return 0;
+        return exp;
     }
 
-    function tokenURI(uint256 tokenId) public view returns (string memory) {
-        bytes4 id = _idFromTokenId(tokenId);
-        address tokenOwner = _records[id].owner;
-        require(tokenOwner != address(0), NotMinted());
-        return tokenURIGenerator.tokenURI(tokenId, tokenOwner);
+    function resolverOfId(bytes4 id) external view returns (address) {
+        return _resolve(uint256(uint32(LibProquint.normalize(id))));
     }
 
-    function balanceOf(address account) external view returns (uint256) {
-        return _balanceOf(account);
+    function resolverOfNode(bytes32 node) external view returns (address) {
+        return _resolve(_idsByNode[node]);
     }
 
-    function ownerOf(uint256 tokenId) public view returns (address) {
-        bytes4 id = _idFromTokenId(tokenId);
-        address tokenOwner = _records[id].owner;
-        require(tokenOwner != address(0), NotMinted());
-        return tokenOwner;
+    function ownerOfId(bytes4 id) external view returns (address) {
+        return _ownerOfLive(uint256(uint32(LibProquint.normalize(id))));
     }
 
-    function getApproved(uint256 tokenId) external view returns (address) {
-        bytes4 id = _idFromTokenId(tokenId);
-        address tokenOwner = _records[id].owner;
-        require(tokenOwner != address(0), NotMinted());
-        return _tokenApprovals[id];
+    function ownerOfNode(bytes32 node) external view returns (address) {
+        return _ownerOfLive(_idsByNode[node]);
     }
 
-    function isApprovedForAll(address owner_, address operator) external view returns (bool) {
-        return _operatorApprovals[owner_][operator];
+    function recordExists(bytes4 id) external view returns (bool) {
+        return _ownerOfLive(uint256(uint32(LibProquint.normalize(id)))) != address(0);
     }
 
-    function inboxCount(address user) external view returns (uint8) {
-        return _inboxCount[user];
+    /// @notice Lifecycle phase of a name.
+    /// @dev `Reserved` is the max-expiry `NULL_ID`/`CONTROL_ID` tombstones; `Free` is any slot at or
+    ///      past `expiry + PREMIUM_END` (never registered, burned, or fully lapsed).
+    enum Phase {
+        Free,
+        Active,
+        Grace,
+        Premium,
+        Reserved
     }
 
-    function totalInbox() external view returns (uint256) {
-        return _totalInbox;
+    /// @notice Lifecycle phase of `id` at the current timestamp.
+    /// @dev Mirrors the live gates exactly: grace is `[expiry, expiry + GRACE]`, premium is the
+    ///      half-open `(expiry + GRACE, expiry + GRACE + PREMIUM)`, and free is at or past
+    ///      `expiry + PREMIUM_END`.
+    function phase(bytes4 id) external view returns (Phase) {
+        uint256 exp = _expiryOf[uint256(uint32(LibProquint.normalize(id)))];
+        if (exp == type(uint64).max) return Phase.Reserved;
+        if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
+        if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
+        if (block.timestamp >= exp) return Phase.Grace;
+        return Phase.Active;
     }
 
-    function primaryName(address user) external view returns (bytes4) {
-        return _primary[user];
+    /// @notice Whether `id` can be registered right now — the same `expiry + PREMIUM_END` gate as
+    ///         the `register*` paths, so tombstones read `false`.
+    function available(bytes4 id) external view returns (bool) {
+        uint256 exp = _expiryOf[uint256(uint32(LibProquint.normalize(id)))];
+        return block.timestamp >= exp + PREMIUM_END;
     }
 
-    function resolver(bytes32 node) external view returns (address) {
-        bytes4 id = _idsByNode[node];
-        NodeRecord memory nodeRecord = _records[id];
-        if (nodeRecord.owner == address(0) || LibProquint.namehash4(id) != node) return address(0);
-        if (nodeRecord.resolver != address(0)) return nodeRecord.resolver;
-        return defaultResolver;
+    function getNode(bytes4 id) external pure returns (bytes32) {
+        return LibProquint.namehash4(LibProquint.normalize(id));
     }
 
-    function owner(bytes32 node) external view returns (address) {
-        bytes4 id = _idsByNode[node];
-        NodeRecord memory nodeRecord = _records[id];
-        if (nodeRecord.owner == address(0) || LibProquint.namehash4(id) != node || nodeRecord.expiry < block.timestamp) {
-            return address(0);
-        }
-        return nodeRecord.owner;
+    /* ───────────────────────────── Internal ───────────────────────────────── */
+
+    /// @dev The name's owner while the record is live; `0` once `expiry <= now` (grace onward).
+    ///      Same `expiry > now` convention as `transferFrom`/`setPrimary`/`rejectReserve`.
+    function _ownerOfLive(uint256 tokenId) internal view returns (address) {
+        if (_expiryOf[tokenId] <= block.timestamp) return address(0);
+        return _ownerOf[tokenId];
     }
 
-    function totalSupply() external view returns (uint256) {
-        return _totalSupply;
+    /// @dev The name's stored resolver (pinned to `defaultResolver` at registration); `0` for
+    ///      unminted names.
+    function _resolve(uint256 tokenId) internal view returns (address) {
+        if (_ownerOf[tokenId] == address(0)) return address(0);
+        return _resolverOf[tokenId];
+    }
+
+    function _setResolver(uint256 tokenId, address newResolver) internal {
+        require(_ownerOf[tokenId] == msg.sender, Unauthorized());
+        require(_expiryOf[tokenId] > block.timestamp, Expired());
+        _resolverOf[tokenId] = newResolver;
     }
 }

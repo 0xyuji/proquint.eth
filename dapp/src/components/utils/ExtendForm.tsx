@@ -3,8 +3,7 @@ import { useAccount, useWriteContract, useWaitForTransactionReceipt, useReadCont
 import { ProquintInput } from './ProquintInput'
 import { useAvailability } from '../../hooks/useAvailability'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
-import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
-import { encodePacked } from 'viem'
+import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { proquintToBytes4, bytes4ToProquint, validateProquint, calculateRenewPrice, formatPrice } from '../../libs/proquint'
 
 export function ExtendForm() {
@@ -28,7 +27,7 @@ export function ExtendForm() {
   const { data: expiryTs } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
-    functionName: 'getExpiry',
+    functionName: 'expiry',
     args: normalizedId ? [normalizedId] : undefined,
     query: { enabled: !!normalizedId },
   })
@@ -36,18 +35,20 @@ export function ExtendForm() {
   const isPalin = normalizedProquint ? normalizedProquint.split('-')[0] === normalizedProquint.split('-')[1] : false
   const remaining = expiryTs ? Math.max(0, Number(expiryTs) - Math.floor(Date.now() / 1000)) : 0
   const price = proquint && validateProquint(proquint) ? calculateRenewPrice(years, remaining, isPalin) : 0n
-  const canExtend = proquint && validateProquint(proquint) && years >= 1 && years <= CONSTANTS.MAX_YEARS && !isLoading
+  // `renew` reverts unless the name is active or inside grace (expiry view returns 0 once free)
+  const expiryNum = expiryTs ? Number(expiryTs) : 0
+  const renewable = expiryNum > 0 && Math.floor(Date.now() / 1000) <= expiryNum + CONSTANTS.GRACE_PERIOD
+  const canExtend = proquint && validateProquint(proquint) && renewable && years >= 1 && years <= CONSTANTS.MAX_YEARS && !isLoading
 
   const handleExtend = () => {
     if (!address || !normalizedId) return
-    // Pack: bytes1(yrs) ++ bytes4(id) — remaining bytes ignored by renew()
-    const input = encodePacked(['uint8', 'bytes4'], [years, normalizedId])
-    const padded = (input + '0'.repeat(66 - input.length)) as `0x${string}`
+    // renew(input: bytes5) — bytes1(yrs) ++ bytes4(id)
+    const input = `0x${years.toString(16).padStart(2, '0')}${normalizedId.slice(2)}` as `0x${string}`
     writeContract({
       address: CONTRACTS.ProquintNFT,
-      abi: PROQUINT_ABI,
+      abi: REGISTRAR_ABI,
       functionName: 'renew',
-      args: [padded],
+      args: [input],
       value: price,
     })
   }
@@ -72,6 +73,14 @@ export function ExtendForm() {
             onChange={(e) => setYears(Number(e.target.value))}
           />
         </div>
+
+        {normalizedId && expiryTs !== undefined && !renewable && (
+          <p style={{ marginTop: '0.5rem', color: 'var(--warning)', fontSize: '0.85rem' }}>
+            {expiryNum > 0
+              ? 'Past the grace window — this name is in premium and can no longer be renewed.'
+              : "This name isn't registered or has fully lapsed — it's available for registration, not extension."}
+          </p>
+        )}
 
         {price > 0n && (
           <div className="info-grid">

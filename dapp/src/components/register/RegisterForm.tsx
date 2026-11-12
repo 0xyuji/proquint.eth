@@ -1,26 +1,25 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useAccount, useChainId, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { RegistrationSetup } from './RegistrationSetup'
 import { TransactionStatus } from './TransactionStatus'
 import { CommitmentWaiting } from './CommitmentWaiting'
-import { CONTRACTS } from '../../libs/contracts'
-import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
+import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
+import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { validateProquint, proquintToBytes4, calculatePrice, isTwin, bytes4ToProquint, generateRandomBytes } from '../../libs/proquint'
-import { createCommitment, saveCommitment, checkCommitmentAge } from '../../libs/commitment'
+import { createCommitment, saveCommitment, checkCommitmentAge, type CommitmentData } from '../../libs/commitment'
 import { useAvailability } from '../../hooks/useAvailability'
-
-const ZERO_ID = '0x00000000'
 
 type Step = 'setup' | 'commit' | 'wait' | 'register'
 
 export function RegisterForm() {
   const { address } = useAccount()
+  const chainId = useChainId()
   const [proquint, setProquint] = useState('')
   const [years, setYears] = useState(1)
   const [receiver, setReceiver] = useState('')
   const [resolvedReceiver, setResolvedReceiver] = useState<string | null>(null)
   const [step, setStep] = useState<Step>('setup')
-  const [commitmentData, setCommitmentData] = useState<any>(null)
+  const [commitmentData, setCommitmentData] = useState<CommitmentData | null>(null)
   const [timeLeft, setTimeLeft] = useState(0)
   const [commitTxConfirmed, setCommitTxConfirmed] = useState(false)
   const [commitTxHash, setCommitTxHash] = useState<string | null>(null)
@@ -39,34 +38,93 @@ export function RegisterForm() {
   const { writeContract, data: hash, isPending, error: writeError, reset } = useWriteContract()
   const { isLoading: isConfirming, isSuccess, error: txError } = useWaitForTransactionReceipt({ hash })
 
-  // Calculate price in wei based on years and twin status
+  // Price in wei based on years and twin status
   const price = useMemo(() => {
     if (!proquint || !validateProquint(proquint)) return 0n
     const proquintId = proquintToBytes4(proquint)
-    const isPalin = isTwin(proquintId)
-    return calculatePrice(years, isPalin)
+    return calculatePrice(years, isTwin(proquintId))
   }, [proquint, years])
 
-  // Check if user already has a primary name (bytes4 ID)
-  const { data: userPrimaryId } = useReadContract({
+  // Premium surcharge — matches Registrar.registerPremium:
+  //   premium = PREMIUM_START * (PREMIUM_PERIOD - (now - (expiry + GRACE))) / PREMIUM_PERIOD
+  const premium = useMemo(() => {
+    if (availability.status !== 'premium' || !availability.expiry) return 0n
+    const now = Math.floor(Date.now() / 1000)
+    const premiumStart = availability.expiry + CONSTANTS.GRACE_PERIOD
+    const elapsed = now - premiumStart
+    if (elapsed < 0 || elapsed >= CONSTANTS.PREMIUM_PERIOD) return 0n
+    return (CONSTANTS.PREMIUM_START * BigInt(CONSTANTS.PREMIUM_PERIOD - elapsed)) / BigInt(CONSTANTS.PREMIUM_PERIOD)
+  }, [availability])
+
+  const totalPrice = price + premium
+
+  // Caller primary (register() requires none; registerReserve() is used otherwise).
+  // A pointer to a fully-dead name doesn't count — `_registerAsPrimary` auto-clears it.
+  const { data: primaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
-    functionName: 'primaryName',
+    functionName: 'primaryOf',
     args: address ? [address] : undefined,
     query: { enabled: !!address },
   })
 
-  // Get user's inbox count
-  const { data: userInboxCount } = useReadContract({
+  const primaryId = primaryTokenId && BigInt(primaryTokenId as bigint) !== 0n
+    ? (`0x${BigInt(primaryTokenId as bigint).toString(16).padStart(8, '0')}` as `0x${string}`)
+    : undefined
+  // expiry(bytes4) returns 0 once the pointed-at name is fully free
+  const { data: primaryExpiry } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
-    functionName: 'inboxCount',
-    args: address ? [address] : undefined,
-    query: { enabled: !!address },
+    functionName: 'expiry',
+    args: primaryId ? [primaryId] : undefined,
+    query: { enabled: !!primaryId },
   })
 
-  const hasPrimary = !!(userPrimaryId && userPrimaryId !== ZERO_ID)
-  const inboxCount = userInboxCount ? Number(userInboxCount) : 0
+  const hasPrimary = !!primaryId && (primaryExpiry === undefined || primaryExpiry > 0n)
+
+  // Premium registration mints as the recipient's primary, so the recipient must not already
+  // have a live one — `registerPremium` reverts `HasPrimary` otherwise. Check the actual
+  // recipient (resolved receiver, or self when minting to self). Two pointers don't count:
+  // a pointer to this same id (self re-registration auto-clears it, `p == tokenId`) and a
+  // pointer to a fully-dead name (auto-cleared by the expiry gate).
+  const isPremiumEarly = availability.status === 'premium'
+  const finalReceiver = (resolvedReceiver || address) as `0x${string}` | undefined
+  const { data: receiverPrimaryTokenId } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'primaryOf',
+    args: finalReceiver ? [finalReceiver] : undefined,
+    query: { enabled: isPremiumEarly && !!finalReceiver },
+  })
+  const receiverPrimaryId = receiverPrimaryTokenId !== undefined && BigInt(receiverPrimaryTokenId as bigint) !== 0n
+    ? (`0x${BigInt(receiverPrimaryTokenId as bigint).toString(16).padStart(8, '0')}` as `0x${string}`)
+    : undefined
+  // expiry(bytes4) returns 0 once the pointed-at name is fully free (auto-cleared on register)
+  const { data: receiverPrimaryExpiry } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'expiry',
+    args: receiverPrimaryId ? [receiverPrimaryId] : undefined,
+    query: { enabled: isPremiumEarly && !!receiverPrimaryId },
+  })
+  const recipientHasPrimary = !!receiverPrimaryId
+    && receiverPrimaryId !== normalizedId
+    && (receiverPrimaryExpiry === undefined || receiverPrimaryExpiry > 0n)
+  const premiumBlocked = isPremiumEarly && !!finalReceiver && recipientHasPrimary
+
+  // Any mint to someone else — `registerReserve` *or* `registerPremium` — requires that address
+  // to have opted in (`setAcceptsReserves`), else the contract reverts `UnsolicitedReserve`.
+  // `registerPremium` is the stricter case: it also points the recipient's primary at the name.
+  const mintingToOther = !!address && !!resolvedReceiver && resolvedReceiver.toLowerCase() !== address.toLowerCase()
+  const needsRecipientConsent = mintingToOther
+  const { data: receiverAcceptsReserves } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'acceptsReserves',
+    args: finalReceiver ? [finalReceiver] : undefined,
+    query: { enabled: needsRecipientConsent && !!finalReceiver },
+  })
+  const consentBlocked = needsRecipientConsent && receiverAcceptsReserves !== true
 
   // Start timer only after commit tx is confirmed
   useEffect(() => {
@@ -140,36 +198,55 @@ export function RegisterForm() {
     reset()
   }
 
+  // A typed-but-unresolved receiver must not silently fall back to minting to self
+  const receiverInvalid = !!receiver.trim() && !resolvedReceiver
+
   const handleCommit = async () => {
-    if (!address || !proquint || !validateProquint(proquint)) return
+    if (!address || !proquint || !validateProquint(proquint) || premiumBlocked || consentBlocked || receiverInvalid) return
+    // Never freeze a registration path while the availability read is still in flight.
+    if (availability.status === 'loading') return
     setError(null)
     reset()
 
     const proquintId = proquintToBytes4(proquint)
     const secret = generateRandomBytes(27)
 
-    // Determine register() vs registerTo()
-    // register(input): caller has NO primary, minting to self → sets as primary
-    // registerTo(input, to): minting to another address OR caller has primary → goes to inbox
+    // register()         — caller has NO primary, mints to self as primary
+    // registerReserve()  — mints a reserve (non-primary) token to `to`
+    // registerPremium()  — premium-period re-registration, mints as `to`'s primary
     const finalReceiver = resolvedReceiver || address
     const mintingToOther = finalReceiver.toLowerCase() !== address.toLowerCase()
-    const isRegisterTo = hasPrimary || mintingToOther
+    const isPremium = availability.status === 'premium'
+    const isReserve = !isPremium && (hasPrimary || mintingToOther)
 
-    // Commitment is bound to recipient:
-    // register() → recipient = msg.sender
-    // registerTo() → recipient = to
-    const commitmentRecipient = isRegisterTo ? finalReceiver : address
+    // Commitment recipient:
+    //   register(input)         → msg.sender
+    //   registerReserve / premium → `to`
+    const commitmentRecipient = isReserve || isPremium ? finalReceiver : address
 
-    const commitment = createCommitment(years, proquintId, secret, commitmentRecipient as `0x${string}`)
+    const commitment = createCommitment(
+      years,
+      proquintId,
+      secret,
+      commitmentRecipient as `0x${string}`,
+      CONTRACTS.ProquintNFT,
+      chainId
+    )
 
     writeContract({
       address: CONTRACTS.ProquintNFT,
-      abi: PROQUINT_ABI,
+      abi: REGISTRAR_ABI,
       functionName: 'commit',
       args: [commitment.commitment],
+      value: CONSTANTS.COMMIT_FEE,
     })
 
-    const commitmentWithReceiver = { ...commitment, receiver: finalReceiver, isRegisterTo }
+    const commitmentWithReceiver: CommitmentData = {
+      ...commitment,
+      receiver: finalReceiver as `0x${string}`,
+      isReserve,
+      isPremium,
+    }
     saveCommitment(commitment.commitment, commitmentWithReceiver)
     setCommitmentData(commitmentWithReceiver)
     setStep('commit')
@@ -181,7 +258,7 @@ export function RegisterForm() {
     const { ready, expired } = checkCommitmentAge(commitmentData.timestamp)
 
     if (expired) {
-      setError('Commitment expired (15 min limit). Please start over.')
+      setError('Commitment expired (25 min limit). Please start over.')
       setStep('setup')
       setCommitmentData(null)
       return
@@ -195,23 +272,31 @@ export function RegisterForm() {
     setError(null)
     reset()
 
-    const storedIsRegisterTo = commitmentData.isRegisterTo || false
     const storedReceiver = commitmentData.receiver || address
 
-    if (storedIsRegisterTo) {
-      // registerTo(input, to) — payable, sends ETH
+    if (commitmentData.isPremium) {
+      // registerPremium(input, to) — payable: base price + decaying premium surcharge
       writeContract({
         address: CONTRACTS.ProquintNFT,
-        abi: PROQUINT_ABI,
-        functionName: 'registerTo',
+        abi: REGISTRAR_ABI,
+        functionName: 'registerPremium',
+        args: [commitmentData.data, storedReceiver as `0x${string}`],
+        value: totalPrice,
+      })
+    } else if (commitmentData.isReserve) {
+      // registerReserve(input, to) — payable
+      writeContract({
+        address: CONTRACTS.ProquintNFT,
+        abi: REGISTRAR_ABI,
+        functionName: 'registerReserve',
         args: [commitmentData.data, storedReceiver as `0x${string}`],
         value: price,
       })
     } else {
-      // register(input) — payable, sends ETH
+      // register(input) — payable, mints as caller's primary
       writeContract({
         address: CONTRACTS.ProquintNFT,
-        abi: PROQUINT_ABI,
+        abi: REGISTRAR_ABI,
         functionName: 'register',
         args: [commitmentData.data],
         value: price,
@@ -222,7 +307,8 @@ export function RegisterForm() {
   }
 
   const isAvailable = availability.status === 'available'
-  const canRegister = timeLeft === 0 && commitmentData
+  const isPremium = availability.status === 'premium'
+  const canRegister = timeLeft === 0 && !!commitmentData
 
   return (
     <div className="container">
@@ -270,16 +356,18 @@ export function RegisterForm() {
           setReceiver={setReceiver}
           onResolvedReceiverChange={setResolvedReceiver}
           address={address}
-          price={price}
+          price={totalPrice}
           normalizedProquint={normalizedProquint}
           normalizedId={normalizedId}
-          isAvailable={isAvailable}
-          canCommit={validateProquint(proquint) && isAvailable}
+          isAvailable={isAvailable || isPremium}
+          canCommit={validateProquint(proquint) && (isAvailable || isPremium) && !premiumBlocked && !consentBlocked && !receiverInvalid}
           isPending={isPending}
           isConfirming={isConfirming}
           onCommit={handleCommit}
-          inboxCount={inboxCount}
-          userPrimaryId={hasPrimary ? 'active' : ''}
+          hasPrimary={hasPrimary}
+          isPremium={isPremium}
+          premiumBlocked={premiumBlocked}
+          consentBlocked={consentBlocked}
         />
       )}
 
@@ -290,7 +378,7 @@ export function RegisterForm() {
           isSuccess={isSuccess}
           proquint={proquint}
           normalizedId={normalizedId}
-          price={price}
+          price={totalPrice}
           years={years}
           receiverAddress={resolvedReceiver && resolvedReceiver !== address ? resolvedReceiver : undefined}
           receiverInput={receiver}
@@ -303,7 +391,7 @@ export function RegisterForm() {
         <CommitmentWaiting
           proquint={proquint}
           normalizedId={normalizedId}
-          price={price}
+          price={totalPrice}
           years={years}
           timeLeft={timeLeft}
           canRegister={canRegister}
@@ -324,7 +412,7 @@ export function RegisterForm() {
           isSuccess={isSuccess}
           proquint={proquint}
           normalizedId={normalizedId}
-          price={price}
+          price={totalPrice}
           years={years}
           receiverAddress={resolvedReceiver && resolvedReceiver !== address ? resolvedReceiver : undefined}
           receiverInput={receiver}

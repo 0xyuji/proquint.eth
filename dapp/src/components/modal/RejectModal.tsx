@@ -1,29 +1,20 @@
 import { useState, useEffect } from 'react'
 import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
-import { CONTRACTS } from '../../libs/contracts'
 import { txHashStyle } from '../utils/styles'
 import { explorerTxUrl } from '../../libs/config'
-import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
+import { REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
+import { CONTRACTS } from '../../libs/contracts'
 
 interface RejectModalProps {
   open: boolean
   onClose: () => void
   nameId: `0x${string}`
   proquintName: string
-  refundAmount: number
-  remainingMonths: number
 }
 
-function formatEth(amount: number): string {
-  if (amount === 0) return '0 ETH'
-  if (amount < 0.0001) return `${(amount * 1e18).toFixed(0)} wei`
-  if (amount < 0.01) return `${amount.toFixed(6)} ETH`
-  return `${amount.toFixed(4)} ETH`
-}
-
-export function RejectModal({ open, onClose, nameId, proquintName, refundAmount, remainingMonths }: RejectModalProps) {
+export function RejectModal({ open, onClose, nameId, proquintName }: RejectModalProps) {
   const [error, setError] = useState<string | null>(null)
-  
+
   const { address } = useAccount()
   const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
   const { isSuccess } = useWaitForTransactionReceipt({
@@ -43,13 +34,12 @@ export function RejectModal({ open, onClose, nameId, proquintName, refundAmount,
       setError('Wallet not connected')
       return
     }
-
     setError(null)
 
     writeContract({
       address: CONTRACTS.ProquintNFT,
-      abi: PROQUINT_ABI,
-      functionName: 'rejectInbox',
+      abi: REGISTRAR_ABI,
+      functionName: 'rejectReserve',
       args: [nameId],
     })
   }
@@ -102,10 +92,10 @@ export function RejectModal({ open, onClose, nameId, proquintName, refundAmount,
       <div style={modalStyles}>
         <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--danger)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-            Reject Inbox Name
+            Reject Reserve Name
           </div>
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0', color: 'var(--text)' }}>
-            Reject & Get Refund
+            Burn Reserve
           </h2>
         </div>
 
@@ -113,14 +103,8 @@ export function RejectModal({ open, onClose, nameId, proquintName, refundAmount,
           <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.5rem' }}>
             {proquintName.toUpperCase()}
           </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: '0.75rem' }}>
-            Refund (100% of remaining value)
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--accent)' }}>
-            {formatEth(refundAmount)}
-          </div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>
-            {remainingMonths} mo × 0.00003 ETH
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+            {nameId}
           </div>
         </div>
 
@@ -134,7 +118,11 @@ export function RejectModal({ open, onClose, nameId, proquintName, refundAmount,
           color: 'var(--text-dim)',
           lineHeight: 1.5,
         }}>
-          <strong>Rejecting an inbox name:</strong> This will permanently burn the inbox name and refund you 100% of the remaining registration value. The name will become available for re-registration after the grace period.
+          <strong>Rejecting a reserve name:</strong> this permanently burns the token — no refund.
+          It only works on reserves (not your primary); to burn a primary, clear the primary flag first.
+          Burning deletes the record, so the name becomes available for re-registration immediately.
+          Burns are only allowed while the name is active (or already fully free) — during
+          grace/premium it must ride out the lifecycle.
         </div>
 
         {error && (
@@ -149,7 +137,7 @@ export function RejectModal({ open, onClose, nameId, proquintName, refundAmount,
           }}>
             {isSuccess ? (
               <div style={{ color: 'var(--success)', fontWeight: 600, fontSize: '0.9rem' }}>
-                Rejected Successfully
+                Reserve Burned
               </div>
             ) : (
               <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Confirming…</div>

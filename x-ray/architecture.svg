@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1362" height="645" viewBox="0 0 545 258" font-family="Arial, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 8 6" refX="8" refY="3"
+      markerWidth="4" markerHeight="3" orient="auto">
+      <path d="M0.5,0.5 L7,3 L0.5,5.5" fill="none" stroke="#94A3B8"
+        stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
+    </marker>
+    <filter id="shadow" x="-6%" y="-8%" width="112%" height="128%">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.8"
+        flood-color="#000" flood-opacity="0.05"/>
+    </filter>
+  </defs>
+  <rect width="545" height="258" fill="#F8F9FB" rx="3"/>
+  <text x="273" y="11" text-anchor="middle" font-size="6" font-weight="700" fill="#1E293B">Proquint Name System Architecture</text>
+  <rect x="198" y="16" width="150" height="10" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.4"/>
+  <rect x="203" y="18.5" width="5" height="5" rx="2.5" fill="#fff" stroke="#E2E5EA" stroke-width="0.4"/>
+  <text x="211" y="22.5" font-size="3.5" fill="#1E293B">Actor</text>
+  <rect x="243" y="18.5" width="5" height="5" rx="1.5" fill="#fff" stroke="#E2E5EA" stroke-width="0.4"/>
+  <rect x="244" y="19.5" width="0.8" height="3" rx="0.4" fill="#3B82F6"/>
+  <text x="251" y="22.5" font-size="3.5" fill="#1E293B">Protocol</text>
+  <rect x="291" y="18.5" width="5" height="5" rx="1.5" fill="#fff" stroke="#E2E5EA" stroke-width="0.4"/>
+  <rect x="292" y="19.5" width="0.8" height="3" rx="0.4" fill="#F59E0B"/>
+  <text x="299" y="22.5" font-size="3.5" fill="#1E293B">External</text>
+  <rect x="20.0" y="84.0" width="505.2" height="102.0" rx="5" fill="#EDEEF2"/>
+  <text x="522.2" y="89.0" text-anchor="end" font-size="3.5" fill="#94A3B8" font-weight="500">L1 Core</text>
+  <rect x="20.0" y="146.0" width="505.2" height="40.0" rx="5" fill="#EDEEF2"/>
+  <text x="522.2" y="151.0" text-anchor="end" font-size="3.5" fill="#94A3B8" font-weight="500">L1 Bridge</text>
+  <rect x="20.0" y="208.0" width="505.2" height="40.0" rx="5" fill="#EDEEF2"/>
+  <text x="522.2" y="213.0" text-anchor="end" font-size="3.5" fill="#94A3B8" font-weight="500">L2</text>
+  <path d="M130.2,46.0 C130.2,70.0 254.8,70.0 254.8,94.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M130.2,46.0 C130.2,70.0 103.6,70.0 103.6,94.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M255.6,46.0 C255.6,70.0 254.8,70.0 254.8,94.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M130.2,46.0 Q162.4,104.0 114.2,94.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M114.2,94.0 Q164.4,104.0 98.2,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M176.4,112.0 C169.8,134.0 161.0,134.0 154.4,114.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M139.4,174.0 C193.6,188.0 265.8,188.0 320.0,176.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M98.2,156.0 C98.2,135.0 254.8,135.0 254.8,114.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M401.2,166.0 Q412.2,144.0 423.2,166.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M254.4,236.0 C219.0,250.0 171.8,250.0 136.4,238.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M136.4,236.0 C143.0,254.0 151.8,254.0 158.4,238.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <path d="M254.8,114.0 C254.8,135.0 244.8,135.0 244.8,156.0" fill="none" stroke="#94A3B8" stroke-width="0.5" marker-end="url(#ah)"/>
+  <g filter="url(#shadow)">
+    <rect x="68.0" y="32.0" width="124.4" height="14" rx="7" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <text x="130.2" y="40.8" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">User</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="214.4" y="32.0" width="82.4" height="14" rx="7" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <text x="255.6" y="40.8" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">Owner (Admin)</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="176.4" y="94.0" width="156.8" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="179.4" y="97.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="254.8" y="103.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">Proquint</text>
+    <text x="254.8" y="108.5" text-anchor="middle" font-size="3.5" fill="#64748B">Config + ERC721 + Registry + Registrar</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="52.8" y="94.0" width="101.6" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="55.8" y="97.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="103.6" y="103.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">UniversalResolver</text>
+    <text x="103.6" y="108.5" text-anchor="middle" font-size="3.5" fill="#64748B">ENS-compatible storage</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="57.0" y="156.0" width="82.4" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="60.0" y="159.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="98.2" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">BridgeManager</text>
+    <text x="98.2" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">L1 routing table</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="320.0" y="156.0" width="81.2" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="323.0" y="159.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="360.6" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">Adapters</text>
+    <text x="360.6" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">OPStack / Generic</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="30.0" y="218.0" width="106.4" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="33.0" y="221.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="83.2" y="227.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">L2Bridge</text>
+    <text x="83.2" y="232.5" text-anchor="middle" font-size="3.5" fill="#64748B">Authenticate L1 messages</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="158.4" y="218.0" width="74.0" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="161.4" y="221.0" width="1.4" height="14" rx="0.6" fill="#3B82F6"/>
+    <text x="195.4" y="227.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">L2Registry</text>
+    <text x="195.4" y="232.5" text-anchor="middle" font-size="3.5" fill="#64748B">Mirror id→owner</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="423.2" y="156.0" width="92.0" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="426.2" y="159.0" width="1.4" height="14" rx="0.6" fill="#F59E0B"/>
+    <text x="469.2" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">L1 Messenger</text>
+    <text x="469.2" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">CrossDomainMessenger</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="254.4" y="218.0" width="92.0" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="257.4" y="221.0" width="1.4" height="14" rx="0.6" fill="#F59E0B"/>
+    <text x="300.4" y="227.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">L2 Messenger</text>
+    <text x="300.4" y="232.5" text-anchor="middle" font-size="3.5" fill="#64748B">CrossDomainMessenger</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="191.6" y="156.0" width="106.4" height="20" rx="3" fill="#fff" stroke="#E2E5EA" stroke-width="0.5"/>
+    <rect x="194.6" y="159.0" width="1.4" height="14" rx="0.6" fill="#F59E0B"/>
+    <text x="244.8" y="165.5" text-anchor="middle" font-size="4.8" font-weight="600" fill="#1E293B">Solady</text>
+    <text x="244.8" y="170.5" text-anchor="middle" font-size="3.5" fill="#64748B">LibZip / SafeTransferLib</text>
+  </g>
+  <rect x="156.9" y="65.0" width="71.2" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="192.5" y="70.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">commit / register / transfer</text>
+  <rect x="90.9" y="65.0" width="52.0" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="116.9" y="70.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">write / read records</text>
+  <rect x="218.4" y="57.0" width="73.6" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="255.2" y="62.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">withdraw / setDefaultResolver</text>
+  <rect x="130.2" y="117.2" width="42.4" height="6.0" rx="1" fill="#EDEEF2"/>
+  <text x="151.4" y="122.2" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">bridge ownership</text>
+  <rect x="144.2" y="133.0" width="42.4" height="6.0" rx="1" fill="#EDEEF2"/>
+  <text x="165.4" y="138.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">ownerOfNode auth</text>
+  <rect x="213.3" y="187.0" width="32.8" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="229.7" y="192.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">send payload</text>
+  <rect x="150.5" y="126.0" width="52.0" height="6.0" rx="1" fill="#EDEEF2"/>
+  <text x="176.5" y="131.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">ownerOfId auth check</text>
+  <rect x="397.0" y="143.0" width="30.4" height="6.0" rx="1" fill="#EDEEF2"/>
+  <text x="412.2" y="148.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">sendMessage</text>
+  <rect x="177.8" y="249.0" width="35.2" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="195.4" y="254.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">relay message</text>
+  <rect x="127.4" y="253.0" width="40.0" height="6.0" rx="1" fill="#F8F9FB"/>
+  <text x="147.4" y="258.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">setOwner mirror</text>
+  <rect x="219.0" y="130.0" width="61.6" height="6.0" rx="1" fill="#EDEEF2"/>
+  <text x="249.8" y="135.0" font-size="4" fill="#1E293B" font-weight="500" text-anchor="middle">safeTransferETH / LibZip</text>
+</svg>
