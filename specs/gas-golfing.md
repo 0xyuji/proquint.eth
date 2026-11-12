@@ -72,9 +72,11 @@ Branch helpers extracted: `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` / 
 (Registrar), `_transferFee` (ERC721), `_sharesToWithdraw` / `_quoteDraw` (StakeVault),
 `_requireVaultRotatable` (Registry). A second pass unified the three register tails
 (`_clearRecord`/`_addOwned`/`_writeRecord`), the two burns (`_burnRecord`), Registry lifecycle
-views (`_tokenIdOf`/`_rawExpiry`/`_phaseOf`) and Resolver routing (`_route`). Measured deltas are
+views (`_tokenIdOf`/`_rawExpiry`/`_phaseOf`), Resolver routing (`_route`) and Resolver batch
+reads/writes (`_tryDelegateRead`, `_store`, `_erase`). Measured deltas are
 within noise: register +97 gas, registerReserve +100, registerPremium +9, burns +200,
-`available` +238 (view-only); bytecode shrinks by ~100 lines. Full suite green (263).
+`available` +238 (view-only); resolver `deleteBatch` −46, `readBatch` +79, `write` +9; bytecode
+shrinks by ~150 lines. Full suite green (263).
 
 ## Stake-hook gas shape (for when the module lands)
 
