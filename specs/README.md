@@ -13,7 +13,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`resolver.md`](resolver.md) | Metadata records | `src/Resolver.sol` |
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
-| [`stake.md`](stake.md) | Optional prepaid stake module (implemented, opt-in) | `src/stake/**` |
+| [`stake.md`](stake.md) | External stake/reputation sidecar | `src/stake/**` |
 | [`stake-research.md`](stake-research.md) | Stake/registrar research backlog & extraction cost | — |
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
 | [`design.md`](design.md) | Whole-design map and simplification decision log | — |
@@ -27,7 +27,8 @@ One deployment: `Proquint is Registry, Registrar, ERC721`, all on the shared `Co
 `Config` holds every constant, error, event, and state mapping, plus the shared ERC-173 owner, so
 the three components read and write the same storage and there are **no cross-contract calls**
 between core components and **no virtuals/overrides** — each function is defined exactly once.
-The one optional external call is the stake helper (`Config.stakeVault`, zero = off).
+The core has zero add-on coupling: the stake/reputation layer is an external sidecar
+(`src/stake/ReputationStake.sol`) that calls the already-permissionless `registerReserve`/`renew`.
 
 Full design map and decision log: [`design.md`](design.md).
 
@@ -46,7 +47,7 @@ Full design map and decision log: [`design.md`](design.md).
 
   UniversalResolver (separate)  ← resolver pointer per token / defaultResolver
   BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
-  StakeVault (optional, src/stake) ← Config.stakeVault hooks
+  ReputationStake (external sidecar, src/stake) → calls registerReserve / renew
 ```
 
 ### Global invariants

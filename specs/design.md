@@ -7,19 +7,20 @@ specs; gas specifics in [`gas.md`](gas.md).
 ## 1. System shape
 
 ```
-Proquint (immutable core, one deployment)
+Proquint (immutable core, one deployment, zero external calls)
   = ERC721 (ownership, transfer fee, primary lock)
   + Registry (primary/reserve, resolver pointer, namehash index, lifecycle views)
-  + Registrar (pricing, commit-reveal, premium, renew, burns — the replaceable policy layer)
-optional:
-  UniversalResolver (separate; records + delegation + ENSIP-10/23)
+  + Registrar (pricing, commit-reveal, premium, renew, burns — the policy layer)
+optional (separate deployments, no core pointer):
+  UniversalResolver (records + delegation + ENSIP-10/23)
   src/bridge/** (one-way L1 → L2 ownership mirror)
-  src/stake/StakeVault (optional prepaid-renewal stake; opt-in via Config.stakeVault)
+  src/stake/ReputationStake (plain-ETH credit per ID; calls registerReserve/renew)
 ```
 
 Core principles: one immutable deployment over shared `Config` storage; every check exists exactly
-once, inline; the only external call from core is the opt-in stake helper; `stakeVault == 0`
-restores baseline behavior. Dapp is thin and addresses are operator-configured.
+once, inline; **the core makes no external calls and holds no add-on pointer**; stake/reputation is a
+sidecar that consumes public quotes and permissionless entry points. Dapp is thin and addresses are
+operator-configured.
 
 ## 2. Core model
 
@@ -37,10 +38,10 @@ restores baseline behavior. Dapp is thin and addresses are operator-configured.
 
 | Layer | Boundary rule |
 | --- | --- |
-| Registrar (policy) | owns pricing/commit-reveal/premium/burns; may only call the stake helper through `IStakeVault` |
-| StakeVault (module) | owns its storage and treasury; never writes core state; `claim` is the only release primitive; entitlement is sticky (`pendingPayee`) |
-| Resolver (separate) | records + delegation; reads `registry.ownerOfNode`; data and logic separated |
-| Bridge (separate) | mirrors `ownerOfId` only; stake state stays L1-local |
+| Registrar (policy) | owns pricing/commit-reveal/premium/burns; public `priceWei`/`renewPriceWei` quotes; never calls out |
+| ReputationStake (sidecar) | owns its credit state; calls `registerReserve`/`renew` with ETH; never writes core state, never receives a core call |
+| Resolver (separate) | records + delegation; reads `registry.ownerOfId`; data and logic separated |
+| Bridge (separate) | mirrors `ownerOfId` only; no stake state |
 | Dapp | reads events + views; operator-configured addresses |
 
 ## 4. Decision log
@@ -48,16 +49,17 @@ restores baseline behavior. Dapp is thin and addresses are operator-configured.
 ### Adopted
 - One immutable deployment; **hot paths fully inline** (register/burn/renew/transfer). Shared
   internal helpers are limited to context-free primitives (`_commitmentOf`, `_decodeInput`,
-  `priceWei`, `_refundExcess`, `StakeVault._entitled`); `renewPriceWei` is a public quote, not a
-  hidden one-off. Measured: shared tails cost ~2.2–2.4k gas per register/transfer/renew/burn vs
-  inlining.
+  `priceWei`, `_refundExcess`); `renewPriceWei` is a public quote, not a hidden one-off. Measured:
+  shared tails cost ~2.2–2.4k gas per register/transfer/renew/burn vs inlining.
 - Packed storage slots; lazy default resolver; `_idsByNode` fresh-only; `_resolverOf` survives burns.
 - Renewals marginal (yearly renewals cost ~365 szabo/yr); premium half-open window; permissionless
-  renewal; receiver-side transfer fee.
+  renewal; receiver-side transfer fee. Permissionless renewal is what makes the external sidecar
+  possible at all.
 - Consent gate (`setAcceptsReserves`) instead of any inbox/force-accept machinery.
-- Stake: per-ID shares in one shared stETH vault (Lido's shares-as-balance pattern), sticky
-  `pendingPayee` entitlement, owner-only draws, live-record-only deposits, rotation guards,
-  opt-in `Config.stakeVault`.
+- **Stake extracted to an external sidecar** (`src/stake/ReputationStake.sol`): plain-ETH credit per
+  ID, **depositor-bound** (`creditOwner` fixed at first deposit), staked registration via
+  `registerReserve` (caller must have opted in), permissionless auto-pay via `renew` that stops as
+  soon as `ownerOfId != creditOwner`. No core hook, no `Config.stakeVault`, no asset custody.
 - Bridge trust anchor: adapters gated to the manager; mirror is push-only (`setOwner`, `id != 0`).
 
 ### Rejected (with reasons)
@@ -66,22 +68,30 @@ restores baseline behavior. Dapp is thin and addresses are operator-configured.
 - Upgradeable registrar via proxy — replaced by "policy layer, monolithic deploy" (extraction
   measured: facet +1–2 days/+3–5% gas; full split +1–2 weeks/+30–70k gas; see
   [`stake-research.md`](stake-research.md)).
+- **Core-attached stETH stake module** (`StakeVault` + `IStakeVault`, `Config.stakeVault`, claims on
+  4 register/burn paths, owner-only `payRenewal`, `pendingPayee`): cost recorded at the time
+  (`deposit` 172.7k, dominated by Lido `submit`), plus ~5 × 2.1k SLOADs when disabled and a
+  permanent external dependency. Removed
+  in favour of the hook-free ETH credit sidecar; the yield variant is archived/deferred.
+- Name-bound stake entitlement (credit rides transfers) — needs core hooks for a product preference.
 - Fee/stake registration split, yield harvest caps, `MIN_STAKE` floors, premium split,
   `autoRenew` — over-built for v1 (see [`stake.md`](stake.md)).
-- Per-ID vault clones, per-user positions — one shared helper is simpler and cheaper.
+- Per-ID vault clones, per-user positions — one shared sidecar is simpler and cheaper.
 - rETH/Aave as stake backends (exit liquidity / no shares view); GHO borrowing.
-- Packed `isPrimary` bit, immutable stake vault — measured net-negative (see [`gas.md`](gas.md)).
+- Packed `isPrimary` bit, immutable stake pointer — measured net-negative (see [`gas.md`](gas.md)).
 
 ### Open
-- Premium compensation to the lapsed owner (deferred; `claim` already returns leftover stake).
-- `autoRenew` (dropped for v1; revisit only if self-paying names must survive without callers).
+- Premium compensation to the lapsed owner (deferred; leftover credit remains withdrawable).
+- `autoRenew` as a protocol feature (not built; any keeper can call `renewWithStake` today).
 - Batched register reveals (~21k intrinsic per extra name; needs security review).
+- ENS node APIs removal from the core (proposal: bytes4-only core + `NodeIndex` adapter —
+  [`core-boundary.md`](core-boundary.md); ~22.1k/register).
 - Registrar extraction (Option 2) if pricing must iterate within a release cycle.
-- R4–R8 research data (Lido risk series, Aave parking, rETH exits, migration rehearsal).
+- Q1–Q3 research data (pricing demand, stake longevity, commit-reveal MEV); Q4 migration rehearsal.
 
 ## 5. Reading order
 
 `AGENTS.md` (invariants) → `specs/README.md` (module index) → per-module specs →
 [`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) + [`stake-research.md`](stake-research.md)
-(stake design & backlog) → [`design-review.md`](design-review.md) (research scope, threat model,
+(sidecar design & backlog) → [`design-review.md`](design-review.md) (research scope, threat model,
 barriers to freeze) → `tasks.md` (state).

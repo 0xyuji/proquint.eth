@@ -1,252 +1,230 @@
-# Stake module — optional prepaid renewal, rep by ID (research scope)
+# ReputationStake — optional plain-ETH credit sidecar
 
-**Status: module implemented (v0.1 alpha), design doc.** `src/stake/StakeVault.sol` + the frozen
-interface in §2 are live; core hooks are opt-in behind `Config.stakeVault` (zero = off). Supersedes the earlier v4
-yield-deposit/stake-scope drafts (deleted). Extraction costs and the research/test backlog live in
-[`stake-research.md`](stake-research.md); core gas opportunities in
-[`gas.md`](gas.md).
+**Status: implemented and external.** `src/stake/ReputationStake.sol` is a standalone contract that
+holds plain ETH credit per ID and calls the core's already-permissionless entry points. The core has
+**no** reference to it: no `Config.stakeVault`, no hook, no try/catch, no extra SLOAD. Deletion test
+is structural — remove the sidecar and the core is unchanged.
 
-**One-line design:** registration and renewal pricing stay exactly as today; *optionally*, value
-above the required price is kept as an ID-bound stETH stake. The stake is the ID's
-reputation/weight, and if it covers the next renewal, the renewal draws from it (self-paying).
-Anything the stake can't cover is paid by the caller as usual.
+Supersedes the earlier `StakeVault`/`IStakeVault` stETH design (removed from the tree). The stETH
+yield variant is retained only as a deferred option (§8). Registrar-extraction research and the
+research backlog live in [`stake-research.md`](stake-research.md).
+
+**One-line design:** prepay ETH credit against an ID, and let the sidecar spend it on the ID's
+registration and renewal. The credit is the ID's reputation weight and is bound to the depositor,
+not to the token.
 
 ---
 
 ## 1. Principles
 
-1. **Optional overlay, never a replacement.** With the module disabled the system is byte-identical
-   to today. Pay-as-you-go at the floor (~365 szabo/year via marginal renewal) remains the
-   default; self-payment is only *how the same bill is settled*.
-2. **Minimum moving parts.** Core `Proquint` stays immutable; the Registrar is the replaceable
-   pricing/router layer (it only knows *how much* to charge and *where* to send stake); a standard
-   helper contract manages the underlying asset. Asset handling is not in the core.
-3. **The expiry is the ledger.** No debt accounting, no synthetic, no liquidation: a stake shortfall
-   just means the caller pays the rest, then ordinary grace.
+1. **Nothing in the core changes.** Registration and renewal pricing are exactly as documented; the
+   sidecar is just another caller of `registerReserve` / `renew`.
+2. **No new trust surface.** No custody of yield-bearing assets, no stETH, no swaps, no oracle. The
+   worst a broken sidecar can do is fail its own calls.
+3. **Credit is prepaid rent, not a claim on the name.** Selling the name does not transfer credit;
+   the depositor keeps it and auto-pay stops.
+4. **The expiry is the ledger.** A shortfall simply means the caller pays as usual; no debt.
 
 ## 2. Architecture
 
 ```
-Proquint (immutable: names, ownership, expiry, resolver)
-  └── Registrar (policy layer: price, commit-reveal, calls IStakeVault)
-        └── IStakeVault helper (standard interface; holds stETH; per-ID shares)
-              └── Lido (submit / getPooledEthByShares / transferShares)
+Proquint (immutable core: names, ownership, expiry, pricing quotes)
+  └── called by ── ReputationStake (external sidecar: plain-ETH credit per ID)
+                     ├── registerReserve{value: price}(input, msg.sender)
+                     └── renew{value: price}(input)        (permissionless)
 ```
 
-- **Registrar sees only `IStakeVault`** — the canonical surface (frozen before code):
+The sidecar consumes a minimal core surface (`IProquintCore`): `priceWei`, `renewPriceWei`,
+`registerReserve`, `renew`, `ownerOfId`, `acceptsReserves`, `expiry(uint256)`. All are public or
+permissionless on the core, so the sidecar needs no privilege, role, or wiring. `core` is
+`immutable` and set at construction (zero address reverts `ZeroAddress`). No core function knows the
+sidecar's address.
+
+## 3. API
 
 ```solidity
-interface IStakeVault {
-    /// @notice Deposit msg.value into `id`'s stake (live owner only).
+contract ReputationStake is ReentrancyGuardTransient {
+    constructor(address core);
+
+    // credit
     function deposit(bytes4 id) external payable;
-    /// @notice Deposit existing stETH worth `amountInEth` (rate-limit fallback; Lido's
-    ///         allowance is denominated in tokens, not shares).
-    function depositStEth(bytes4 id, uint256 amountInEth) external;
-    /// @notice Withdraw stETH worth `amountInEth` to the entitled party.
-    function withdraw(bytes4 id, uint256 amountInEth) external;
-    /// @notice Draw up to `maxStEthIn` (ETH terms) towards a renewal; returns ETH paid.
-    ///         Converts at Lido's share rate (shares rounded up), transfers stETH to treasury.
-    ///         Callable only by the Proquint deployment.
-    function payRenewal(bytes4 id, uint256 maxStEthIn) external returns (uint256 paidEth);
-    /// @notice ETH value of the stake (Lido `getPooledEthByShares`, rounds down).
-    function valueOf(bytes4 id) external view returns (uint256);
-    /// @notice Party entitled to `id`'s remaining stake (record owner, else last owner).
-    function entitledOf(bytes4 id) external view returns (address);
-    /// @notice Release all of the stake to `entitledOf` — the only release primitive,
-    ///         permissionless to trigger; used by the reclaim/burn hooks. A failed transfer
-    ///         pins the beneficiary in `pendingPayee` instead of reverting.
-    function claim(bytes4 id) external;
-    /// @notice The Proquint deployment this vault is bound to.
-    function proquint() external view returns (address);
-    /// @notice Total shares held across all IDs (nonzero blocks vault rotation).
-    function totalSharesHeld() external view returns (uint256);
+    function withdraw(bytes4 id, uint256 amount) external;
+    function creditOf(uint32 id) external view returns (uint128);
+    function creditOwner(uint32 id) external view returns (address);
+
+    // lifecycle entries
+    function registerWithStake(bytes32 input) external;
+    function renewWithStake(bytes5 input) external returns (uint64 newExpiry);
+
+    // reputation
+    function weightOf(bytes4 id) external view returns (uint256);
 }
 ```
 
-`claim(id)` is the one release primitive; register/burn hooks call it and there is no separate
-"release". It never touches stETH in the core. **Sticky entitlement:** if a release cannot
-transfer (Lido stopped, backend failure), the vault keeps the shares and records
-`pendingPayee[id]`; only that party can later claim/withdraw, so a reclaim by someone else can
-never inherit the stake. Rounding: deposits credit submit's returned shares; `valueOf` floors;
-draws take one extra share when the floored value would land below the quote (protocol-favourable,
-capped at the position) and credit exactly the ETH value moved. Withdrawing the full `valueOf`
-exits the position entirely (no dust).
-- **Registrar policy layer is the design intent**, but the current deployment is one immutable
-  `Proquint`; extraction cost is measured in [`stake-research.md`](stake-research.md) §A and the
-  alpha decision is recorded there. The helper boundary is the first modular seam and does not
-  require extraction.
-- One new `Config` word: `stakeVault` (zero = feature off, every hook guarded). First external
-  call from core — opt-in, try/catch-contained, deletion test applies (unset it and today's
-  behavior is restored).
-- Future backends (rETH, Aave) implement the same interface; v1 is stETH only.
+All `id` inputs are normalized with `LibProquint.normalize`, so `dabab-babab` and `babab-dabab`
+address the same credit bucket. `uint32(uint4)` is the key for both mappings.
 
-## 3. Payment model (simplified from v4)
+### Credit
 
-- `price` for `register*`/`renew` is unchanged (exponential upfront, ~365 szabo/year marginal).
-- **Optional stake:** instead of refunding `msg.value − price`, the excess is deposited to the ID's
-  stake **only via an explicit call** (`deposit(id) payable`; `depositStEth` for existing stETH).
-  Today's refund behavior must never silently change. Deposits require a **live record** and the
-  current owner; burned/lapsed slots cannot be funded (prevents orphaned stake).
-- **Renewal draw (owner-only):** only the record owner's `renew` may draw the stake;
-  permissionless renewers pay ETH and leave the stake untouched (no involuntary liquidation).
-  Price is quoted in ETH; the helper transfers
-  **stETH** worth exactly that quote to the treasury, converting via Lido's own share rate
-  (`getSharesByPooledEth(price)`, rounds up → protocol-favourable, `shares[id] -= ceil`). No DEX,
-  no swap, no liquidation — the treasury holds stETH. The caller pays only the shortfall in ETH.
-  If the stake cannot cover the price, the draw is skipped and the normal path runs.
-- **Rep/weight:** `weight(id) = valueOf(id)` — the stake *is* the signal; it declines as renewals
-  draw on it, which is the intended "spent reputation" reading.
-- **Withdraw:** the stake is the owner's money — withdraw any amount while the ID is live; no
-  floor, no encumbrance. A withdraw that leaves the next renewal uncovered simply means the
-  owner pays as usual.
-- **Lapse/burn:** remaining stake belongs to the last owner via `claim(id)` (permissionless to
-  trigger). A premium re-registration does not inherit it; the newcomer starts at zero — every
-  register path calls `claim(id)` for the previous owner **before** the record write, and the
-  helper's `lastOwner` covers the `cleanReserve`/never-reclaimed path.
-- **Premium compensation to the lapsed owner is out of scope for v1** (needs a premium split and
-  its own policy); `claim` already returns the leftover stake. Revisit post-alpha.
-- **`autoRenew` is out of scope for v1** (dropped; the renewal entry point remains the only path).
-  Revisit only if self-paying names need to stay alive without any caller.
+- **`deposit(id) payable`** — adds `msg.value` to the ID's credit. Anyone may top up. The **first
+  depositor becomes `creditOwner`**; that binding never changes afterwards.
+- **`withdraw(id, amount)`** — `creditOwner` only; reverts `InsufficientCredit` above the balance.
+  Pays out in ETH before emitting `Withdrawn`.
+- **Custody is per-ID and pooled by top-ups**: other funders can add credit that only the first
+  depositor can withdraw. That is the reputation mechanic (anyone can sponsor an ID); it is not a
+  general deposit account.
+- Stored as `uint128`; a deposit that would overflow reverts (`ZeroAmount`, reused as the
+  overflow guard).
 
-## 4. Asset backend (stETH, verified)
+### `registerWithStake(bytes32 input)`
 
-Holding stETH directly is Lido's own recommended pattern ("use shares as the primary balance
-unit") and needs no shares↔assets conversion:
+`input` is `(uint8 yrs ‖ bytes4 id ‖ bytes27 secret)`, the same layout the core's reveal expects.
 
-| Call | Use |
+1. Normalize the ID, decode `yrs` / twin-ness.
+2. Require `msg.sender == creditOwner[id]` (`NotCreditOwner`).
+3. Require `core.acceptsReserves(msg.sender)` (`RecipientNotOptedIn`). The caller must have called
+   `proquint.setAcceptsReserves(true)`. The core only enforces consent when minting to a third
+   party; the sidecar enforces it unconditionally as an explicit opt-in to the reserve flow.
+4. Quote `core.priceWei(yrs, isTwin)` and debit the credit (`InsufficientCredit` if short).
+5. `core.registerReserve{value: price}(input, msg.sender)` — the name is minted **to the depositor**
+   as a reserve (no primary is set), so the commitment must already have been made by the caller
+   through the core's normal `commit` path.
+6. Emit `StakedRegister(id, msg.sender, price)`.
+
+Any core revert (missing/expired commitment, availability, `MAX_IDS`, twin pricing…) bubbles up
+unchanged and the whole call — including the debit — reverts. There is no partial spend.
+
+### `renewWithStake(bytes5 input)`
+
+`input` is `(uint8 yrs ‖ bytes4 id)`, matching the core's `renew`.
+
+- **Permissionless**: keepers, the owner, or anyone may call it. It spends the credit bucket of the
+  ID, not the caller's funds.
+- Requires `creditOwner[id] != 0` and `core.ownerOfId(id) == creditOwner[id]` (`NotDepositorsName`
+  otherwise). This is the sale guard: once the name moves, auto-pay stops and the depositor can
+  still withdraw.
+- Requires a live-or-grace record: `core.expiry(tokenId)` must be neither `0` (free) nor
+  `type(uint64).max` (tombstone), else `NotRegistered`. This is defensive: the ownership guard
+  above already fails on a free or tombstoned slot (no live owner can match), so in practice
+  `NotRegistered` is unreachable today.
+- Quotes `core.renewPriceWei(yrs, remaining, isTwin)` where
+  `remaining = expiry > now ? expiry − now : 0`, debits the credit, then calls
+  `core.renew{value: price}(input)`.
+- Returns / emits the core's new expiry: `StakedRenew(id, price, newExpiry)`.
+
+Permissionless auto-pay is therefore just "someone calls `renewWithStake` for a name whose credit is
+funded". No scheduler, no owner-only restriction, no core change. A keeper bot can iterate IDs
+off-chain (or off events) and call it; if credit is short the call reverts and the name simply
+lapses as usual.
+
+### `weightOf(bytes4 id)`
+
+Returns `creditOf[id]` — the ID's unspent prepaid ETH. It declines as renewals draw on it, which is
+the intended "spent reputation" reading. It is a view over sidecar state only; the core exposes no
+weight.
+
+## 4. Errors and events
+
+| Error | Raised when |
 | --- | --- |
-| `submit(referral) payable → (uint256 shares)` | entry; **returns shares minted** |
-| `transferSharesFrom(from, shares)` | second entry path: accept existing stETH (no submit) |
-| `getPooledEthByShares(shares) view` | `valueOf`; rounds **down** |
-| `getSharesByPooledEth(eth) view` | only for display/quotes; rounds **up** |
-| `transferShares(to, shares)` | exits/withdrawals, rebase-agnostic |
+| `ZeroAddress` | constructor with `core == 0` |
+| `ZeroAmount` | `deposit` of 0, `withdraw` of 0, overflow past `uint128`, or the ETH payout failing |
+| `NotCreditOwner` | `withdraw` / `registerWithStake` from an address that is not `creditOwner[id]` |
+| `InsufficientCredit` | debit larger than the bucket (withdraw or either lifecycle entry) |
+| `RecipientNotOptedIn` | `registerWithStake` while `core.acceptsReserves(caller)` is false |
+| `NotDepositorsName` | `renewWithStake` with no credit owner, or the core owner differs |
+| `NotRegistered` | `renewWithStake` on a free slot or a max-expiry tombstone (defensive; the ownership guard fires first today) |
 
-Accounting: `shares[id]` (uint128, one slot). No basis needed — value is derived, payments are
-direct. Rounding is neutralized by always crediting submit's returned shares and quoting exits in
-shares.
+`ZeroAmount` is reused for the payout failure and the overflow guard — a naming quirk, not three
+distinct semantics.
 
-Operational edges (must be handled): Lido's **24h staking rate limit** can revert `submit` (hence
-the `transferSharesFrom` path), and **pause/bunker mode** delays exits (tolerable: withdrawals
-deliver stETH, not ETH; no swap anywhere).
-
-Deferred backends: **rETH** — same shape (`getExchangeRate`, `getEthValue`) but `burn` reverts
-when collateral is insufficient (frequently near zero) → needs a swap fallback → new moving part.
-**Aave** — `aWETH` is a scaled balance with no per-unit shares view, so it needs per-ID balances
-or an ERC-4626 wrapper. Recommended Aave use in v1: park the **treasury's stETH** (optional,
-zero impact on stake accounting; withdraw may revert on thin liquidity, so never a liveness
-input).
-
-## 5. Core hooks (verified against current code)
-
-| Site | Hook | If the helper reverts |
-| --- | --- | --- |
-| `register` / `registerReserve` / `registerPremium` reclaim blocks (`prev_` already read) | release/claim before the record write | funds stay claimable; registration proceeds |
-| `renew` | quote + draw before the `_token[].expiry` write | caught; pure-payment path runs unchanged |
-| `rejectReserve` (owner burn) | release stake to the burner | fallback escrow |
-| `cleanReserve` (anyone, fully-free) | `claim(id)` before the record is deleted — burn paths must not leave stake whose `entitledOf` would flip to a later registrant | funds released; burn proceeds even if the helper reverts |
-| `transferFrom` / resolver writes / commit-reveal / bridge | none | — |
-
-`lastOwner[id]` (helper storage, only for staked IDs) backs claims after a record is gone.
-Burn paths (`rejectReserve`, `cleanReserve`) settle at burn time, so a fresh registration
-(`prev_ == 0`) can never inherit stake — this closes the hole the earlier design had, where
-`cleanReserve` deleted the record without a reclaim.
-
-## 6. Invariants
-
-1. With `stakeVault == 0`, core behavior is unchanged (including excess refunds).
-2. `shares[id]` is the only per-ID stake state; `valueOf` is monotone in shares and never exceeds
-   the helper's actual stETH (Lido's view).
-3. No register path completes with a funded, unclaimed stake that its last owner cannot withdraw
-   (release or `claim` always available).
-4. `renew` never reverts *because of* the helper.
-5. Drawing a renewal moves ≤ the quoted price out of the stake; nothing is swept implicitly.
-6. Remaining stake is always the last owner's; a newcomer never inherits it.
-
-## 7. Out of scope (scope fence)
-
-No fee/stake split (the big v4 simplification), no yield harvest/`MIN_STAKE` floor, no debt or
-synthetic against stake, no liquidations, no per-user (cross-ID) positions, no second asset per
-vault in v1, no L2 mirroring of stake, no premium split (v1), no financialized stake tokens.
-A feature belongs only if it keeps §1's optional/overlay property and §2's thin-Registrar shape.
-
-## 8. Decisions (v0.1 alpha) and open items
-
-Recorded decisions:
-
-- **Registrar modularity:** policy layer by intent, but the alpha deploy stays monolithic (Option 1
-  in [`stake-research.md`](stake-research.md) §A.4); extraction to a delegatecall facet (Option 2)
-  is the upgrade path only if pricing iterates within a release cycle. The stake helper is the
-  first modular seam and needs no extraction.
-- **Stake entry:** separate `stake(id) payable` call first (opt-in flags only if the UX demands).
-- **Minimum top-up:** none — any amount is valid; small stakes simply carry little weight.
-- **Treasury:** receives stETH from renewal draws (no swap); optional Aave parking later.
-- **`autoRenew`:** dropped for v1.
-- **Premium compensation:** deferred; `claim` returns the leftover stake.
-
-Still open: dapp stake/weight views. Resolved: `stakeVault` stays mutable (rotation is guarded —
-new vault must be bound to this deployment and the old vault must hold zero shares); `payRenewal`
-rounding is protocol-favourable with one extra share, credited at the moved value.
-
-## Sources
-
-Lido docs/source (`submit` returns shares; `getSharesByPooledEth` rounds up; `getPooledEthByShares`
-rounds down; `transferShares`/LIP-11; staking rate limit; pause/bunker; integration guide's
-shares-as-primary-balance guidance) · Rocket Pool `RocketTokenRETH` (`getExchangeRate`,
-`getEthValue`, `burn` collateral requirement) · Aave v3 docs (scaled balances,
-`supply`/`withdraw`, liquidity limits) · ENS docs/forum (permissionless renewals; premium →
-100% DAO) · Aavegotchi docs (per-token escrow; 2020 interest-mechanic rollback) · Alchemix docs
-(self-repaying loans; withdrawal gated on debt; earmarking/transmuter complexity as the cautionary
-tale).
-
-## 9. Math, edges, and invariant coverage
-
-### Coverage maths (all value in the vault, rent drawn at renewal)
-
-Let `S` = staked value, `r` = stETH APY, `P = 365 szabo ≈ 3.65e-4 ETH` (one year's rent). The
-vault has no separate yield bucket: value grows at `r` and each renewal draws `min(value, P)`.
-
-- Break-even (self-sustaining) stake: `S* = P / r`.
-  | APY | `S*` | 0.02 ETH covers |
-  | --- | --- | --- |
-  | 1.5% | 0.0243 ETH | 0.82× (depletes) |
-  | 1.8% | 0.0203 ETH | ~1.0× |
-  | 2.0% | 0.0183 ETH | 1.10× |
-  | 2.2% | 0.0166 ETH | 1.21× |
-  | 2.5% | 0.0146 ETH | 1.37× |
-  | 3.0% | 0.0122 ETH | 1.64× |
-- **Exit** after `N` years: `S·(1+r)^N − N·P` (rents already drawn are gone; the remainder is the
-  owner's to withdraw, no protocol cut).
-- **Burn** (`rejectReserve`) / lapse-then-claim: the *current* value is returned to the holder;
-  the same `N·P` has already left. A vested owner never gets principal back for years already
-  renewed — the rent was consumed at each boundary.
-- If `r < P/S`, principal depletes by `P − S·r` per year; liveness still never depends on yield
-  because the caller pays any shortfall.
-
-### Edge behaviour (tested)
-
-| Edge | Behaviour |
+| Event | Fields |
 | --- | --- |
-| stake == price | renewal succeeds with 0 ETH from the caller; position ends at exactly 0 |
-| stake == price − 1 wei | caller pays exactly the 1-wei shortfall; position ends at 0 |
-| share-rate > 1 | draw may overshoot the quote by at most one share's value; the core clamps the credit to `price`, the treasury receives the moved value |
-| multi-year renew | whole marginal price drawn in one go (`yrs=2` in grace = 3 rent units) |
-| deposit after expiry | reverts `NameNotLive` — positions can only be funded while the record is live |
-| withdraw full `valueOf` | exits the position entirely (no dust) |
-| withdraw > value / 0 | `AmountTooLarge` / `NothingStaked` |
-| transfer of the name | entitlement follows the live record owner (stake rides the token) |
-| lapse, no reclaim | the old owner can still withdraw (`entitledOf` = stored owner) |
-| reclaim by outsider | `claim` pays the previous owner before the record write; newcomer starts at 0 |
-| failed release (Lido paused) | `pendingPayee` pins the beneficiary; only they can claim later |
-| multiple IDs | shares are per ID; one renewal never touches another position |
-| share count > uint128 | rejected in `_credit` (Lido caps total shares below 2^128 anyway) |
+| `Deposited` | `bytes4 indexed id, address indexed owner, uint256 amount` |
+| `Withdrawn` | `bytes4 indexed id, address indexed owner, uint256 amount` |
+| `StakedRegister` | `bytes4 indexed id, address indexed owner, uint256 price` |
+| `StakedRenew` | `bytes4 indexed id, uint256 price, uint64 newExpiry` |
 
-### Test coverage
+Events are the integration surface: an indexer can reconstruct credit per ID from
+`Deposited`/`Withdrawn`/`StakedRegister`/`StakedRenew` plus the core's ownership events.
 
-- `test/Stake.t.sol` — 20 unit/adversarial tests (ownership, rounding, pause, reclaim/burn claims).
-- `test/StakeEdges.t.sol` — 7 boundary tests (exact price, −1 wei, multi-year, overshoot bound,
-  exit remainder, zero/invalid amounts).
-- `test/StakeInvariant.t.sol` — stateful invariant suite (64 runs × ~2.5k handler calls, 0
-  reverts) asserting: `totalSharesHeld == Σ sharesOf`; `stETH.sharesOf(vault) == totalSharesHeld`;
-  every non-empty position has a non-zero `entitledOf`.
-- Shared fixture: `test/StakeBase.sol` (mock stETH with pause + token-denominated allowances).
-- `test/fork/StakeFork.t.sol` — real mainnet Lido (skipped without `L1_RPC_URL`).
+## 5. Entitlement and consent semantics
+
+- **Credit is depositor-bound, fixed at first deposit.** There is no transfer of credit on name
+  sale and no way to reassign `creditOwner`. A buyer of a staked name inherits nothing; the seller
+  keeps (and can withdraw) the credit.
+- **Auto-pay only runs while ownership matches.** The guard is checked per call against
+  `core.ownerOfId`, so a sale takes effect immediately. Because ERC-721 transfers are also possible
+  while the name is owned, no stale-owner window exists.
+- **Staked registration mints to the depositor.** No third-party mint, so the core's
+  `UnsolicitedReserve` consent question never arises; the sidecar's own opt-in check is a stricter,
+  uniform gate.
+- **Anyone can fund; only the depositor can spend.** `deposit` is open, `withdraw` and
+  `registerWithStake` are depositor-only, `renewWithStake` is permissionless but always draws the
+  depositor's bucket for the depositor's name.
+- **Unregistered credit is inert.** Credit may be deposited for any ID, including one nobody owns;
+  `renewWithStake` then reverts `NotDepositorsName` and the depositor can withdraw. Credit is never
+  lost to the sidecar.
+- **No hooks means no lifetime coupling.** `rejectReserve` / `cleanReserve` / `transferFrom` /
+  premium reclaims know nothing about the sidecar; leftover credit stays withdrawable by its owner.
+
+## 6. Security notes
+
+- **No core coupling**: the core never calls the sidecar, so a broken or malicious sidecar cannot
+  block registration, renewal, transfers, burns, or resolver writes. The reverse-direction risk is
+  contained by the guards above.
+- **Reentrancy**: all state-changing entries are `nonReentrant` (`ReentrancyGuardTransient`) and
+  state is written before the external call (`withdraw` debits then pays; the lifecycle entries
+  debit then call the core). The core itself is reentrancy-guarded on `commit`/`register`.
+- **Payout failure** reverts the withdrawal rather than pinning a beneficiary: users retry. There is
+  no escrow state machine in the sidecar.
+- **Price is quoted, then spent**: the debit uses the core's own quote for the same call, so no
+  client-supplied price can be substituted. If the core's pricing changes while a call is in
+  flight, the transaction reverts on the debit check rather than underpaying.
+- **No admin**: no owner, no pause, no upgrade, no fee. The only privileged roles are the per-ID
+  `creditOwner`. The sidecar cannot move user credit.
+- **Yield and slashing are absent**, which removes the Lido pause/rate-limit/bunker class of risk
+  entirely (that is the trade: no yield, but also no external failure mode).
+- **Griefing**: funding someone else's ID only increases the credit *they* control; it cannot lock,
+  drain, or block their name. Deposits are irreversible to the funder, which is a UX fact to state
+  in the dapp, not a protocol hazard.
+
+## 7. Test coverage
+
+`test/ReputationStake.t.sol` — 8 tests against the real `Proquint`:
+
+1. deposit/withdraw, including `NotCreditOwner` on a third-party withdraw and balance accounting;
+2. `registerWithStake` spends credit and mints a reserve (no primary);
+3. `registerWithStake` reverts `RecipientNotOptedIn` without `setAcceptsReserves(true)`;
+4. `registerWithStake` reverts `InsufficientCredit` on a 1-wei bucket;
+5. `renewWithStake` is callable by a non-owner keeper and extends expiry, debiting exactly the quote;
+6. `renewWithStake` reverts `NotDepositorsName` after a sale, and the original depositor can still
+   withdraw;
+7. `renewWithStake` reverts `NotDepositorsName` for a never-registered ID;
+8. fuzz deposit→withdraw round-trip leaves zero credit and zero balance.
+
+The core's own `test/CoreInvariant.t.sol` continues to cover the lifecycle state machine; the
+sidecar adds no core invariants because it changes no core state beyond ordinary calls.
+
+## 8. Deferred / archived options
+
+- **Yield-bearing variant (stETH, rETH, Aave)**: the earlier design held stETH shares per ID,
+  converted at Lido's share rate on renewal draws, with a sticky `pendingPayee` fallback for failed
+  releases. That requires the *full* deposit to be converted to ETH before it can pay `renew`
+  (Lido withdrawals are queued, DEX swaps add slippage), i.e. it trades an external dependency for
+  yield. Archived; revive only with a measured case that yield actually covers rent (Q2).
+- **Credit that rides the token**: entitlement follows the name via core hooks. Rejected — it
+  re-couples the core for a product preference; a buyer who wants credit can be funded directly.
+- **`autoRenew` / keeper incentives**: not built. `renewWithStake` is already permissionless, so a
+  keeper market can exist without protocol code; a bounty would be a new economic surface.
+- **Premium compensation to the lapsed owner**: out of scope (needs a premium split and payout
+  path). The depositor's leftover credit remains withdrawable.
+- **Refundable deposits / per-user cross-ID positions / L2 mirroring / financialized stake
+  tokens**: out of scope.
+
+## 9. Scope fence
+
+A feature belongs in the sidecar only if it (a) needs no core hook or stored core pointer, (b) adds
+no custody of a yield-bearing or oracle-priced asset, and (c) keeps the depositor-bound,
+per-ID-credit model. Anything else is a product decision to be argued with data first, per
+[`scope-options.md`](scope-options.md) and [`design-review.md`](design-review.md).

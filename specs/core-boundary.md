@@ -1,9 +1,11 @@
 # Core boundary — bytes4-land core + optional sidecars
 
-**Status: architecture research.** Proposal for the next redeploy (alpha permits breaking changes):
-keep the core **closed, minimal, and bytes4-keyed**; move ENS node compatibility and
-reputation/stake to optional sidecars. Design map: [`design.md`](design.md); scope tiers:
-[`scope-options.md`](scope-options.md); gas: [`gas.md`](gas.md).
+**Status: sidecar extraction implemented; node-index removal still a proposal for the next
+redeploy.** The core is **closed, minimal, and bytes4-keyed** and has zero add-on coupling. The
+reputation/stake layer is already extracted (`src/stake/ReputationStake.sol`, see
+[`stake.md`](stake.md)); dropping ENS node APIs from the core is the remaining proposal. Design
+map: [`design.md`](design.md); scope tiers: [`scope-options.md`](scope-options.md); gas:
+[`gas.md`](gas.md).
 
 ## 1. Problem with the current shape
 
@@ -12,8 +14,9 @@ reputation/stake to optional sidecars. Design map: [`design.md`](design.md); sco
   SSTORE on **every** registration (~22.1k) even though most names never use node APIs.
 - Node-based entry points (`ownerOfNode`, `resolverOfNode`, `setResolverForNode`) pull the
   UniversalResolver's auth path into the core and keep node semantics in the name contract.
-- Stake hooks are attached to the Registrar (5 sites) even though the feature is optional. Every
-  reclaim/burn pays a `stakeVault` SLOAD when it is disabled.
+- ~~Stake hooks are attached to the Registrar (5 sites)~~ — **resolved**: the stake layer is now a
+  fully external sidecar. The core reads no `stakeVault`, calls no helper, and pays no
+  disabled-feature gas.
 
 Principle: **store what the asset needs in bytes4 land; anything addressable by hash is a cache
 belonging to an optional adapter.**
@@ -35,14 +38,14 @@ External surface: everything keyed by **`bytes4` ID** — ERC-721, `register*`, 
 `setResolverForId`, `expiry`, `phase`, `available`, pricing quotes (`priceWei` public,
 `renewPriceWei` public), `makeCommitment`/`commit`, admin.
 
-**Removed from core:** `_idsByNode`, `ownerOfNode`, `resolverOfNode`, `setResolverForNode`,
-`getNode`. No node reads or writes, no namehash in the hot path.
+**Proposed for removal from core:** `_idsByNode`, `ownerOfNode`, `resolverOfNode`,
+`setResolverForNode`, `getNode`. No node reads or writes, no namehash in the hot path.
 
 Measured saving (computed from the current per-call numbers): `register` 113,156 → **~91k**
 (−22.1k SSTORE, −~200 hashing); storage floor 66.3k → **44.2k**. Reclaim/premium/burn paths save
 the node-related work too.
 
-## 3. Sidecar A — ENS node adapter (optional)
+## 3. Sidecar A — ENS node adapter (proposal)
 
 A tiny contract that turns hashes into ids:
 
@@ -74,36 +77,36 @@ contract NodeIndex is IRegistry {            // IRegistry = ownerOfNode + isAppr
   a documented compatibility break, not a silent one.
 - `getNode` remains available as a **pure** helper on the adapter (`namehash4(id)`), no storage.
 
-## 4. Sidecar B — reputation + auto-pay (stake), fully external
+## 4. Sidecar B — reputation + auto-pay (stake): implemented
 
-No core hooks, no `Config.stakeVault`, no stETH dependency if we start with plain ETH credit:
+`src/stake/ReputationStake.sol` holds plain ETH credit per ID and calls the core's permissionless
+entry points. Spec: [`stake.md`](stake.md).
 
 ```solidity
-contract Credit {
-    IProquint public immutable core;
-    mapping(uint32 id => uint128 amount) public credit;
+contract ReputationStake {
+    IProquintCore public immutable core;                       // no role, no wiring
+    mapping(uint32 id => uint128 amount) public creditOf;
     mapping(uint32 id => address owner)  public creditOwner;
 
-    function deposit(bytes4 id) external payable;        // any funder; first deposit fixes creditOwner
-    function withdraw(bytes4 id, uint256 amount) external; // creditOwner only
-    function autoRenew(bytes4 id) external {              // permissionless
-        // require core.ownerOfId(id) == creditOwner[id] (no newcomer use)
-        // quote price via core.renewPriceWei(yrs=1, remaining, twin)
-        // core.renew{value: price}(input); credit -= price
-    }
+    function deposit(bytes4 id) external payable;              // anyone; first deposit fixes creditOwner
+    function withdraw(bytes4 id, uint256 amount) external;      // creditOwner only
+    function registerWithStake(bytes32 input) external;         // creditOwner; needs setAcceptsReserves(true)
+    function renewWithStake(bytes5 input) external returns (uint64); // permissionless
+    function weightOf(bytes4 id) external view returns (uint256);    // == creditOf
 }
 ```
 
-- **Reputation per ID** = `credit[id]` (verifiable, non-transferable, depositor-bound).
-- **Auto-pay** = anyone (keeper, the owner, a cron) calls `autoRenew`; the credit pays the
-  already-permissionless `renew`. No core changes, no reentrancy surface in the core, no
-  disabled-feature gas.
-- Entitlement: `creditOwner` is fixed at first deposit; if the name is sold, the old owner can
-  withdraw the credit and the new owner cannot drain it; `autoRenew` stops once ownership differs.
-  If reputation should follow the name instead, use a hook-based module (current P1) — a product
-  choice, not a core requirement.
-- Yield variant (stETH) can be layered inside the same sidecar later; the core never learns about
-  it. Gas: deposit ≈ 1 SSTORE + event (~25–45k), auto-pay ≈ renew + one SSTORE (~30–35k).
+- **Reputation per ID** = `creditOf[id]` (verifiable, non-transferable, depositor-bound).
+- **Auto-pay** = anyone (keeper, owner, cron) calls `renewWithStake`; the credit pays the
+  already-permissionless `renew`. No core changes, no core reentrancy surface, no disabled-feature
+  gas. The call reverts once `core.ownerOfId(id) != creditOwner` (sale guard) or on a short bucket.
+- Entitlement is depositor-bound: if the name is sold, the old owner can withdraw the credit and
+  the new owner cannot drain it. Name-bound ("credit rides the token") would need core hooks and is
+  rejected for that reason.
+- A yield-bearing (stETH) variant could be layered inside the sidecar later, but it needs an
+  ETH exit before it can pay `renew`; archived/deferred. The core never learns about either.
+- Gas: deposit ≈ 1 SSTORE + event (~25–45k), auto-pay ≈ `renew` + one SSTORE (~30–35k) — estimates,
+  not measured.
 
 ## 5. Registry + Registrar at the same level: what can be done better
 
@@ -117,8 +120,8 @@ so keep them merged and improve the **boundary**, not the deployment:
    sidecars, never to the core mapping set.
 3. **Pure quotes instead of policy discovery** — `priceWei`/`renewPriceWei` public (already);
    clients never need to replicate pricing.
-4. **No optional feature pointers in core** — no `stakeVault` field; sidecars are discovered
-   off-chain or configured in the adapter/client, not stored in the name contract.
+4. **No optional feature pointers in core** — satisfied: there is no `stakeVault` field; sidecars
+   are discovered off-chain or configured in the adapter/client, not stored in the name contract.
 5. **Events as the integration surface** — indexers derive node mappings, history, and stake
    state from logs rather than requiring extra storage in the core.
 6. **One upgrade-free story** — alpha redeploys + record copy; if ever extracted, the Registrar
@@ -126,11 +129,14 @@ so keep them merged and improve the **boundary**, not the deployment:
 
 ## 6. Migration and tests
 
-- Breaking changes (node APIs, `stakeVault`) are alpha-acceptable: redeploy core + adapter +
-  sidecar; copy records (`id → owner, expiry, resolver`), drop commitments, redeploy bridge.
-- New tests required: bytes4-only invariant (no node mapping in core); adapter equivalence
-  (`ownerOfNode(node) == ownerOfId(id)` after `index`); sidecar auto-pay/withdraw/entitlement;
-  gas snapshot proving `register` ≈ 91k and zero disabled-feature cost.
+- Breaking change (node APIs) is alpha-acceptable: redeploy core + adapter; copy records
+  (`id → owner, expiry, resolver`), drop commitments, redeploy bridge.
+- Already satisfied: sidecar auto-pay/withdraw/entitlement tests
+  (`test/ReputationStake.t.sol`, 8 tests) and the core state-machine invariant suite
+  (`test/CoreInvariant.t.sol`).
+- Still required for the node proposal: a bytes4-only invariant (no node mapping in core), adapter
+  equivalence (`ownerOfNode(node) == ownerOfId(id)` after `index`), and a gas snapshot proving
+  `register` ≈ 91k.
 
 ## 7. Open questions
 
@@ -138,6 +144,6 @@ so keep them merged and improve the **boundary**, not the deployment:
   acceptable for the alpha? (Reads via the adapter are preserved.)
 - Does any supported integration require node writes on-chain (e.g. a resolver that only accepts
   node-based calls)? If so, the adapter needs a delegated-auth path, which re-couples the core.
-- Credit entitlement: depositor-bound (simple, recommended) vs name-bound (needs hooks).
 - Sidecar discovery: operator-configured address vs on-chain registry of sidecars (keep off the
   core to avoid pollution).
+- Resolved: credit entitlement is depositor-bound (implemented); no hooks.

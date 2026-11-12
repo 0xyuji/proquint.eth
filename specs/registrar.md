@@ -27,7 +27,7 @@ submit the reveal for that recipient.
 
 ## Pricing
 
-- `priceWei(yrs, isTwin) = ((2^yrs) − 1) × PRICE_PER_YEAR` (`× TWIN_MULTIPLIER` if twin).
+- `priceWei(yrs, isTwin) = ((2^yrs) − 1) × PRICE_PER_YEAR` (`× TWIN_MULTIPLIER` if twin) — a **public quote**.
 - `renewPriceWei(yrs, remaining, isTwin)`: `floored = remaining / REGISTRATION_PERIOD`,
   `total = floored + yrs`, require `remaining + yrs·PERIOD <= MAX_YEARS·PERIOD` (`InvalidYears`),
   then `((2^total) − (2^floored)) × PRICE_PER_YEAR` (`× TWIN_MULTIPLIER` if twin).
@@ -107,9 +107,9 @@ holder acting.
 ## Internal / quote surface
 
 - `_decodeInput(bytes32)` → `(yrs, ID, secret)` — shared by the three register paths.
-- `priceWei(yrs, isTwin)` — shared by the three register paths.
-- `renewPriceWei(yrs, remaining, isTwin)` — **public quote** (clients/fuzz tests call it directly; the
-  hidden one-off internal was removed).
+- `priceWei(yrs, isTwin)` — **public quote**, also used by the three register paths.
+- `renewPriceWei(yrs, remaining, isTwin)` — **public quote** (clients/fuzz tests call both directly;
+  no hidden one-off internals).
 - `_refundExcess(paid, required)` — refunds `paid − required` to `msg.sender` via `SafeTransferLib`.
 - `_commitmentOf(ID, secret, recipient)` — the single source of the domain-separated digest.
 
@@ -117,4 +117,6 @@ holder acting.
 
 - `ERC721.transferFrom` / `Registry.setPrimary` / `Registry.setResolverForId/Node` operate on the same state.
 - `BridgeManager` reads `ownerOfId` for authorization.
+- Stake/reputation is an external sidecar (`src/stake/ReputationStake.sol`) that calls the
+  already-permissionless `registerReserve`/`renew`; the Registrar has no stake hooks.
 - Deploy wiring: `Proquint` is the only deployment; there is no `setRegistrar`.
