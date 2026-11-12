@@ -362,4 +362,19 @@ contract ViewsTest is ProquintBaseTest {
         _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
         assertEq(_resolverById(ID), address(resolver), "reclaim resets to the live default");
     }
+
+    function test_resolver_reclaimFollowsCurrentDefault() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(alice);
+        registry.setResolverForId(ID, address(0xBEEF));
+
+        // Admin rotates the default while the name is live.
+        vm.prank(deployer);
+        registry.setDefaultResolver(address(0xCAFE));
+
+        vm.warp(block.timestamp + uint256(REGISTRATION_PERIOD) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1);
+        _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
+        assertEq(_resolverById(ID), address(0xCAFE), "reclaim follows the live default");
+    }
 }
