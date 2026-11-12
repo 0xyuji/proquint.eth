@@ -1,0 +1,83 @@
+# Design — the whole system and the simplification decisions
+
+One-page map of the design: what the system is, what is core, what is layered on top, and every
+significant simplification decision (adopted / rejected / open). Details live in the per-module
+specs; gas specifics in [`gas.md`](gas.md).
+
+## 1. System shape
+
+```
+Proquint (immutable core, one deployment)
+  = ERC721 (ownership, transfer fee, primary lock)
+  + Registry (primary/reserve, resolver pointer, namehash index, lifecycle views)
+  + Registrar (pricing, commit-reveal, premium, renew, burns — the replaceable policy layer)
+optional:
+  UniversalResolver (separate; records + delegation + ENSIP-10/23)
+  src/bridge/** (one-way L1 → L2 ownership mirror)
+  src/stake/StakeVault (optional prepaid-renewal stake; opt-in via Config.stakeVault)
+```
+
+Core principles: one immutable deployment over shared `Config` storage; every check exists exactly
+once, inline; the only external call from core is the opt-in stake helper; `stakeVault == 0`
+restores baseline behavior. Dapp is thin and addresses are operator-configured.
+
+## 2. Core model
+
+- **ID**: `bytes4`, two halves normalized smaller-first (`dabab-babab == babab-dabab`; twins are
+  5× price). `NULL_ID`/`CONTROL_ID` are structural max-expiry tombstones.
+- **States**: primary (`primaryOf(owner) == ID`) vs reserve (owned, not primary); one deadline
+  `expiry` drives ACTIVE → GRACE (300d) → PREMIUM (65d, decaying 65 ETH→0) → FREE.
+- **Primary is transfer-locked**; a transfer charges the receiver a time fee (7d, then 1d/ID,
+  capped 255d < grace).
+- **Storage** is packed: `Token{owner, expiry}` and `Account{balance, primary, accepts}` one slot
+  each; `_totalSupply(uint32)` + `_owner` share a slot; `_idsByNode` written only on fresh mints;
+  `_resolverOf` is lazy (`0` = use `defaultResolver`).
+
+## 3. Layers and their boundaries
+
+| Layer | Boundary rule |
+| --- | --- |
+| Registrar (policy) | owns pricing/commit-reveal/premium/burns; may only call the stake helper through `IStakeVault` |
+| StakeVault (module) | owns its storage and treasury; never writes core state; `claim` is the only release primitive; entitlement is sticky (`pendingPayee`) |
+| Resolver (separate) | records + delegation; reads `registry.ownerOfNode`; data and logic separated |
+| Bridge (separate) | mirrors `ownerOfId` only; stake state stays L1-local |
+| Dapp | reads events + views; operator-configured addresses |
+
+## 4. Decision log
+
+### Adopted
+- One immutable deployment; narrow shared tail helpers only (`_clearRecord`, `_addOwned`,
+  `_writeRecord`, `_burnRecord`); gates/pricing/commitment stay inline per path.
+- Packed storage slots; lazy default resolver; `_idsByNode` fresh-only; `_resolverOf` survives burns.
+- Renewals marginal (yearly renewals cost ~365 szabo/yr); premium half-open window; permissionless
+  renewal; receiver-side transfer fee.
+- Consent gate (`setAcceptsReserves`) instead of any inbox/force-accept machinery.
+- Stake: per-ID shares in one shared stETH vault (Lido's shares-as-balance pattern), sticky
+  `pendingPayee` entitlement, owner-only draws, live-record-only deposits, rotation guards,
+  opt-in `Config.stakeVault`.
+- Bridge trust anchor: adapters gated to the manager; mirror is push-only (`setOwner`, `id != 0`).
+
+### Rejected (with reasons)
+- Inbox / reserve-delivery machinery with force-accept windows — hostile UX; superseded by consent gate.
+- Subregistries and `defaultSubRegistry = self` — ownership ambiguity (tempo H-1).
+- Upgradeable registrar via proxy — replaced by "policy layer, monolithic deploy" (extraction
+  measured: facet +1–2 days/+3–5% gas; full split +1–2 weeks/+30–70k gas; see
+  [`stake-research.md`](stake-research.md)).
+- Fee/stake registration split, yield harvest caps, `MIN_STAKE` floors, premium split,
+  `autoRenew` — over-built for v1 (see [`stake.md`](stake.md)).
+- Per-ID vault clones, per-user positions — one shared helper is simpler and cheaper.
+- rETH/Aave as stake backends (exit liquidity / no shares view); GHO borrowing.
+- Packed `isPrimary` bit, immutable stake vault — measured net-negative (see [`gas.md`](gas.md)).
+
+### Open
+- Premium compensation to the lapsed owner (deferred; `claim` already returns leftover stake).
+- `autoRenew` (dropped for v1; revisit only if self-paying names must survive without callers).
+- Batched register reveals (~21k intrinsic per extra name; needs security review).
+- Registrar extraction (Option 2) if pricing must iterate within a release cycle.
+- R4–R8 research data (Lido risk series, Aave parking, rETH exits, migration rehearsal).
+
+## 5. Reading order
+
+`AGENTS.md` (invariants) → `specs/README.md` (module index) → per-module specs →
+[`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) + [`stake-research.md`](stake-research.md)
+(stake design & backlog) → `tasks.md` (state).

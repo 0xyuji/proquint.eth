@@ -4,7 +4,7 @@
 interface in §2 are live; core hooks are opt-in behind `Config.stakeVault` (zero = off). Supersedes the earlier v4
 yield-deposit/stake-scope drafts (deleted). Extraction costs and the research/test backlog live in
 [`stake-research.md`](stake-research.md); core gas opportunities in
-[`gas-golfing.md`](gas-golfing.md).
+[`gas.md`](gas.md).
 
 **One-line design:** registration and renewal pricing stay exactly as today; *optionally*, value
 above the required price is kept as an ID-bound stETH stake. The stake is the ID's

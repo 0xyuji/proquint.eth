@@ -14,16 +14,21 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
 | [`stake.md`](stake.md) | Optional prepaid stake module (implemented, opt-in) | `src/stake/**` |
-| [`stake-research.md`](stake-research.md) | *Proposal:* Registrar extraction cost + research/test backlog | — |
-| [`gas-golfing.md`](gas-golfing.md) | Core gas golfing & simplification (Tiers 1–3 applied) | `src/**` |
-| [`gas-architecture.md`](gas-architecture.md) | Core vs add-on gas map, measured costs, rethink proposals | `src/**` |
+| [`stake-research.md`](stake-research.md) | Stake/registrar research backlog & extraction cost | — |
+| [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
+| [`design.md`](design.md) | Whole-design map and simplification decision log | — |
 
 ## System overview
 
 One deployment: `Proquint is Registry, Registrar, ERC721`, all on the shared `Config` core.
 `Config` holds every constant, error, event, and state mapping, plus the shared ERC-173 owner, so
-the three components read and write the same storage and there are **no cross-contract calls** and
-**no virtuals/overrides** — each function is defined exactly once.
+the three components read and write the same storage and there are **no cross-contract calls**
+between core components and **no virtuals/overrides** — each function is defined exactly once.
+The one optional external call is the stake helper (`Config.stakeVault`, zero = off).
+
+Full design map and decision log: [`design.md`](design.md).
+
+## Architecture
 
 ```
                     ┌──────────────────────── Proquint (deployed) ────────────────────────┐
@@ -38,6 +43,7 @@ the three components read and write the same storage and there are **no cross-co
 
   UniversalResolver (separate)  ← resolver pointer per token / defaultResolver
   BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
+  StakeVault (optional, src/stake) ← Config.stakeVault hooks
 ```
 
 ### Global invariants
@@ -46,8 +52,8 @@ the three components read and write the same storage and there are **no cross-co
 2. A token is its owner's **primary** iff `_account[owner].primary == tokenId`; a primary is transfer-locked.
 3. A name is **available** iff `expiry(bytes4) == 0` (never registered, burned, or at/past
    `expiry + PREMIUM_END`).
-4. `_idsByNode[namehash4(ID)] == tokenId` is deterministic and never deleted; reads validate
-   against `_token[].owner`/`_token[].expiry`.
+4. `_idsByNode[namehash4(ID)] == tokenId` is deterministic, written only on fresh mints, and never
+   deleted; reads validate against `_token[].owner`/`_token[].expiry`.
 5. `NULL_ID` (`0x00000000`) and `CONTROL_ID` (`0xffffffff`) are max-expiry tombstones: never
    tokens, never registerable.
 6. A mint to a non-self recipient — `registerReserve` or `registerPremium` — requires that
