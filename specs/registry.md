@@ -112,6 +112,6 @@ not an ENS deployment and does not call the ENS registry; adapters convert the f
 
 ## Integration
 
-- `UniversalResolver` consumes the `IRegistry` shape (`ownerOfNode`, `isApprovedForAll`) from `NodeIndex`.
+- `UniversalResolver` consumes the abstract `INodeSource` (`ownerOfNode`, `isApprovedForAll`), implemented by `NodeIndex`.
 - `BridgeManager` calls `ownerOfId` for bridge authorization.
 - `Registrar` reads/writes `_account[].primary`, `_resolverOf`, `defaultResolver` directly (no node index).

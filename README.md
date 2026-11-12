@@ -25,7 +25,7 @@ permissionless entry points.
 **Supporting contracts:**
 - `utils/LibProquint.sol` — encode/decode/normalize/namehash (pure assembly, gas-optimized)
 - `NodeIndex.sol` — optional node adapter: `index`/`indexBatch` cache `namehash4(id) -> id`; `ownerOfNode`/`resolverOfNode`/`isApprovedForAll` pass through to the core; `getNode` is pure
-- `IProquint.sol` — the full external interface for the deployment; `IRegistry.sol` — the minimal `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver (implemented by `NodeIndex`)
+- `IProquint.sol` — the full external interface for the deployment; `INodeSource.sol` — the abstract `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver (implemented by `NodeIndex`; no ENS dependency)
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
 - `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
 
