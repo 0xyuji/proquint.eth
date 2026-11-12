@@ -65,6 +65,15 @@ All 240 tests green; specs/AGENTS updated to the packed layout.
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250–300 gas, wire-format churn).
 
+## Readability refactors (behaviour-preserving)
+
+Single-purpose branch helpers were extracted without reintroducing shared lifecycle helpers
+(still forbidden by `AGENTS.md`): `_stakeRebate` / `_premiumFor` / `_clearPrimaryFor` /
+`_clearDeadPrimary` (Registrar), `_transferFee` (ERC721), `_sharesToWithdraw` / `_quoteDraw`
+(StakeVault), `_requireVaultRotatable` (Registry). Full suite green (263). Gas medians after the
+expanded suite are not directly comparable to the earlier snapshot (the stake tests changed the
+call mix); no per-op regression was introduced by the splits.
+
 ## Stake-hook gas shape (for when the module lands)
 
 - One `address stakeVault`, zero = off; no separate bool.
