@@ -3,7 +3,6 @@ pragma solidity ^0.8.30;
 
 import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
-import {IStakeVault} from "./stake/IStakeVault.sol";
 
 /**
  * @title Registry
@@ -59,18 +58,6 @@ abstract contract Registry is Config {
         defaultResolver = newResolver;
     }
 
-    /// @notice Enable or disable the optional stake module (`address(0)` disables every hook).
-    /// @dev A new vault must be bound to this deployment; the old vault must have no open
-    ///      positions, so rotation can never strand stake that a later owner could claim.
-    // `address(0)` is the intentional "disabled" sentinel.
-    // forge-lint: disable-next-line(missing-zero-check)
-    function setStakeVault(address newVault) external onlyOwner {
-        address old = stakeVault;
-        if (old != address(0)) require(IStakeVault(old).totalSharesHeld() == 0, StakeOutstanding());
-        if (newVault != address(0)) require(IStakeVault(newVault).proquint() == address(this), InvalidStakeVault());
-        emit StakeVaultSet(old, newVault);
-        stakeVault = newVault;
-    }
 
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
     ///         the same expiry gate as `ownerOfId`/`ownerOfNode`, so a stale owner can't repoint

@@ -18,8 +18,6 @@ abstract contract Config {
     error Expired();
     error NotOwner();
     error PrimaryLocked();
-    error StakeOutstanding();
-    error InvalidStakeVault();
     error HasPrimary();
     error TooManyIds();
     // ERC-721
@@ -52,7 +50,6 @@ abstract contract Config {
     event Committed(bytes32 indexed commitment, address indexed committer);
     event Renewed(bytes4 indexed id, uint64 newExpiry);
     event ReserveAcceptanceSet(address indexed account, bool accepted);
-    event StakeVaultSet(address indexed previousVault, address indexed newVault);
 
     // ============ Reserved IDs ============
     /// @dev Unowned max-expiry tombstones; never tokens, never registerable.
@@ -119,8 +116,6 @@ abstract contract Config {
     uint32 internal _totalSupply;
     address internal _owner;
     address public defaultResolver;
-    /// @dev Optional stake module (`IStakeVault`); zero disables the hooks entirely.
-    address public stakeVault;
     mapping(bytes32 node => uint256 tokenId) internal _idsByNode;
     // Registrar
     mapping(bytes32 commitment => uint256 committedAt) public commitments;

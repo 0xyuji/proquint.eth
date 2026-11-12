@@ -3,7 +3,6 @@ pragma solidity ^0.8.30;
 
 import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
-import {IStakeVault} from "./stake/IStakeVault.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /**
@@ -96,10 +95,6 @@ abstract contract Registrar is Config {
             }
             _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         } else {
-            address vault = stakeVault;
-            if (vault != address(0)) {
-                try IStakeVault(vault).claim(ID) {} catch {}
-            }
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
                 _account[prev_].primary = 0;
@@ -165,10 +160,6 @@ abstract contract Registrar is Config {
             }
             _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         } else {
-            address vault = stakeVault;
-            if (vault != address(0)) {
-                try IStakeVault(vault).claim(ID) {} catch {}
-            }
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
                 _account[prev_].primary = 0;
@@ -247,10 +238,6 @@ abstract contract Registrar is Config {
         require(p == 0, HasPrimary());
 
         // Reclaim (unconditional on this path).
-        address vault = stakeVault;
-        if (vault != address(0)) {
-            try IStakeVault(vault).claim(ID) {} catch {}
-        }
         delete _approvals[tokenId];
         if (_account[prev_].primary == tokenId) {
             _account[prev_].primary = 0;
@@ -306,23 +293,12 @@ abstract contract Registrar is Config {
         uint256 remaining = exp > block.timestamp ? exp - block.timestamp : 0;
         uint256 price = renewPriceWei(yrs, remaining, LibProquint.isTwin(ID));
 
-        // Optional stake: only the record owner may draw; permissionless renewers pay ETH.
-        // The helper is external and fully contained — it can never block renewal.
-        uint256 rebate;
-        if (_token[tokenId].owner == msg.sender) {
-            address vault = stakeVault;
-            if (vault != address(0)) {
-                try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
-                    rebate = paid > price ? price : paid;
-                } catch {}
-            }
-        }
-        require(msg.value + rebate >= price, InsufficientPayment());
+        require(msg.value >= price, InsufficientPayment());
         // forge-lint: disable-next-line(unsafe-typecast)
         newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].expiry = newExpiry;
 
-        _refundExcess(msg.value + rebate, price);
+        _refundExcess(msg.value, price);
         emit Renewed(ID, newExpiry);
     }
 
@@ -339,11 +315,7 @@ abstract contract Registrar is Config {
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
 
-        // Burn inline: release any stake first, then clear the record.
-        address vault = stakeVault;
-        if (vault != address(0)) {
-            try IStakeVault(vault).claim(ID) {} catch {}
-        }
+        // Burn inline: clear the record.
         delete _approvals[tokenId];
         _token[tokenId].expiry = 0;
         unchecked {
@@ -368,10 +340,6 @@ abstract contract Registrar is Config {
         require(_account[owner_].primary != tokenId, PrimaryLocked());
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, Expired());
 
-        address vault = stakeVault;
-        if (vault != address(0)) {
-            try IStakeVault(vault).claim(ID) {} catch {}
-        }
         delete _approvals[tokenId];
         _token[tokenId].expiry = 0;
         unchecked {
@@ -401,7 +369,7 @@ abstract contract Registrar is Config {
     }
 
     /// @dev Exponential rent: `(2^yrs - 1) * PRICE_PER_YEAR`, x5 for twins.
-    function priceWei(uint8 yrs, bool isTwin) internal pure returns (uint256 weiAmount) {
+    function priceWei(uint8 yrs, bool isTwin) public pure returns (uint256 weiAmount) {
         require(yrs > 0 && yrs <= MAX_YEARS, InvalidYears());
         unchecked {
             weiAmount = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;

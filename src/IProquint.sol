@@ -120,6 +120,9 @@ interface IProquint {
     function setDefaultResolver(address newResolver) external;
 
     // ============ Quotes ============
+    /// @notice Registration quote for `yrs` years (×5 for twins).
+    function priceWei(uint8 yrs, bool isTwin) external pure returns (uint256);
+
     /// @notice Marginal renew quote for `yrs` more years with `remaining` seconds on the clock.
     function renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) external pure returns (uint256);
     function tokenURIGenerator() external view returns (address);
