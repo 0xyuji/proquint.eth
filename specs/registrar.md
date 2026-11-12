@@ -43,12 +43,16 @@ submit the reveal for that recipient.
 
 ## Registration paths
 
-Shared structure: decode → compute price → require payment → consume commitment → **availability
-gate** (`now >= _expiryOf[tokenId] + PREMIUM_END`, `NameNotAvailable`) → reclaim a lapsed record in
-place → write `_expiryOf`/`_ownerOf`/`_resolverOf`/`_idsByNode` once each → refund excess.
+Shared structure: decode → compute price → require payment → **availability gate**
+(`now >= _expiryOf[tokenId] + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
+lapsed record in place → write `_expiryOf`/`_ownerOf`/`_resolverOf`/`_idsByNode` once each →
+refund excess. The gate precedes the commitment consumption, so a doomed reveal (too early, or on
+a name that is still taken) reverts without burning the commitment.
 The commitment recipient is `msg.sender` for `register` and `to` for `registerReserve` /
 `registerPremium`, so a commitment made for one recipient cannot be revealed to another.
-`registerPremium` skips the gate and the `_idsByNode` write (see below).
+`registerPremium` has no free-slot gate — its premium-window check (`NameNotAvailable` +
+`NotInPremiumPeriod`) plays the same role, also before the commitment is consumed — and skips the
+`_idsByNode` write (see below).
 
 | Path | Extra behaviour |
 | --- | --- |

@@ -59,9 +59,13 @@ abstract contract Registrar is Config {
         (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
         uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
         require(msg.value >= price, InsufficientPayment());
-        _consumeCommitment(ID, secret, msg.sender);
 
         uint256 tokenId = uint256(uint32(ID));
+        // Availability is checked before the commitment is consumed, so revealing too early on
+        // an unavailable name reverts without burning the commitment.
+        require(block.timestamp >= uint256(_expiryOf[tokenId]) + PREMIUM_END, NameNotAvailable());
+        _consumeCommitment(ID, secret, msg.sender);
+
         // The caller's primary must be free: a pointer to a fully-lapsed name clears itself,
         // anything else is a conflict. `_expiryOf[0]` is the tombstone max, so an empty pointer
         // fails the dead check and falls through to the require.
@@ -70,9 +74,6 @@ abstract contract Registrar is Config {
         }
         require(_primary[msg.sender] == 0, HasPrimary());
 
-        // `prev` is 0 on a fresh/burned slot, so the gate passes anywhere past 1971; a `max`
-        // tombstone fails it forever.
-        require(block.timestamp >= uint256(_expiryOf[tokenId]) + PREMIUM_END, NameNotAvailable());
         address prev_ = _ownerOf[tokenId];
         if (prev_ != address(0)) {
             delete _approvals[tokenId];
@@ -117,10 +118,13 @@ abstract contract Registrar is Config {
         (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
         uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
         require(msg.value >= price, InsufficientPayment());
-        _consumeCommitment(ID, secret, to);
 
+        // Availability is checked before the commitment is consumed, so revealing too early on
+        // an unavailable name reverts without burning the commitment.
         uint256 tokenId = uint256(uint32(ID));
         require(block.timestamp >= uint256(_expiryOf[tokenId]) + PREMIUM_END, NameNotAvailable());
+        _consumeCommitment(ID, secret, to);
+
         address prev_ = _ownerOf[tokenId];
         if (prev_ != address(0)) {
             delete _approvals[tokenId];

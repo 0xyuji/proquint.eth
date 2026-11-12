@@ -27,6 +27,7 @@ contract L2Bridge {
 
     event MessengerUpdated(address indexed previousMessenger, address indexed newMessenger);
     event L1SenderUpdated(address indexed previousSender, address indexed newSender);
+    event L1ChainIdUpdated(uint256 indexed previousChainId, uint256 indexed newChainId);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
     event MessageApplied(uint8 indexed op, bytes4 indexed id, address to);
 
@@ -67,6 +68,7 @@ contract L2Bridge {
     }
 
     function setL1ChainId(uint256 newChainId) external onlyOwner {
+        emit L1ChainIdUpdated(l1ChainId, newChainId);
         l1ChainId = newChainId;
     }
 

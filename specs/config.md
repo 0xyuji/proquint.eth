@@ -25,8 +25,10 @@ they operate on the same storage — no value is read twice and there are no cro
 | `PRICE_PER_YEAR` | `0.000365 ether` | 1 szabo/day base rent |
 | `TWIN_MULTIPLIER` | `5` | price multiplier for palindrome IDs |
 
-All constants are `public`, so off-chain callers read the source of truth directly instead of
-mirroring values (the dapp's `CONSTANTS` mirror is verified against these getters).
+All constants are `public` except `NULL_ID`/`CONTROL_ID`, which are `internal` (they are
+structural and never part of the external surface), so off-chain callers read the source of
+truth directly instead of mirroring values (the dapp's `CONSTANTS` mirror is verified against
+these getters).
 
 ## State
 

@@ -16,7 +16,6 @@ Role masks (128-bit allowed-char lookups, asserted against
 
 - `CONSONANT_MASK` = `0x045d7dd4000000000000000000000000`
 - `VOWEL_MASK` = `0x00208202000000000000000000000000`
-- `ALPHABET_MASK` = `CONSONANT_MASK | VOWEL_MASK | (1 << 0x2d)`
 
 ### API
 
@@ -26,7 +25,7 @@ Role masks (128-bit allowed-char lookups, asserted against
 | `encode(bytes4) → bytes11` | normalize (smaller half first) then encode `quint-quint` |
 | `decode1(bytes5) → bytes2` | validate + decode a quint |
 | `decode(bytes11) → bytes4` | validate + decode a label, normalizing halves |
-| `isTwin(bytes4) → bool` | halves equal (byte-reversed) |
+| `isTwin(bytes4) → bool` | halves equal in the same byte order (`id[0:2] == id[2:4]`) |
 | `normalize(bytes4) → bytes4` | smaller 2-byte half first (canonical form) |
 | `hashID(bytes4) → (bytes11, bytes32)` | encode + ENS-style namehash |
 | `namehash4(bytes4) → bytes32` | encode (normalized) + `keccak256(0x00…00 ‖ keccak256(label))` |

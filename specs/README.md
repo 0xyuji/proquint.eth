@@ -13,6 +13,8 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`resolver.md`](resolver.md) | Metadata records | `src/Resolver.sol` |
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
+| [`stake.md`](stake.md) | *Proposal:* optional prepaid stake module — design, scope, research | — |
+| [`stake-research.md`](stake-research.md) | *Proposal:* Registrar extraction cost + research/test backlog | — |
 
 ## System overview
 
@@ -55,7 +57,7 @@ the three components read and write the same storage and there are **no cross-co
 ```
 ACTIVE   now < expiry
 GRACE    expiry <= now < expiry + 300d          owner may renew; stored records still read
-PREMIUM  expiry + 300d <= now < expiry + 365d   anyone may re-register with decaying surcharge
+PREMIUM  expiry + 300d < now < expiry + 365d   anyone may re-register with decaying surcharge
 FREE     now >= expiry + 365d                    available; expiry() reads 0
 ```
 

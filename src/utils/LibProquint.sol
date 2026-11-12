@@ -204,7 +204,7 @@ library LibProquint {
     /**
      * @notice Check if a proquint ID is a twin (palindrome: both halves are identical).
      * @param id Raw 4-byte proquint ID.
-     * @return out True if `id[0:2] == id[2:4]` (byte-reversed).
+     * @return out True if `id[0:2] == id[2:4]`.
      */
     function isTwin(bytes4 id) internal pure returns (bool out) {
         assembly ("memory-safe") {

@@ -66,7 +66,9 @@ responsible for delivering to `L2Bridge.onBridgeMessage`.
   `srcChainId == l1ChainId`, and `srcSender == l1Sender`.
 - `_apply(payload)` — decode, require `op == OP_SET_OWNER` (`BadOp`), call
   `L2Registry.setOwner(id, to)`, emit `MessageApplied`.
-- Owner admin: `setMessenger`, `setL1Sender`, `setL1ChainId`, `setRegistry`, `transferOwnership`.
+- Owner admin: `setMessenger`, `setL1Sender`, `setL1ChainId`, `transferOwnership` each emit an
+  update event (`MessengerUpdated`/`L1SenderUpdated`/`L1ChainIdUpdated`/`OwnershipTransferred`);
+  `setRegistry` emits no event.
 
 ## `L2Registry`
 

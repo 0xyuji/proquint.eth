@@ -116,6 +116,28 @@ per-module specs in `specs/`.
 - **Renewal pricing** — resolved: keep the floor as a yearly-renewal activity discount.
 - **Resolver liveness** — resolved: keep serving reads through grace; writes stay blocked.
 - **Resolver records / API naming / payout policy** — still open (see P2).
+- **Stake module (optional prepaid renewal)** — design: [`specs/stake.md`](specs/stake.md)
+  (replaces the earlier yield-deposit v4 + scope docs; merged and simplified). Settled:
+  pricing unchanged (exponential upfront, ~365 szabo/yr marginal); **optional** stake = value
+  above `price` (opt-in, never silent), one `shares[id]` slot of stETH in a standard
+  `IStakeVault` helper; Registrar stays a thin replaceable router (core immutable) and calls only
+  that interface; stake = rep/weight, renewal draws from it when it covers the price, caller pays
+  any shortfall; withdraw anything (owner's money, no floor); remaining stake belongs to the last
+  owner via permissionless `claim(id)` (covers the `cleanReserve` burn-without-reclaim case that
+  v4 missed); `stakeVault == 0` = feature off, byte-identical behavior. Dropped as over-built:
+  fee/stake split, basis/yield accounting, `MIN_STAKE` floor, harvest cap, clones/factory
+  (Design M: one shared helper), premium split (v1), rETH/Aave backends (interface reserved;
+  Aave only as optional treasury parking). Still open: separate `stake(id)` vs opt-in flag,
+  minimum top-up (recommended none), treasury destination, dapp stake/weight views.
+  **Extraction cost + research/test backlog:** [`specs/stake-research.md`](specs/stake-research.md).
+  Measured coupling: Registrar references 10 shared `Config` state vars 75× (Registry 43×,
+  ERC721 14×). Recommendation for v0.1 alpha: **stay monolithic** (Option 1 — zero engineering,
+  reprice by redeploy + batched record-copy migration, ~20–25k gas/name); Option 2 (delegatecall
+  facet) only if pricing iterates within a release cycle (~1–2 days + 40–60 tests + audit delta,
+  +3–5% register gas, frozen storage layout); Option 3 (clean split with privileged mutators)
+  costs ~1–2 weeks and +30–70k gas/register — avoid unless Registrar is a product boundary.
+  Backlog: R1–R8 data questions (stETH behavior, gas deltas, yield stability, Lido/rETH/Aave risk,
+  migration rehearsal, dapp indexing) and the unit/invariant/fork/gas test scope.
 
 ---
 
