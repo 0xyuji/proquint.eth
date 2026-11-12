@@ -150,7 +150,7 @@ per-module specs in `specs/`.
   (`test_register` 240,191 → 218,066, −22.1k); resolver batch cache; L2 index skip. Rejected
   after measurement: packed `isPrimary` bit (net-negative for the clear-primary flow) and an
   immutable stake vault. `forge test --gas-report` medians are unreliable across mixed suites
-  (reverts/不同 defaults) — use controlled per-test A/B; see `gas-golfing.md`.
+  (reverts, differing defaults) — use controlled per-test A/B; see `gas-golfing.md`.
   **Stake module implemented:** `src/stake/StakeVault.sol` (shared stETH, per-ID shares,
   `entitledOf`/`claim`, `payRenewal`, `deposit`/`depositShares`/`withdraw`) + frozen interface
   `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all
