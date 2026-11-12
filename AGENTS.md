@@ -3,9 +3,10 @@
 ## Commands
 
 - Build: `forge build`
-- Test: `forge test` (all suites must pass; 229 tests)
+- Test: `forge test` (all suites must pass; 229 unit tests, plus 9 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`)
 - Gas: `forge test --gas-report`
 - Deploy (local): `./script/anvil.sh` (anvil + `forge script script/Deploy.s.sol`)
+- Fork pair (manual): `./script/anvil-forks.sh` (L1 :8545, L2 :9545 from `.env`)
 
 ## Layout
 

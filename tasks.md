@@ -101,7 +101,7 @@ per-module specs in `specs/`.
 - [ ] **Payout policy** — document who receives revenue, delayed vs immediate, and rejected-ETH behavior (events for both).
 - [x] **Fuzzing (partial)** — fuzz coverage for pricing (`priceWei` formula + monotonicity, `renewPriceWei` path-independence at year boundaries) and the lifecycle (`phase`/`owner`/`available` cross-check under a fuzzed warp).
 - [ ] **Fuzzing (remaining)** — full state-machine invariants and fee/premium boundary fuzz.
-- [ ] **Bridge fork test** — exercise the real transport end-to-end (adapter auth + `onL1Message` framing) against a fork; the unit tests now cover both directly.
+- [x] **Bridge fork test** — `test/fork/BridgeFork.t.sol` (skipped without `L1_RPC_URL`/`L2_RPC_URL`): real `L1CrossDomainMessenger` send + `SentMessage` framing, canonical L2 messenger predeploy auth, and the exact relayed frame applied end-to-end.
 
 ### P3 — review-pass follow-ups
 - [x] **`registerPremium` commented-out write** — the dead `//_idsByNode[...]` line is replaced with a comment explaining the write is omitted (`_idsByNode` is deterministic and already set by the prior registration).
