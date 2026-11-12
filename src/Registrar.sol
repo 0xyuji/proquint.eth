@@ -409,14 +409,15 @@ abstract contract Registrar is Config {
         }
     }
 
-    /// @dev Marginal renew price: pay only for the year boundaries the extension newly crosses,
-    ///      `(2^total - 2^floored) * PRICE_PER_YEAR`. The cap is checked on raw seconds —
-    ///      `remaining + yrs` may not exceed `MAX_YEARS`.
-    ///      Flooring `remaining` is deliberate: renewing in yearly increments is treated as proof
-    ///      of activity and charged only the marginal `~PRICE_PER_YEAR` per year, so an N-year name
-    ///      kept alive by yearly renewals costs `~N * PRICE_PER_YEAR` instead of the upfront
-    ///      `(2^N - 1) * PRICE_PER_YEAR`. Long-term prepayment is intentionally *not* discounted.
-    function renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) internal pure returns (uint256 weiAmount) {
+    /// @notice Quote the marginal renew price: only the year boundaries the extension newly
+    ///         crosses, `(2^total - 2^floored) * PRICE_PER_YEAR`. The cap is checked on raw
+    ///         seconds — `remaining + yrs` may not exceed `MAX_YEARS`.
+    /// @dev Exposed as a public quote so clients (and the pricing fuzz tests) do not need to
+    ///      simulate `renew`. Flooring `remaining` is deliberate: renewing in yearly increments is
+    ///      treated as proof of activity and charged only the marginal `~PRICE_PER_YEAR` per year,
+    ///      so an N-year name kept alive by yearly renewals costs `~N * PRICE_PER_YEAR` instead of
+    ///      the upfront `(2^N - 1) * PRICE_PER_YEAR`. Long-term prepayment is *not* discounted.
+    function renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) public pure returns (uint256 weiAmount) {
         require(
             yrs > 0 && remaining + uint256(yrs) * REGISTRATION_PERIOD <= uint256(MAX_YEARS) * REGISTRATION_PERIOD,
             InvalidYears()

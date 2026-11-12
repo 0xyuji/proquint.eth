@@ -118,6 +118,10 @@ interface IProquint {
     // ============ Admin ============
     function defaultResolver() external view returns (address);
     function setDefaultResolver(address newResolver) external;
+
+    // ============ Quotes ============
+    /// @notice Marginal renew quote for `yrs` more years with `remaining` seconds on the clock.
+    function renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) external pure returns (uint256);
     function tokenURIGenerator() external view returns (address);
     function setTokenURI(address newGenerator) external;
 }
