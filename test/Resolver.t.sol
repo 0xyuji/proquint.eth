@@ -114,7 +114,7 @@ contract UniversalResolverTest is CoreFixture {
     }
 
     function test_setDelegate() public {
-        address dummyDelegate = makeAddr("delegate");
+        address dummyDelegate = address(new MockDelegateResolver());
         vm.prank(alice);
         resolver.setDelegate(node, dummyDelegate);
 
@@ -126,10 +126,16 @@ contract UniversalResolverTest is CoreFixture {
     }
 
     function test_setDelegate_revert_unauthorized() public {
-        address dummyDelegate = makeAddr("delegate");
+        address dummyDelegate = address(new MockDelegateResolver());
         vm.prank(bob);
         vm.expectRevert(UniversalResolver.Unauthorized.selector);
         resolver.setDelegate(node, dummyDelegate);
+    }
+
+    function test_setDelegate_revert_eoa() public {
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.InvalidDelegate.selector);
+        resolver.setDelegate(node, makeAddr("eoa"));
     }
 
     function test_setDelegate_revert_self() public {

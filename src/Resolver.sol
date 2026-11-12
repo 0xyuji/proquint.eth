@@ -61,8 +61,10 @@ contract UniversalResolver {
     }
 
     function setDelegate(bytes32 node, address delegate) external {
-        // A self-delegate would recurse through `_delegateResolve` on every read and burn all gas.
+        // A self-delegate would recurse through `_delegateResolve` on every read and burn all gas;
+        // an EOA would shadow local records with empty answers.
         require(delegate != address(this), InvalidDelegate());
+        require(delegate == address(0) || delegate.code.length != 0, InvalidDelegate());
         address o = _nodeOwner(node);
         require(msg.sender == o || msg.sender == _contractOwner(o), Unauthorized());
         delegateSetBy[node] = o;
