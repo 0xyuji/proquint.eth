@@ -389,4 +389,26 @@ contract RegistrationTest is ProquintBaseTest {
         registry.setAcceptsReserves(false);
         assertFalse(registry.acceptsReserves(bob));
     }
+
+    function test_register_hasPrimary_doesNotConsumeCommitment() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID2 = LibProquint.normalize(bytes4(0x00030004));
+        bytes27 secret2 = bytes27(uint216(99));
+        bytes32 input2 = _makeInput(1, ID2, secret2);
+        bytes32 commitment2 = registrar.makeCommitment(ID2, secret2, alice);
+        vm.prank(alice);
+        registrar.commit{value: COMMIT_FEE}(commitment2);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+
+        vm.prank(alice);
+        vm.expectRevert(Config.HasPrimary.selector);
+        registrar.register{value: 1 ether}(input2);
+
+        // The commitment survives the doomed reveal: clearing the primary lets it succeed.
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registrar.register{value: 1 ether}(input2);
+        assertEq(registry.ownerOfId(ID2), alice);
+    }
 }
