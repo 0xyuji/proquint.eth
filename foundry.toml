@@ -18,5 +18,4 @@ depth = 40
 # Test-only fast compiler: Solar (not used for production builds).
 # Usage: FOUNDRY_PROFILE=solar forge test
 [profile.solar]
-inherits = "default"
 solc = "solar"

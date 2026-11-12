@@ -132,7 +132,7 @@ contract ReputationStakeTest is CoreFixture {
         assertGt(registry.expiry(tokenId), exp);
     }
 
-    function test_keeprCannotChooseMultiYear() public {
+    function test_keeperCannotChooseMultiYear() public {
         _registerPrimary(alice, TEST_ID, TEST_SECRET);
         vm.prank(alice);
         stake.deposit{value: 1 ether}(TEST_ID);
