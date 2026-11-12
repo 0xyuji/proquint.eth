@@ -25,13 +25,13 @@ git stash pop -q
 | Lazy default resolver: fresh mints skip `_resolverOf`; `_resolve` falls back to `defaultResolver` on `0` (raw `resolver(uint256)` still reads stored) | `test_register` **240,191 → 218,066 (−22,125)** |
 | Commitment digest reuse (`_commitmentOf`, no re-normalize) | −132 / register |
 | Cross-check pass: `available` direct gate; `StakeVault.withdraw` early-exit on empty | −205; doomed txs skip the Lido call |
-| Resolver: `_route`, `_tryDelegateRead`, `_store`/`_erase`; L2 `_idsByNode` skip; renew ownership-first | L2 repeat updates −2.9k; outsider renewals skip the vault SLOAD |
+| Resolver store/erase/route inlined; L2 `_idsByNode` skip; renew ownership-first | L2 repeat updates −2.9k; outsider renewals skip the vault SLOAD |
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route, stake deposit/withdraw/draw | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; stake deposit −92; resolver ~±0 |
 
 Test coverage: `forge test` = 271 tests, incl. `StakeInvariant.t.sol` (64 runs × ~2.5k calls).
 
-Post-pass medians (scoped): `register` 115,430 · `commit` 47,080 · `renew` ~30.7k ·
-`transferFrom` ~34.3k · `available` 2,863 · `ownerOfId` 3,401.
+Post-pass medians (scoped): `register` **113,156** · `commit` 47,080 · `renew` ~30.7k per-call
+(30,713 in the renew test) · `transferFrom` ~34.3k per-call · `available` 2,845 · `ownerOfId` 3,411.
 
 ## 3. Core vs add-on map
 
@@ -61,11 +61,13 @@ stake `deposit` ~172.7k (Lido `submit` dominates) · `payRenewal` ~71.5k · `cla
   `StakeVault._entitled` (entitlement rule must not diverge). `renewPriceWei` is a **public quote**
   (clients/fuzz tests call it; it is not a hidden one-off helper).
 - `withdraw()` via `safeTransferAllETH(msg.sender)`; `unchecked` refund subtraction.
+- `renewPriceWei` exposed as a public quote (no hidden one-off internal).
 
 **Rejected (measured net-negative)**
 - Packed `Token.isPrimary` bit: transfer −2.0k but `clearPrimary` +5.3k, `setPrimary` +~4k.
 - Immutable `stakeVault` (saves ~2.1k/renew when disabled): incompatible with opt-in deployment
-  and rotation. Mitigation: `_stakeRebate` checks ownership first, so outsider renewals skip the SLOAD.
+  and rotation. Mitigation: `renew` checks ownership before reading the vault, so outsider renewals
+  skip the SLOAD.
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250 gas, wire churn).
 

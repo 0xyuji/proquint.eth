@@ -48,8 +48,9 @@ restores baseline behavior. Dapp is thin and addresses are operator-configured.
 ### Adopted
 - One immutable deployment; **hot paths fully inline** (register/burn/renew/transfer). Shared
   internal helpers are limited to context-free primitives (`_commitmentOf`, `_decodeInput`,
-  `priceWei`/`renewPriceWei`, `_refundExcess`, `StakeVault._entitled`). Measured: shared tails
-  cost ~2.2–2.4k gas per register/transfer/renew/burn vs inlining.
+  `priceWei`, `_refundExcess`, `StakeVault._entitled`); `renewPriceWei` is a public quote, not a
+  hidden one-off. Measured: shared tails cost ~2.2–2.4k gas per register/transfer/renew/burn vs
+  inlining.
 - Packed storage slots; lazy default resolver; `_idsByNode` fresh-only; `_resolverOf` survives burns.
 - Renewals marginal (yearly renewals cost ~365 szabo/yr); premium half-open window; permissionless
   renewal; receiver-side transfer fee.

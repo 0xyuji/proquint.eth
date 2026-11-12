@@ -34,11 +34,11 @@ behalf. Minting to yourself never needs consent.
 | Function | Behaviour |
 | --- | --- |
 | `setDefaultResolver(address)` | `onlyOwner`; non-zero; emit `DefaultResolverUpdated` |
-| `setResolverForId(bytes4 id, address)` | normalize → `_setResolver(tokenId, resolver)` |
-| `setResolverForNode(bytes32 node, address)` | `_idsByNode[node]` → `_setResolver` |
+| `setResolverForId(bytes4 id, address)` | normalize → require owner + live → write `_resolverOf` |
+| `setResolverForNode(bytes32 node, address)` | `_idsByNode[node]` → same inline gate |
 
-`_setResolver(tokenId, newResolver)` requires `_token[tokenId].owner == msg.sender` (`Unauthorized`)
-**and** `_token[tokenId].expiry > now` (`Expired`) — a stale owner cannot repoint resolution during
+Both setters inline the gate: `_token[tokenId].owner == msg.sender` (`Unauthorized`) **and**
+`_token[tokenId].expiry > now` (`Expired`) — a stale owner cannot repoint resolution during
 grace/premium. The resolver pointer defaults to `defaultResolver` (registration leaves it unset); `0` on a
 burned token.
 
@@ -81,8 +81,6 @@ working through grace; writes are blocked). This asymmetry is a documented read-
 see `tasks.md`.
 
 ## Internal
-
-- `_setResolver(tokenId, newResolver)` — owner + liveness gate.
 
 ## Integration
 

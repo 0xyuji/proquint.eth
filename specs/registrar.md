@@ -11,7 +11,7 @@ tstore guard on `commit`/`register*` stops a bundled tx from skipping the commit
 | --- | --- |
 | `makeCommitment(bytes4 id, bytes27 secret, address recipient) → bytes32` `view` | `keccak256(abi.encodePacked(normalize(id), secret, recipient, address(this), block.chainid))` — the contract and chain bind the digest to this deployment |
 | `commit(bytes32 commitment)` `payable noBatching` | `msg.value >= COMMIT_FEE` (`InsufficientCommitFee`); require the slot is free or its prior commit is older than `MAX_COMMITMENT_AGE` (`CommitmentExists`); store `commitments[commitment] = now`; refund excess; emit `Committed` |
-| `_consumeCommitment(id, secret, recipient)` | require `now <= committedAt + MAX_COMMITMENT_AGE` (`CommitmentTooOld`) and `now >= committedAt + MIN_COMMITMENT_AGE` (`CommitmentTooNew`); delete the commitment |
+| Reveal check (inline in each `register*`) | recompute the digest, require `now <= committedAt + MAX_COMMITMENT_AGE` (`CommitmentTooOld`) and `now >= committedAt + MIN_COMMITMENT_AGE` (`CommitmentTooNew`); delete the commitment |
 
 Reveal window: **25 seconds – 25 minutes**. The commit fee is non-refundable and accrues to
 `withdraw()`. Because the digest binds `address(this)` and `block.chainid`, a commitment made for
@@ -104,15 +104,17 @@ holder acting.
 
 `withdraw()` `onlyOwner` — sends the full balance to `_owner`.
 
-## Internal
+## Internal / quote surface
 
-- `_decodeInput(bytes32)` → `(yrs, ID, secret)`.
-- `_consumeCommitment(id, secret, recipient)`.
-- `priceWei(yrs, isTwin)`, `renewPriceWei(yrs, remaining, isTwin)`.
+- `_decodeInput(bytes32)` → `(yrs, ID, secret)` — shared by the three register paths.
+- `priceWei(yrs, isTwin)` — shared by the three register paths.
+- `renewPriceWei(yrs, remaining, isTwin)` — **public quote** (clients/fuzz tests call it directly; the
+  hidden one-off internal was removed).
 - `_refundExcess(paid, required)` — refunds `paid − required` to `msg.sender` via `SafeTransferLib`.
+- `_commitmentOf(ID, secret, recipient)` — the single source of the domain-separated digest.
 
 ## Integration
 
-- `ERC721.transferFrom` / `Registry.setPrimary` / `Registry._setResolver` operate on the same state.
+- `ERC721.transferFrom` / `Registry.setPrimary` / `Registry.setResolverForId/Node` operate on the same state.
 - `BridgeManager` reads `ownerOfId` for authorization.
 - Deploy wiring: `Proquint` is the only deployment; there is no `setRegistrar`.

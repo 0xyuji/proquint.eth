@@ -37,9 +37,10 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 test
 - [x] Resolver: stale-delegate fix, batch decode guard, decompress fallback, `phase`/`available`.
 
 ### Gas (details in `specs/gas.md`)
-- [x] Packed `Token`/`Account` slots; lazy default resolver (−22.1k/register); Tier-1/2 micros;
-      narrow shared tails (`_clearRecord`/`_addOwned`/`_writeRecord`, `_burnRecord`, `_route`,
-      `_phaseOf`, …). Fresh `register` 115,430.
+- [x] Packed `Token`/`Account` slots; lazy default resolver (−22.1k/register); Tier-1/2 micros.
+      **Hot paths fully inline** (register/burn/renew/transfer/views/resolver/stake): register
+      −2,356, transferFrom −2,272, renew −2,394, burns −2,293 vs shared tails. Per-call `register`
+      now **113,156**. `renewPriceWei` is a public quote, not a one-off internal.
 
 ### Stake module (details in `specs/stake.md`)
 - [x] `StakeVault`: shared stETH, per-ID shares, owner-only renewal draws, sticky `pendingPayee`

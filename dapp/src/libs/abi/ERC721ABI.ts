@@ -3,6 +3,13 @@
 //   deployment over a shared Config). Both ABI lists target the same contract address.
 
 export const PROQUINT_ABI = [
+  // ============ Quotes ============
+  {
+    type: 'function', name: 'renewPriceWei', stateMutability: 'pure',
+    inputs: [{ name: 'yrs', type: 'uint8' }, { name: 'remaining', type: 'uint256' }, { name: 'isTwin', type: 'bool' }],
+    outputs: [{ type: 'uint256' }],
+  },
+
   // ============ Stake module (optional) ============
   { type: 'function', name: 'stakeVault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   {
