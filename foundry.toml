@@ -10,3 +10,7 @@ isolate = true
 fs_permissions = [{ access = "read-write", path = "test/svg" }]
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
+
+[invariant]
+runs = 64
+depth = 40

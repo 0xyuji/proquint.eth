@@ -98,6 +98,7 @@ contract StakeVault is ReentrancyGuardTransient {
         address payee = _entitled(tokenId);
         require(msg.sender == payee, NotOwner());
         uint256 held = sharesOf[tokenId];
+        if (held == 0) revert NothingStaked();
         uint256 value = stETH.getPooledEthByShares(held);
         require(amountInEth != 0 && amountInEth <= value, AmountTooLarge());
 
@@ -222,6 +223,8 @@ contract StakeVault is ReentrancyGuardTransient {
         uint256 tokenId = uint256(uint32(ID));
         require(sharesAmount != 0, AmountTooLarge());
         uint256 held = sharesOf[tokenId];
+        // Lido caps total shares below 2^128; enforce the same bound per position.
+        require(held + sharesAmount <= type(uint128).max, AmountTooLarge());
         unchecked {
             sharesOf[tokenId] = uint128(held + sharesAmount);
             totalSharesHeld += sharesAmount;

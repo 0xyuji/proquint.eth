@@ -4,8 +4,8 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 `specs/design.md`); audit artifacts in `x-ray/`.
 
 **Status snapshot:** v0.1 alpha. One immutable deployment (`Proquint is Registry, Registrar,
-ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 263 tests green
-(incl. mainnet-fork suites for the bridge and stETH). Full design map: `specs/design.md`.
+ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 tests green
+(incl. mainnet-fork suites and a stateful stake invariant suite). Full design map: `specs/design.md`.
 
 ---
 
@@ -58,6 +58,9 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 263 test
 - [ ] **Resolver `approval` hygiene** (optional) — clear stale approval storage on transfer.
 
 ### Stake module
+- [x] **Edges + fuzz** — `StakeEdges.t.sol` (7 boundary tests: exact price, −1 wei, multi-year,
+      rounding overshoot, exit) and `StakeInvariant.t.sol` (stateful suite: share conservation,
+      vault backing, entitlement). Coverage maths/edges documented in `specs/stake.md` §9.
 - [ ] **R4–R8 data** — Lido risk series, Aave treasury-parking trial, rETH exit study, migration
       rehearsal, dapp read batching (`specs/stake-research.md` §B).
 - [ ] **Dapp** — pending-payee claim UX, batched stake reads, `tsc`/`vite` build verification.
@@ -78,6 +81,6 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 263 test
 ## Verification
 ```shell
 forge build
-forge test          # 263 tests (fork suites skip without L1_RPC_URL / L2_RPC_URL)
+forge test          # 271 tests (fork suites skip without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

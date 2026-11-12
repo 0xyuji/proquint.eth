@@ -27,6 +27,8 @@ git stash pop -q
 | Cross-check pass: `available` direct gate; `StakeVault.withdraw` early-exit on empty | −205; doomed txs skip the Lido call |
 | Resolver: `_route`, `_tryDelegateRead`, `_store`/`_erase`; L2 `_idsByNode` skip; renew ownership-first | ~±0; L2 repeat updates −2.9k; outsider renewals skip the vault SLOAD |
 
+Test coverage: `forge test` = 271 tests, incl. `StakeInvariant.t.sol` (64 runs × ~2.5k calls).
+
 Post-pass medians (scoped): `register` 115,430 · `commit` 47,080 · `renew` ~30.7k ·
 `transferFrom` ~34.3k · `available` 2,863 · `ownerOfId` 3,401.
 

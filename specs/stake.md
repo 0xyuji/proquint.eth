@@ -197,3 +197,56 @@ shares-as-primary-balance guidance) · Rocket Pool `RocketTokenRETH` (`getExchan
 100% DAO) · Aavegotchi docs (per-token escrow; 2020 interest-mechanic rollback) · Alchemix docs
 (self-repaying loans; withdrawal gated on debt; earmarking/transmuter complexity as the cautionary
 tale).
+
+## 9. Math, edges, and invariant coverage
+
+### Coverage maths (all value in the vault, rent drawn at renewal)
+
+Let `S` = staked value, `r` = stETH APY, `P = 365 szabo ≈ 3.65e-4 ETH` (one year's rent). The
+vault has no separate yield bucket: value grows at `r` and each renewal draws `min(value, P)`.
+
+- Break-even (self-sustaining) stake: `S* = P / r`.
+  | APY | `S*` | 0.02 ETH covers |
+  | --- | --- | --- |
+  | 1.5% | 0.0243 ETH | 0.82× (depletes) |
+  | 1.8% | 0.0203 ETH | ~1.0× |
+  | 2.0% | 0.0183 ETH | 1.10× |
+  | 2.2% | 0.0166 ETH | 1.21× |
+  | 2.5% | 0.0146 ETH | 1.37× |
+  | 3.0% | 0.0122 ETH | 1.64× |
+- **Exit** after `N` years: `S·(1+r)^N − N·P` (rents already drawn are gone; the remainder is the
+  owner's to withdraw, no protocol cut).
+- **Burn** (`rejectReserve`) / lapse-then-claim: the *current* value is returned to the holder;
+  the same `N·P` has already left. A vested owner never gets principal back for years already
+  renewed — the rent was consumed at each boundary.
+- If `r < P/S`, principal depletes by `P − S·r` per year; liveness still never depends on yield
+  because the caller pays any shortfall.
+
+### Edge behaviour (tested)
+
+| Edge | Behaviour |
+| --- | --- |
+| stake == price | renewal succeeds with 0 ETH from the caller; position ends at exactly 0 |
+| stake == price − 1 wei | caller pays exactly the 1-wei shortfall; position ends at 0 |
+| share-rate > 1 | draw may overshoot the quote by at most one share's value; the core clamps the credit to `price`, the treasury receives the moved value |
+| multi-year renew | whole marginal price drawn in one go (`yrs=2` in grace = 3 rent units) |
+| deposit after expiry | reverts `NameNotLive` — positions can only be funded while the record is live |
+| withdraw full `valueOf` | exits the position entirely (no dust) |
+| withdraw > value / 0 | `AmountTooLarge` / `NothingStaked` |
+| transfer of the name | entitlement follows the live record owner (stake rides the token) |
+| lapse, no reclaim | the old owner can still withdraw (`entitledOf` = stored owner) |
+| reclaim by outsider | `claim` pays the previous owner before the record write; newcomer starts at 0 |
+| failed release (Lido paused) | `pendingPayee` pins the beneficiary; only they can claim later |
+| multiple IDs | shares are per ID; one renewal never touches another position |
+| share count > uint128 | rejected in `_credit` (Lido caps total shares below 2^128 anyway) |
+
+### Test coverage
+
+- `test/Stake.t.sol` — 20 unit/adversarial tests (ownership, rounding, pause, reclaim/burn claims).
+- `test/StakeEdges.t.sol` — 7 boundary tests (exact price, −1 wei, multi-year, overshoot bound,
+  exit remainder, zero/invalid amounts).
+- `test/StakeInvariant.t.sol` — stateful invariant suite (64 runs × ~2.5k handler calls, 0
+  reverts) asserting: `totalSharesHeld == Σ sharesOf`; `stETH.sharesOf(vault) == totalSharesHeld`;
+  every non-empty position has a non-zero `entitledOf`.
+- Shared fixture: `test/StakeBase.sol` (mock stETH with pause + token-denominated allowances).
+- `test/fork/StakeFork.t.sol` — real mainnet Lido (skipped without `L1_RPC_URL`).
