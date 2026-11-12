@@ -16,6 +16,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`stake.md`](stake.md) | Optional prepaid stake module (implemented, opt-in) | `src/stake/**` |
 | [`stake-research.md`](stake-research.md) | *Proposal:* Registrar extraction cost + research/test backlog | — |
 | [`gas-golfing.md`](gas-golfing.md) | Core gas golfing & simplification (Tiers 1–3 applied) | `src/**` |
+| [`gas-architecture.md`](gas-architecture.md) | Core vs add-on gas map, measured costs, rethink proposals | `src/**` |
 
 ## System overview
 

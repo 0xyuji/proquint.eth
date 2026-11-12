@@ -151,6 +151,11 @@ per-module specs in `specs/`.
   after measurement: packed `isPrimary` bit (net-negative for the clear-primary flow) and an
   immutable stake vault. `forge test --gas-report` medians are unreliable across mixed suites
   (reverts, differing defaults) — use controlled per-test A/B; see `gas-golfing.md`.
+  **Layered gas map:** [`specs/gas-architecture.md`](specs/gas-architecture.md) — core storage
+  floor is 3 cold SSTORE slots/name (~66.3k); fresh `register` 115,430; `commit` 47,080
+  (biggest add-on); renew ~30.7k; transfer ~34.3k. Commitment-digest reuse applied (−132/register).
+  Proposed (not implemented): allow batched `register` reveals (keep `noBatching` on `commit`) to
+  save ~21k intrinsic per extra name — needs a short security review.
   **Stake module implemented:** `src/stake/StakeVault.sol` (shared stETH, per-ID shares,
   `entitledOf`/`claim`, `payRenewal`, `deposit`/`depositShares`/`withdraw`) + frozen interface
   `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all

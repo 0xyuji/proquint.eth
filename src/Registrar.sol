@@ -30,7 +30,11 @@ abstract contract Registrar is Config {
     /// @notice Hash a registration intent. The digest binds this contract and chain id, so a
     ///         commitment is only revealable against this deployment on this chain.
     function makeCommitment(bytes4 id, bytes27 secret, address recipient) public view returns (bytes32) {
-        bytes4 ID = LibProquint.normalize(id);
+        return _commitmentOf(LibProquint.normalize(id), secret, recipient);
+    }
+
+    /// @dev Digest for an already-normalized id (internal callers avoid re-normalizing).
+    function _commitmentOf(bytes4 ID, bytes27 secret, address recipient) internal view returns (bytes32) {
         // forge-lint: disable-next-line(asm-keccak256)
         return keccak256(abi.encodePacked(ID, secret, recipient, address(this), block.chainid));
     }
@@ -347,7 +351,7 @@ abstract contract Registrar is Config {
     /// @dev Shared commit-reveal gate: commitment must be past `MIN_COMMITMENT_AGE` and within
     ///      `MAX_COMMITMENT_AGE` of its `commit` timestamp; consumed on use.
     function _consumeCommitment(bytes4 id, bytes27 secret, address recipient) internal {
-        bytes32 c = makeCommitment(id, secret, recipient);
+        bytes32 c = _commitmentOf(id, secret, recipient);
         uint256 committedAt = commitments[c];
         require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
         require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
