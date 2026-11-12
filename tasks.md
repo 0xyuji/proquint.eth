@@ -145,9 +145,12 @@ per-module specs in `specs/`.
   **Core gas golfing backlog:** [`specs/gas-golfing.md`](specs/gas-golfing.md) — **Tier-1 applied**
   (`_idsByNode` only on fresh mint ~5k/reclaim; cached `_primary` ~2.2k/register; cached balances;
   transfer expiry/balance caches; `safeTransferAllETH`; `unchecked` refund; TokenURI/Resolver
-  micros — suite 240 green, register median ~198.1k vs ~200.6k). Tier-2 pending decisions
-  (`_resolverOf` skip on burns, bridge packing, Blockies), Tier-3 packing refactors, and the
-  stake-hook gas shape (hook inside `prev_ != 0`; mutable vs immutable vault).
+  micros; Tier-2 (renew guard, resolver survives burns, bridge packing, Blockies) and Tier-3
+  (packed `Token`/`Account` slots, `_totalSupply`+`_owner`) applied; lazy default-resolver write
+  (`test_register` 240,191 → 218,066, −22.1k); resolver batch cache; L2 index skip. Rejected
+  after measurement: packed `isPrimary` bit (net-negative for the clear-primary flow) and an
+  immutable stake vault. `forge test --gas-report` medians are unreliable across mixed suites
+  (reverts/不同 defaults) — use controlled per-test A/B; see `gas-golfing.md`.
   **Stake module implemented:** `src/stake/StakeVault.sol` (shared stETH, per-ID shares,
   `entitledOf`/`claim`, `payRenewal`, `deposit`/`depositShares`/`withdraw`) + frozen interface
   `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all
