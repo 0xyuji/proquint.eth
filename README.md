@@ -139,7 +139,7 @@ The resolver is **universal** — it works with any bytes32 namehash (ENS/.eth, 
 - **ENS compatibility**: `resolve(bytes calldata, bytes calldata request)` for ENSIP-10, `multicall(bytes[])` for ENSIP-23, and `fallback` for any ENS getter-style call
 - **Compression**: LibZip `cdCompress`/`flzCompress` with automatic decompression on reads (prefixed with selector `bytes4(keccak256("cdDecompress(bytes)"))` or `bytes4(keccak256("flzDecompress(bytes)"))`)
 
-The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. Nodes are derived on demand via `LibProquint.namehash4(id)` (`Registry.getNode` is pure, no storage), and the optional `NodeIndex` adapter caches `namehash4(id) -> id` so ENS-style node lookups work without the core storing node data.
+The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. Nodes are derived on demand via `LibProquint.namehash4(id)` (`Registry.getNode` is pure, no storage), and the optional `NodeIndex` adapter caches `namehash4(id) -> id`. The `node` value is only the ENS-compatible **namehash format** used by ENS JS/wallet layers; Proquint is not an ENS deployment and never calls the ENS registry.
 
 ## Build & Test
 

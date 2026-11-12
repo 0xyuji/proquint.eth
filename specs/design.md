@@ -13,7 +13,7 @@ Proquint (immutable core, one deployment, zero external calls, no add-on pointer
   + Registry (primary/reserve, resolver pointer, bytes4 views, lifecycle; getNode pure)
   + Registrar (pricing, commit-reveal, premium, renew, burns — the policy layer)
 optional (separate deployments, discovered off-chain):
-  NodeIndex (namehash4(id) → id cache; ENS reads for UniversalResolver)
+  NodeIndex (namehash4(id) → id cache; node reads in ENS wire format for UniversalResolver)
   UniversalResolver (records + delegation + ENSIP-10/23; reads NodeIndex)
   src/bridge/** (one-way L1 → L2 ownership mirror)
   src/stake/ReputationStake (plain-ETH credit per ID; calls registerReserve/renew)
@@ -61,7 +61,7 @@ are operator-configured.
 | Bridge (separate) | mirrors `ownerOfId` only; no stake state; adapters gated to the manager, push-only (`setOwner`, `id != 0`) |
 | Dapp | reads events + views; operator-configured addresses |
 
-### NodeIndex — ENS node adapter (implemented, `src/NodeIndex.sol`)
+### NodeIndex — namehash-format adapter (implemented, `src/NodeIndex.sol`)
 
 ```solidity
 contract NodeIndex {
@@ -78,7 +78,7 @@ contract NodeIndex {
 
 - Safe without auth: `id → node` is deterministic, the entry never needs invalidation (owner/expiry
   are read live from the core), and indexing a name you do not own grants nothing.
-- Cost: one-time ~22.1k `index` write per ENS-enabled name, **opt-in and permissionless**; the core
+- Cost: one-time ~22.1k `index` write per node-enabled name, **opt-in and permissionless**; the core
   pays nothing. `script/Deploy.s.sol` wires `Proquint → NodeIndex → UniversalResolver`, then
   `setDefaultResolver`.
 - Node **writes** stay id-based in the core; `setResolverForNode` is dropped (documented ABI break).

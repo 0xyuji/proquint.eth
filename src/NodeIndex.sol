@@ -11,8 +11,10 @@ interface IIdRegistry {
 }
 
 /// @title NodeIndex
-/// @notice Optional ENS compatibility adapter. The core is bytes4-land and stores no node data;
-///         this contract caches `namehash4(id) -> id` so node-based lookups keep working.
+/// @notice Optional namehash-format adapter. The core is bytes4-land and stores no node data.
+///         `node` here is only the ENS-compatible `namehash` **wire format** used by ENS JS/wallet
+///         layers — there is no ENS registry, resolver, or protocol interaction. This contract
+///         caches `namehash4(id) -> id` so those layers can read ownership/resolvers by node.
 /// @dev `index(id)` is permissionless and safe: the mapping `id -> node` is deterministic and the
 ///      entry is never invalidated (owner/expiry are read live from the core). Indexing a name you
 ///      do not own grants nothing.

@@ -3,7 +3,7 @@
 Abstract name domain: the primary (reverse-registrar) pointer, resolver pointers, bytes4-keyed
 views, the pure `getNode` convenience, and the `defaultResolver` admin. Inherits `Config`;
 reads/writes shared state directly. Registration/renewal business lives in `Registrar`; transfers
-in `ERC721`. ENS node lookups (`ownerOfNode`/`resolverOfNode`) live in the optional `NodeIndex`
+in `ERC721`. Node lookups (`ownerOfNode`/`resolverOfNode`) live in the optional `NodeIndex`
 adapter, not here.
 
 ## Primary (reverse registrar)
@@ -98,6 +98,11 @@ own grants nothing — ownership and expiry are always read live from the core, 
 ## Internal
 
 ## Node adapter migration
+
+`node` is only the ENS-compatible `namehash` **format** (used by ENS JS/wallet layers). Proquint is
+not an ENS deployment and does not call the ENS registry; adapters convert the format only.
+
+
 
 - **Writes are id-based**: `setResolverForId` is the only resolver setter. Integrators that used
   `setResolverForNode` must resolve the id first (their own cache, or `NodeIndex.idOf(node)`).

@@ -7,7 +7,7 @@ import {LibProquint} from "./utils/LibProquint.sol";
 /**
  * @title Registry
  * @notice Registry domain of the proquint contract: the primary (reverse-registrar) pointer,
- *         ENS-style namehash lookups, resolver pointers, and the `defaultResolver` admin.
+ *         ENS-compatible namehash-format helpers, resolver pointers, and the `defaultResolver` admin.
  * @dev Abstract component on `Config` — reads and writes the shared state mappings directly.
  *      Registration/renewal business lives in `Registrar`; token transfers in `ERC721`.
  */

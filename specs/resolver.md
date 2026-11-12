@@ -3,7 +3,9 @@
 Standalone, registry-agnostic storage resolver. Works with **any** bytes32 namehash (ENS/.eth,
 Proquint, .wei, .gwei, …). Flat storage: `node → key → bytes`, where keys are
 `keccak256(getter calldata)`. Supports delegation to other on-chain resolvers, ENSIP-10
-`resolve(bytes,bytes)`, ENSIP-23 `multicall`, and a fallback for getter-style calls.
+`resolve(bytes,bytes)`, ENSIP-23 `multicall`, and a fallback for getter-style calls. This is
+**format compatibility only** — the resolver works for any bytes32 namehash and does not interact
+with the ENS protocol.
 
 ## State
 
