@@ -19,6 +19,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`design.md`](design.md) | Whole-design map and simplification decision log | — |
 | [`design-review.md`](design-review.md) | Research scope, threat model, evidence, gates | — |
 | [`scope-options.md`](scope-options.md) | Scope tiers (minimal vs stake wrapper), placement options, add/remove | — |
+| [`core-boundary.md`](core-boundary.md) | bytes4-land core + ENS/reputation sidecars; Registry/Registrar boundary | — |
 
 ## System overview
 

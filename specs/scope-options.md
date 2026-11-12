@@ -31,6 +31,13 @@ Measured context: Lido `submit` alone is ~90k of the 172.7k `deposit`; the yield
 logic is a small fraction. Plain-ETH credit would remove that external dependency at the cost of
 yield (an economic, not correctness, trade).
 
+## 2b. Where the node index and reputation live
+
+See [`core-boundary.md`](core-boundary.md): drop `_idsByNode`/node APIs from the core (bytes4
+land), move ENS node lookups to a permissionless `NodeIndex` adapter, and run reputation/auto-pay
+as an external `Credit` sidecar calling the permissionless `renew`. This removes the last two core
+couplings and makes `register` ~91k.
+
 ## 3. Recommendation
 
 1. **Ship A.** The core's value (names, pricing, lifecycle, bridge) does not require any stake code.

@@ -61,6 +61,15 @@ for what is proven vs assumed and the gates before freezing.. Full design map: `
 - [ ] **G5** extend core invariants to re-registration/premium/multi-actor paths.
 - [ ] **Admin surface** — timelock vs renounce for resolver/vault/withdraw.
 
+### Core (next redeploy — `specs/core-boundary.md`)
+- [ ] **Drop node APIs from core** — remove `_idsByNode`, `ownerOfNode`, `resolverOfNode`,
+      `setResolverForNode`; keep bytes4-only surface. Saves ~22.1k/register (est. ~91k per call).
+- [ ] **NodeIndex sidecar** — permissionless `index(id)` cache + `IRegistry` adapter for
+      `UniversalResolver`; read-equivalence tests.
+- [ ] **Credit sidecar** — external ETH credit + permissionless `autoRenew` (reputation per id,
+      no core hooks).
+- [ ] **Remove core stake hooks** (`stakeVault` slot + 5 sites) once the sidecar is chosen.
+
 ### Core
 - [ ] **Resolver `records`** — decide whether records clear on re-registration.
 - [ ] **Payout policy** — who receives revenue, timing, rejected-ETH behavior + events.
