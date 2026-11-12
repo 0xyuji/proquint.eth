@@ -40,8 +40,9 @@ behalf. Minting to yourself never needs consent.
 
 The setter inlines the gate: `_token[tokenId].owner == msg.sender` (`Unauthorized`) **and**
 `_token[tokenId].expiry > now` (`Expired`) — a stale owner cannot repoint resolution during
-grace/premium. The resolver pointer defaults to `defaultResolver` (registration leaves it unset); `0` on a
-burned token.
+grace/premium. The raw pointer is lazy: a fresh mint writes nothing, `0` resolves to the **live**
+`defaultResolver`, and a reclaim or either burn deletes `_resolverOf`, so a custom resolver never
+survives a burn/re-registration. `resolverOfId` returns `0` when the record has no owner (burned).
 
 ## Views
 
@@ -76,8 +77,8 @@ lifecycle state from timestamps.
 as soon as a name expires (grace onward), matching resolver-write authorization (`setResolverForId`,
 `transferFrom`, `setPrimary`, `rejectReserve`). `resolverOfId` intentionally gates only
 on `_token[].owner != 0`, so a lapsed-but-unburned name still reports its stored resolver (reads keep
-working through grace; writes are blocked). This asymmetry is a documented read-surface choice —
-see `tasks.md`.
+working through grace; writes are blocked), while a burned record reads `0`. This asymmetry is a
+documented read-surface choice — see `tasks.md`.
 
 ## Node lookups (adapter)
 

@@ -31,7 +31,8 @@ changing the transport or receiver entry points.
 - `bridge(id, chainId, to)` `payable` — require `to != 0`, a configured route (`UnknownChain`), and
   `msg.sender == owner || msg.sender == registry.ownerOfId(id)` (`Unauthorized`); call
   `adapter.send{value: msg.value}(chainId, target, extra, BridgeMessage.encodeSetOwner(id, to))`;
-  emit `Bridged`.
+  emit `Bridged`. The manager stays payable for transports that charge a fee, but the OP route
+  rejects any value (see below).
 - `quoteBridge(id, chainId, to)` — `IBridgeAdapter(adapter).quote(chainId, target, extra,
   BridgeMessage.encodeSetOwner(id, to))`. `to` is passed through so a payload-sensitive adapter
   quotes the exact message `bridge` would send.
@@ -48,19 +49,22 @@ an authorized `BridgeManager.bridge` call.
 
 | Adapter | Transport | `extra` |
 | --- | --- | --- |
-| `OPStackAdapter` | `L1CrossDomainMessenger.sendMessage(target, onL1Message(payload), minGasLimit)` | `minGasLimit` (`uint32`) |
+| `OPStackAdapter` | `L1CrossDomainMessenger.sendMessage(target, abi.encodeWithSelector(onL1Message(bytes), payload), minGasLimit)` | `minGasLimit` (`uint32`) |
 | `GenericMessengerAdapter` | `IMessenger.sendMessage(destChainId, target, payload)` | unused |
 
 Both `quote` return `0`.
 
 `OPStackAdapter` frames the payload in the L2 receiver entry point
 (`abi.encodeWithSelector(bytes4(keccak256("onL1Message(bytes)")), payload)`) because OP Stack's
-`relayMessage` invokes `target` with the message as raw calldata. The generic transport is
-responsible for delivering to `L2Bridge.onBridgeMessage`.
+`relayMessage` invokes `target` with the message as raw calldata. It also requires
+`msg.value == 0` (`NonZeroValue`): `L2Bridge.onL1Message` is non-payable, and OP Stack forwards value
+to the target, so value would make the message unrelayable and strand ETH in the messenger.
+`GenericMessengerAdapter` keeps the documented transport-fee path and forwards `msg.value`.
 
 ## `L2Bridge`
 
-- `onL1Message(payload)` — OP Stack: require `msg.sender == l2Messenger` and
+- `onL1Message(payload)` — OP Stack, **non-payable** (the L1 adapter rejects value): require
+  `msg.sender == l2Messenger` and
   `IL2CrossDomainMessenger(l2Messenger).xDomainMessageSender() == l1Sender`.
 - `onBridgeMessage(srcChainId, srcSender, payload)` — generic: require `msg.sender == l2Messenger`,
   `srcChainId == l1ChainId`, and `srcSender == l1Sender`.
@@ -94,8 +98,10 @@ not contradict the bytes4-only core; the bridge can adopt the `NodeIndex` shape 
 
 ## Known gaps
 
-- `L2Registry.setOwner` rejects `id == 0`, but `to != 0` means a mirror entry can never be reset to
-  "unowned" — by design, push-only (see `tasks.md` P1 L2Registry item).
-- `test/Bridge.t.sol` exercises the L2 logic directly (`onL1Message`/`onBridgeMessage` via mocks)
-  plus adapter framing/auth; `test/fork/BridgeFork.t.sol` covers the real OP Stack transport on
-  mainnet forks (skipped unless `L1_RPC_URL`/`L2_RPC_URL` are set — see `.env.example`).
+- `L2Registry.setOwner` rejects both reserved tombstones (`id != 0 && id != 0xffffffff`);
+  because `to != 0` too, a mirror entry can never be reset to "unowned" — by design, push-only
+  (see `tasks.md` P1 L2Registry item).
+- `test/Bridge.t.sol` (18 tests) exercises the L2 logic directly (`onL1Message`/`onBridgeMessage`
+  via mocks) plus adapter framing/auth and the OP value guard;
+  `test/fork/BridgeFork.t.sol` (9 tests) covers the real OP Stack transport on mainnet forks
+  (skipped unless `L1_RPC_URL`/`L2_RPC_URL` are set — see `.env.example`).

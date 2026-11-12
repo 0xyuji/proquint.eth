@@ -35,8 +35,8 @@ Proquint (immutable core: names, ownership, expiry, pricing quotes)
 ```
 
 The sidecar consumes a minimal core surface (`IProquintCore`): `priceWei`, `renewPriceWei`,
-`registerReserve`, `renew`, `ownerOfId`, `acceptsReserves`, `expiry(uint256)`. All are public or
-permissionless on the core, so the sidecar needs no privilege, role, or wiring. `core` is
+`registerReserve`, `renew`, `ownerOf`/`ownerOfId`, `acceptsReserves`, `expiry(uint256)`. All are
+public or permissionless on the core, so the sidecar needs no privilege, role, or wiring. `core` is
 `immutable` and set at construction (zero address reverts `ZeroAddress`). No core function knows the
 sidecar's address.
 
@@ -62,17 +62,19 @@ contract ReputationStake is ReentrancyGuardTransient {
 ```
 
 All `id` inputs are normalized with `LibProquint.normalize`, so `dabab-babab` and `babab-dabab`
-address the same credit bucket. `uint32(uint4)` is the key for both mappings.
+address the same credit bucket. `uint32(ID)` (the normalized id as a `uint32`) is the key for both
+mappings.
 
 ### Credit
 
-- **`deposit(id) payable`** — adds `msg.value` to the ID's credit. Anyone may top up. The **first
-  depositor becomes `creditOwner`**; that binding never changes afterwards.
+- **`deposit(id) payable`** — adds `msg.value` to the ID's credit. The **first depositor becomes
+  `creditOwner`**; that binding never changes afterwards. Only the credit owner may top up: any
+  third-party deposit reverts `NotCreditOwner`.
 - **`withdraw(id, amount)`** — `creditOwner` only; reverts `InsufficientCredit` above the balance.
   Pays out in ETH before emitting `Withdrawn`.
-- **Custody is per-ID and pooled by top-ups**: other funders can add credit that only the first
-  depositor can withdraw. That is the reputation mechanic (anyone can sponsor an ID); it is not a
-  general deposit account.
+- **Credit is not a shared pool**: third parties cannot deposit into or withdraw from someone
+  else's bucket. A squatter can bind an ID's `creditOwner` with the first deposit, but cannot spend
+  it unless they also own the name; the true owner then simply cannot fund that bucket.
 - Stored as `uint128`; a deposit that would overflow reverts (`ZeroAmount`, reused as the
   overflow guard).
 
@@ -100,17 +102,20 @@ unchanged and the whole call — including the debit — reverts. There is no pa
 
 - **Permissionless**: keepers, the owner, or anyone may call it. It spends the credit bucket of the
   ID, not the caller's funds.
-- Requires `creditOwner[id] != 0` and `core.ownerOfId(id) == creditOwner[id]` (`NotDepositorsName`
-  otherwise). This is the sale guard: once the name moves, auto-pay stops and the depositor can
-  still withdraw.
+- Requires `creditOwner[id] != 0` and the **raw** `core.ownerOf(tokenId) == creditOwner[id]`
+  (`NotDepositorsName` otherwise). Using the raw owner (not `ownerOfId`) is deliberate: the name is
+  still renewing in grace when `ownerOfId` has already returned `0`. This is the sale guard: once
+  the name moves, auto-pay stops and the depositor can still withdraw.
+- **Keeper term limit**: if `msg.sender != creditOwner[id]`, `yrs` must be `1`
+  (`KeeperLimitedToOneYear`); only the credit owner may choose a multi-year term.
 - Requires a live-or-grace record: `core.expiry(tokenId)` must be neither `0` (free) nor
-  `type(uint64).max` (tombstone), else `NotRegistered`. This is defensive: the ownership guard
-  above already fails on a free or tombstoned slot (no live owner can match), so in practice
-  `NotRegistered` is unreachable today.
+  `type(uint64).max` (tombstone), else `NotRegistered`. This is defensive: the raw-owner guard
+  already fails on a free or tombstoned slot (owner is `0`), so in practice `NotRegistered` is
+  unreachable today.
 - Quotes `core.renewPriceWei(yrs, remaining, isTwin)` where
   `remaining = expiry > now ? expiry − now : 0`, debits the credit, then calls
   `core.renew{value: price}(input)`.
-- Returns / emits the core's new expiry: `StakedRenew(id, price, newExpiry)`.
+- Returns / emits the core's new expiry: `StakedRenew(id, price, newExpiry)`, with the normalized ID.
 
 Permissionless auto-pay is therefore just "someone calls `renewWithStake` for a name whose credit is
 funded". No scheduler, no owner-only restriction, no core change. A keeper bot can iterate IDs
@@ -129,11 +134,12 @@ weight.
 | --- | --- |
 | `ZeroAddress` | constructor with `core == 0` |
 | `ZeroAmount` | `deposit` of 0, `withdraw` of 0, overflow past `uint128`, or the ETH payout failing |
-| `NotCreditOwner` | `withdraw` / `registerWithStake` from an address that is not `creditOwner[id]` |
+| `NotCreditOwner` | third-party `deposit`/`withdraw`, or `registerWithStake` from an address that is not `creditOwner[id]` |
 | `InsufficientCredit` | debit larger than the bucket (withdraw or either lifecycle entry) |
 | `RecipientNotOptedIn` | `registerWithStake` while `core.acceptsReserves(caller)` is false |
-| `NotDepositorsName` | `renewWithStake` with no credit owner, or the core owner differs |
-| `NotRegistered` | `renewWithStake` on a free slot or a max-expiry tombstone (defensive; the ownership guard fires first today) |
+| `NotDepositorsName` | `renewWithStake` with no credit owner, or the raw core owner differs |
+| `KeeperLimitedToOneYear` | a non-credit-owner calls `renewWithStake` with `yrs != 1` |
+| `NotRegistered` | `renewWithStake` on a free slot or a max-expiry tombstone (defensive; the raw-owner guard fires first today) |
 
 `ZeroAmount` is reused for the payout failure and the overflow guard — a naming quirk, not three
 distinct semantics.
@@ -145,23 +151,25 @@ distinct semantics.
 | `StakedRegister` | `bytes4 indexed id, address indexed owner, uint256 price` |
 | `StakedRenew` | `bytes4 indexed id, uint256 price, uint64 newExpiry` |
 
-Events are the integration surface: an indexer can reconstruct credit per ID from
-`Deposited`/`Withdrawn`/`StakedRegister`/`StakedRenew` plus the core's ownership events.
+All ID-bearing events emit the **normalized** ID. Events are the integration surface: an indexer
+can reconstruct credit per ID from `Deposited`/`Withdrawn`/`StakedRegister`/`StakedRenew` plus the
+core's ownership events.
 
 ## 5. Entitlement and consent semantics
 
 - **Credit is depositor-bound, fixed at first deposit.** There is no transfer of credit on name
   sale and no way to reassign `creditOwner`. A buyer of a staked name inherits nothing; the seller
   keeps (and can withdraw) the credit.
-- **Auto-pay only runs while ownership matches.** The guard is checked per call against
-  `core.ownerOfId`, so a sale takes effect immediately. Because ERC-721 transfers are also possible
-  while the name is owned, no stale-owner window exists.
+- **Auto-pay only runs while ownership matches.** The guard is checked per call against the raw
+  `core.ownerOf`, so a sale takes effect immediately and grace-period renewal still works. Because
+  ERC-721 transfers are also possible while the name is owned, no stale-owner window exists.
 - **Staked registration mints to the depositor.** No third-party mint, so the core's
   `UnsolicitedReserve` consent question never arises; the sidecar's own opt-in check is a stricter,
   uniform gate.
-- **Anyone can fund; only the depositor can spend.** `deposit` is open, `withdraw` and
-  `registerWithStake` are depositor-only, `renewWithStake` is permissionless but always draws the
-  depositor's bucket for the depositor's name.
+- **Only the credit owner can fund or spend.** The first deposit fixes `creditOwner`; later
+  `deposit`/`withdraw` calls are credit-owner-only. `registerWithStake` is credit-owner-only;
+  `renewWithStake` is permissionless but always draws the depositor's bucket for the depositor's
+  name, and non-owner keepers may only extend by one year.
 - **Unregistered credit is inert.** Credit may be deposited for any ID, including one nobody owns;
   `renewWithStake` then reverts `NotDepositorsName` and the depositor can withdraw. Credit is never
   lost to the sidecar.
@@ -175,7 +183,8 @@ Events are the integration surface: an indexer can reconstruct credit per ID fro
   contained by the guards above.
 - **Reentrancy**: all state-changing entries are `nonReentrant` (`ReentrancyGuardTransient`) and
   state is written before the external call (`withdraw` debits then pays; the lifecycle entries
-  debit then call the core). The core itself is reentrancy-guarded on `commit`/`register`.
+  debit then call the core). The core's `commit`/`register*` paths use a transient `noBatching`
+  guard (not a general reentrancy guard).
 - **Payout failure** reverts the withdrawal rather than pinning a beneficiary: users retry. There is
   no escrow state machine in the sidecar.
 - **Price is quoted, then spent**: the debit uses the core's own quote for the same call, so no
@@ -185,23 +194,32 @@ Events are the integration surface: an indexer can reconstruct credit per ID fro
   `creditOwner`. The sidecar cannot move user credit.
 - **Yield and slashing are absent**, which removes the Lido pause/rate-limit/bunker class of risk
   entirely (that is the trade: no yield, but also no external failure mode).
-- **Griefing**: funding someone else's ID only increases the credit *they* control; it cannot lock,
-  drain, or block their name. Deposits are irreversible to the funder, which is a UX fact to state
-  in the dapp, not a protocol hazard.
+- **Griefing is limited to bucket squatting**: a third party cannot deposit into or drain an
+  existing bucket, so they cannot lock or block a name. The first depositor can bind an ID's
+  `creditOwner` before the name's owner does; that credit is unusable unless the depositor also owns
+  the name, and it only prevents the owner from funding that particular bucket.
 
 ## 7. Test coverage
 
-`test/ReputationStake.t.sol` — 11 tests against the real `Proquint`:
+`test/ReputationStake.t.sol` — 13 tests against the real `Proquint`:
 
-1. deposit/withdraw, including `NotCreditOwner` on a third-party withdraw and balance accounting;
-2. `registerWithStake` spends credit and mints a reserve (no primary);
-3. `registerWithStake` reverts `RecipientNotOptedIn` without `setAcceptsReserves(true)`;
-4. `registerWithStake` reverts `InsufficientCredit` on a 1-wei bucket;
-5. `renewWithStake` is callable by a non-owner keeper and extends expiry, debiting exactly the quote;
-6. `renewWithStake` reverts `NotDepositorsName` after a sale, and the original depositor can still
-   withdraw;
-7. `renewWithStake` reverts `NotDepositorsName` for a never-registered ID;
-8. fuzz deposit→withdraw round-trip leaves zero credit and zero balance.
+1. `test_deposit_withdraw_onlyCreditOwner` — credit-owner deposit/withdraw, third-party withdraw
+   reverts `NotCreditOwner`, balance accounting.
+2. `test_registerWithStake_usesCredit` — spends credit, mints a reserve (no primary).
+3. `test_registerWithStake_requiresConsent` — reverts `RecipientNotOptedIn` without opt-in.
+4. `test_registerWithStake_insufficientCredit` — reverts `InsufficientCredit` on a 1-wei bucket.
+5. `test_renewWithStake_permissionlessAutopay` — non-owner keeper extends expiry and debits the quote.
+6. `test_renewWithStake_stopsAfterSale` — `NotDepositorsName` after transfer; seller withdraws.
+7. `test_renewWithStake_requiresRegistration` — `NotDepositorsName` for a never-registered ID.
+8. `test_secondFunder_cannotDepositOrWithdraw` — a third party can neither top up nor withdraw;
+   the credit owner can do both.
+9. `test_renewWithStake_worksInGrace` — raw-owner check lets a keeper renew after `ownerOfId` is `0`.
+10. `test_keeprCannotChooseMultiYear` — keeper gets `KeeperLimitedToOneYear`; credit owner may pick 2.
+11. `test_fullLifecycle_registerRenewSell` — commit → staked register → keeper renew → sale stops
+    autopay → seller recovers credit.
+12. `testFuzz_depositWithdraw_roundTrip` — random deposit/withdraw leaves zero credit/balance.
+13. `testFuzz_renewWithStake_chargesQuote` — random credit charges exactly the renew quote (or reverts
+    `InsufficientCredit`).
 
 The core's own `test/CoreInvariant.t.sol` continues to cover the lifecycle state machine; the
 sidecar adds no core invariants because it changes no core state beyond ordinary calls.

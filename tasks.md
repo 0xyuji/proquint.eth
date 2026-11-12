@@ -6,9 +6,10 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 **Status snapshot:** v0.1 alpha. One immutable deployment (`Proquint is Registry, Registrar,
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
-`src/NodeIndex.sol` (ENS node-lookup adapter). The core is bytes4-only (no node state). 267 tests
-green (258 unit incl. a core state-machine invariant suite, 5 `NodeIndex` tests and 11 sidecar tests;
-9 fork tests that skip without `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
+`src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
+bytes4-only (no node state). 274 tests green (265 unit incl. a core state-machine invariant suite,
+5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
+`L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
 before freezing. Full design map: `specs/design.md`.
 
@@ -18,7 +19,8 @@ before freezing. Full design map: `specs/design.md`.
 
 ### Architecture
 - [x] One deployment over shared `Config`; no cross-contract calls between core components; no
-      upgradeability; no virtuals/overrides. Split: `ERC721` / `Registry` / `Registrar` / `Proquint`.
+      upgradeability; no core virtuals/overrides (`NodeIndex` overrides `INodeSource`). Split:
+      `ERC721` / `Registry` / `Registrar` / `Proquint`.
 - [x] Shared ERC-173 owner on `Config`; `defaultResolver` and `TokenURI` replaceable.
 - [x] Hand-written minimal EIP-721/165 layer (no Solady ERC721).
 
@@ -26,7 +28,8 @@ before freezing. Full design map: `specs/design.md`.
 - [x] Single `expiry` deadline drives ACTIVE/GRACE/PREMIUM/FREE; primary = transfer lock;
       reserve = owned-but-not-primary; permissionless `cleanReserve`.
 - [x] Consent gate (`setAcceptsReserves`) on all mint-to-others paths; no inbox machinery.
-- [x] Overload-free API; `NULL_ID`/`CONTROL_ID` tombstones; commitment bound to deployment + chain.
+- [x] No non-standard overloads (standard `safeTransferFrom` 3/4-arg and unambiguous `expiry`
+      remain); `NULL_ID`/`CONTROL_ID` tombstones; commitment bound to deployment + chain.
 - [x] **Bytes4-only core**: `_idsByNode`/`ownerOfNode`/`resolverOfNode`/`setResolverForNode` removed;
       `getNode` kept as a pure convenience. Node reads via the adapter; writes via `setResolverForId`
       (ABI break documented in `specs/design.md`).
@@ -42,8 +45,17 @@ before freezing. Full design map: `specs/design.md`.
       self-transfer short-circuit.
 
 ### Bridge / Resolver
-- [x] One-way L1→L2 mirror; adapter gated to the manager; OP Stack framing; `id != 0` guard.
-- [x] Resolver: stale-delegate fix, batch decode guard, decompress fallback, `phase`/`available`.
+- [x] One-way L1→L2 mirror; adapter gated to the manager; OP Stack framing; `L2Registry.setOwner`
+      rejects both reserved tombstones (`0` and `0xffffffff`). OP adapter rejects nonzero `msg.value`
+      (`NonZeroValue`) because the L2 entry point is non-payable; generic messenger still forwards a
+      documented transport fee. Test: `test_bridge_ownerPushesSetOwner`.
+- [x] Resolver: stale-delegate fix, EOA/self-delegate rejection (`InvalidDelegate`), batch decode
+      guard, decompress fallback, node-0 multicall cache; `phase`/`available` are `Registry` views,
+      not resolver methods.
+- [x] Resolver pointer hygiene: `_resolverOf` is cleared on reclaim and both burns, fresh mints
+      write nothing, and `resolverOfId` falls back to the live `defaultResolver`. Tests:
+      `test_resolver_clearedOnBurn_andReregister`, `test_resolver_clearedOnReclaim`,
+      `test_resolver_reclaimFollowsCurrentDefault`.
 
 ### Gas (details in `specs/gas.md`)
 - [x] Packed `Token`/`Account` slots; lazy default resolver; **2 cold slots per name** (node mapping
@@ -66,12 +78,17 @@ before freezing. Full design map: `specs/design.md`.
 - [x] Extracted the stake layer out of the core: deleted `StakeVault`/`IStakeVault`, `Config.stakeVault`,
       `setStakeVault`, the five claim/draw hook sites, `pendingPayee` entitlement, and the four
       stETH test suites. Core now has no pointer, no hook, no disabled-feature gas.
-- [x] `src/stake/ReputationStake.sol`: plain-ETH credit per ID, depositor-bound `creditOwner`,
-      `deposit`/`withdraw`, `registerWithStake` (requires `setAcceptsReserves(true)`), permissionless
-      `renewWithStake` that stops once the name is sold, `weightOf` = credit.
-- [x] `test/ReputationStake.t.sol` — 9 tests (ownership, consent, insufficient credit, keeper
-      autopay, sale guard, unregistered, fuzz round-trip).
-- [x] Core invariant suite retained: `test/CoreInvariant.t.sol` (6 invariants, 64×2,560 calls).
+- [x] `src/stake/ReputationStake.sol`: plain-ETH credit per ID; first depositor sets
+      `creditOwner`, and only that owner may top up/withdraw; `registerWithStake` (requires
+      `setAcceptsReserves(true)`); permissionless `renewWithStake` checks the **raw** owner (so it
+      works in grace), stops once the name is sold, and limits non-owner keepers to 1 year
+      (`KeeperLimitedToOneYear`) while the credit owner may choose any term; events emit normalized
+      IDs; `weightOf` = credit.
+- [x] `test/ReputationStake.t.sol` — 13 tests (credit-owner only deposit/withdraw, second-funder
+      rejection, staked registration + consent + insufficient credit, keeper autopay, grace
+      renewal, keeper 1-year limit, sale guard, unregistered ID, full lifecycle, two fuzz tests).
+- [x] Core invariant suite retained: `test/CoreInvariant.t.sol` (6 invariants; `runs = 64`,
+      `depth = 40` ⇒ 2,560 handler calls total, not per run).
 
 ---
 
@@ -80,13 +97,23 @@ before freezing. Full design map: `specs/design.md`.
 ### Research (gates before freeze — `specs/design-review.md`)
 - [ ] **Q1 pricing/demand simulation** — curve, premium decay, hoarding/secondary market.
 - [ ] **Q2 yield-variant justification** — does a stETH/rETH/Aave stake ever beat plain-ETH credit?
-      Decides whether the archived yield design is revived.
+      Decides whether the archived yield design is revived (also covers the sidecar yield item).
 - [ ] **Q3 commit-reveal MEV simulation** — is the 25s–25min window sufficient?
 - [ ] **Q4 migration rehearsal** — record copy over 1k/5k names.
+- [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
+- [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
 - [ ] **Q7 bridge lifecycle fork test** — lapse/reclaim/burn while relaying.
+- [ ] **Q8 staked end-to-end + sidecar cost** — commit → `registerWithStake` → keeper renewal → sale;
+      snapshot `deposit`/`registerWithStake`/`renewWithStake`/`withdraw`.
+- [ ] **Q9 credit top-up behaviour** — indexer sampling of `Deposited`/`StakedRenew` in a pilot.
+- [ ] **Q10 entitlement + dapp reads** — post-sale user research and the `weightOf`/credit query design.
+- [ ] **G1 (research)** — Q1/Q2/Q3 experiments documented; design confirmed or adjusted.
+- [ ] **G2 (security)** — external audit of core + sidecar + bridge; admin-surface decision.
+- [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
+- [ ] **G4 (compat)** — resolver record policy (decided: persist) and ENSIP-10 check.
+- [ ] **G6 (sidecar)** — Q8 end-to-end + gas A/B; adoption data (Q9).
 - [ ] **G5** extend core invariants to re-registration/premium/multi-actor paths.
 - [ ] **Admin surface** — timelock vs renounce for `setDefaultResolver` / `withdraw`.
-- [ ] **Sidecar pilot data** — `Deposited`/`StakedRenew` sampling, entitlement research after sales.
 
 ### Core / adapter (follow-ups)
 - [x] **ENS node-write migration note** — documented in `specs/registry.md`: writes are id-based;
@@ -111,10 +138,9 @@ before freezing. Full design map: `specs/design.md`.
 ### Sidecar (optional follow-ups, `specs/stake.md` §8)
 - [x] **End-to-end sidecar test** — `test_fullLifecycle_registerRenewSell` (commit → staked
       register → keeper renew → sale stops autopay → seller recovers credit).
-- [x] **Multi-funder deposit test** — `test_multiFunder_cannotWithdraw` (top-ups allowed; only the
-      first depositor withdraws).
-- [ ] **Dapp reads** — `weightOf`/credit views and event-derived credit history.
-- [ ] **Yield variant** — deferred, gated on Q2; requires an ETH exit path (Lido queue or swap).
+- [x] **Credit-owner funding test** — `test_secondFunder_cannotDepositOrWithdraw` (only the first
+      depositor may top up or withdraw).
+- [ ] **Dapp reads / yield variant** — tracked as Q10 / Q2 above; no separate sidecar item.
 
 ---
 
@@ -128,7 +154,8 @@ before freezing. Full design map: `specs/design.md`.
 - **Stake entitlement** — depositor-bound is implemented; name-bound (credit rides the token) would
   need core hooks and is rejected unless user research says otherwise.
 - **ENS surface** — settled: bytes4-only core; node reads via the optional `NodeIndex` adapter, node
-  writes are id-based. Integrator migration note still owed (see To do).
+  writes are id-based. The migration note is done (`specs/registry.md`); any residual question is
+  only whether an integration can *exclusively* call node setters (none known).
 - **Bridge trust anchor / renewal floor / resolver liveness** — resolved (see Done).
 
 ---
@@ -136,6 +163,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 267 tests (9 fork tests skip without L1_RPC_URL / L2_RPC_URL)
+forge test          # 274 tests (265 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

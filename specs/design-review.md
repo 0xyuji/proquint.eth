@@ -9,16 +9,16 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 
 | Claim | Evidence |
 | --- | --- |
-| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants, 64 runs × 2,560 handler calls, 0 reverts: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
+| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants; `runs = 64`, `depth = 40` ⇒ 2,560 handler calls total (not per run), 0 reverts: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
 | Pricing formulas are pure and monotone; renewal path-independence at year boundaries | `test/Registrar.t.sol` fuzz (`priceWei`, `renewPriceWei`) |
-| Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Proquint.t.sol`, `test/Registrar.t.sol` |
+| Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Registration.t.sol`, `test/Lifecycle.t.sol`, `test/Transfer.t.sol`, `test/Views.t.sol`, `test/Registrar.t.sol` |
 | Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 5 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
-| Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 9 tests: depositor-bound deposit/withdraw, staked registration (opt-in + insufficient-credit cases), permissionless keeper renewal, auto-pay stops after sale, unregistered ID, two fuzz round-trips |
+| Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 13 tests: credit-owner-only deposit/withdraw + second-funder rejection, staked registration (opt-in + insufficient-credit), permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, two fuzz tests |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (258 unit tests) plus 9 fork tests run green: **267 tests**.
+The core suite (265 unit tests) plus 9 fork tests run green: **274 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -56,10 +56,10 @@ The core suite (258 unit tests) plus 9 fork tests run green: **267 tests**.
 | Front-runner | watch mempool for reveals | commit-reveal 25 s–25 min, digest binds deployment+chain+recipient | Q3 |
 | Griefer | unsolicited reserve mints / transfers | consent gate on mint-to-other; `cleanReserve`; transfer fee | unsolicited ERC-721 transfers remain (standard); Q6 |
 | Owner/admin | repoint `defaultResolver`, withdraw fees | single owner, no timelock, zero-address sentinel | admin compromise; needs governance/timelock decision |
-| Sidecar funder | top up someone else's credit | credit is depositor-bound: only the first depositor can spend/withdraw; funding cannot lock or block a name | funder can lose ETH to an ID they do not control (documented UX) |
-| Sidecar exploitation | drain credit via auto-pay | `renewWithStake` only draws while the core owner matches `creditOwner`; `nonReentrant`; debits before calling the core | only the depositor's own name can spend their credit |
+| Sidecar funder | bind or fund someone else's credit bucket | first deposit fixes `creditOwner`; later deposits/withdrawals are credit-owner-only. A squatter can bind an unused bucket but cannot spend it unless they own the name, and it cannot lock or block the name | the name's true owner cannot fund that particular bucket (UX, not protocol loss) |
+| Sidecar exploitation | drain credit via auto-pay | `renewWithStake` only draws while the raw core owner matches `creditOwner`; non-owner keepers capped at 1 year; `nonReentrant`; debits before calling the core | only the depositor's own name can spend their credit |
 | Bridge messenger | forge/withhold L2 messages | adapter gated to manager; messenger + `l1Sender` checks | messenger trust; A5 |
-| Resolver delegate | hijack reads | delegate scoped to setter while setter is current owner; data/logic split | A6 |
+| Resolver delegate | hijack reads | delegate scoped to setter while setter is current owner; non-zero delegate must have code (EOA rejected); self-delegate rejected; data/logic split | A6 |
 
 ## 5. Registrar extraction cost (alternative considered, deferred)
 
@@ -116,11 +116,11 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
 3. **Commit-reveal efficacy unmeasured (Q3)** — the window is a guess.
 4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
-6. **Resolver record lifecycle (A6)** — deliberate persistence is documented but not justified against ENS expectations.
-7. **Core invariant suite covers one deployment shape** — missing: re-registration after burn + premium-reclaim scenarios in the random walk (covered by unit tests, not fuzz), multi-actor transfers, tombstone interactions.
+6. **Resolver record lifecycle (A6)** — policy is decided (records persist; the core resolver pointer is cleared on reclaim/burn), still pending external integration validation (Q5/G4).
+7. **Core invariant suite covers one deployment shape** — missing: re-registration after burn + premium-reclaim scenarios in the random walk (covered by unit tests, not fuzz), multi-actor transfers, tombstone interactions (G5).
 8. **Bridge mirror lifecycle (Q7)** — no fork test for lapse/reclaim/burn while relaying.
-9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only, so an integration that can only call node setters would need a delegated-auth adapter path (re-couples the core). No such integration is currently known.
-10. **Sidecar test floor not yet extended** — missing: fork end-to-end (Q8), multi-funder deposit, reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing.
+9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
+10. **Sidecar test floor** — credit-owner-only funding, grace renewal and keeper limits are now covered; still missing: fork end-to-end (Q8), reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing (G6).
 
 ## 8. Gates before freezing
 

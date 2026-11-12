@@ -22,7 +22,7 @@ with the ENS protocol.
 `_checkAuth(node, operator)`:
 1. `o = nodeSource.ownerOfNode(node)`; if `o == 0` → false.
 2. `operator == o` or `approval[o][node][operator]` → true.
-3. `registry.isApprovedForAll(o, operator)` → true.
+3. `nodeSource.isApprovedForAll(o, operator)` → true.
 4. `operator == _contractOwner(o)` (EIP-173 owner of a contract/7702 account) → true.
 
 `_contractOwner` inspects `extcodesize` and rejects 7702-delegated EOAs before calling `owner()`.
@@ -55,8 +55,10 @@ raw stored bytes instead of reverting the read.
 ## Delegation
 
 - `setDelegate(node, delegate)` — authorized by the current node owner (or its EIP-173 owner);
-  rejects `delegate == address(this)` (`InvalidDelegate`) so a node cannot self-delegate and recurse
-  through every read; records `delegateSetBy[node] = owner`; emit `DelegateSet`.
+  rejects `delegate == address(this)` and any non-zero delegate without code (EOA), both
+  `InvalidDelegate`, so a node cannot self-delegate/recurse and an EOA cannot shadow local records
+  with empty answers; `address(0)` is allowed to clear. Records `delegateSetBy[node] = owner`; emits
+  `DelegateSet`.
 - `approve(node, operator, approved)` — authorized by the current node owner; emit `Approval`.
 - `isApproved(node, operator) → bool`.
 
@@ -97,6 +99,8 @@ unbounded write on a core path and is not required for correctness.
 
 ## Integration
 
-- Constructed with the `Proquint` address; called by `Proquint`'s `defaultResolver` / per-token
-  `_resolverOf` pointers.
-- Registry-agnostic: the same deployment serves any namehash-based naming system.
+- Constructed with a node source, not the core: deploy wires
+  `new UniversalResolver(address(new NodeIndex(address(proquint))))`, and the resolver stores that as
+  `nodeSource`. It is called by `Proquint`'s `defaultResolver` / per-token `_resolverOf` pointers.
+- Node-source-agnostic: the same deployment serves any namehash-based naming system; `node` is a
+  format, not an ENS protocol integration.

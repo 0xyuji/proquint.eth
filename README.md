@@ -25,7 +25,7 @@ permissionless entry points.
 **Supporting contracts:**
 - `utils/LibProquint.sol` — encode/decode/normalize/namehash (pure assembly, gas-optimized)
 - `NodeIndex.sol` — optional node adapter: `index`/`indexBatch` cache `namehash4(id) -> id`; `ownerOfNode`/`resolverOfNode`/`isApprovedForAll` pass through to the core; `getNode` is pure
-- `IProquint.sol` — the full external interface for the deployment; `INodeSource.sol` — the abstract `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver (implemented by `NodeIndex`; no ENS dependency)
+- `IProquint.sol` — the full external interface for the deployment (including `FeesWithdrawn`); `INodeSource.sol` — the abstract `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver (implemented by `NodeIndex`; no ENS dependency)
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
 - `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
 
@@ -139,13 +139,13 @@ The resolver is **universal** — it works with any bytes32 namehash (ENS/.eth, 
 - **ENS compatibility**: `resolve(bytes calldata, bytes calldata request)` for ENSIP-10, `multicall(bytes[])` for ENSIP-23, and `fallback` for any ENS getter-style call
 - **Compression**: LibZip `cdCompress`/`flzCompress` with automatic decompression on reads (prefixed with selector `bytes4(keccak256("cdDecompress(bytes)"))` or `bytes4(keccak256("flzDecompress(bytes)"))`)
 
-The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. Nodes are derived on demand via `LibProquint.namehash4(id)` (`Registry.getNode` is pure, no storage), and the optional `NodeIndex` adapter caches `namehash4(id) -> id`. The `node` value is only the ENS-compatible **namehash format** used by ENS JS/wallet layers; Proquint is not an ENS deployment and never calls the ENS registry.
+The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. Nodes are derived on demand via `LibProquint.namehash4(id)` (`Registry.getNode` is pure, no storage), and the optional `NodeIndex` adapter caches `namehash4(id) -> id`. Deploy wires it as `new UniversalResolver(address(new NodeIndex(address(proquint))))`, so the resolver's `INodeSource` is the adapter, not the core. The `node` value is only the ENS-compatible **namehash format** used by ENS JS/wallet layers; Proquint is not an ENS deployment and never calls the ENS registry.
 
 ## Build & Test
 
 ```shell
 forge build
-forge test -v
+forge test -v                 # 274 tests: 265 unit + 9 fork
 forge test --gas-report
 ```
 

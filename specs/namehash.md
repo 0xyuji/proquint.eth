@@ -24,11 +24,13 @@ interface INodeSource {                    // src/INodeSource.sol
 ```
 
 `UniversalResolver` consumes `INodeSource` (constructor parameter `nodeSource`), so it can be
-pointed at any node-speaking source — no ENS dependency. `NodeIndex` is the adapter for the
-bytes4-keyed core:
+pointed at any node-speaking source — no ENS dependency. `NodeIndex is INodeSource` is the adapter
+for the bytes4-keyed core; it reads the core through the internal `IIdView` interface
+(`ownerOfId`/`resolverOfId`/`isApprovedForAll`), and its two `override` functions are
+`ownerOfNode`/`isApprovedForAll`:
 
-- permissionless `index(id)` / `indexBatch(ids)` cache `namehash4(id) -> id` (write-once,
-  idempotent, never invalidated);
+- permissionless `index(id)` / `indexBatch(ids)` cache `namehash4(id) -> id` (idempotent, never
+  invalidated);
 - `ownerOfNode` / `resolverOfNode` read live from the core (`ownerOfId` / `resolverOfId`);
 - `isApprovedForAll` is a pass-through;
 - `getNode(id)` is pure (`namehash4`);
@@ -46,7 +48,7 @@ pays nothing and the write happens only for names that need node compatibility.
 | --- | --- | --- |
 | Native Proquint / dapp | `bytes4` id | core (`ownerOfId`, `resolverOfId`, …) |
 | ENS JS / wallet layers | `bytes32` node | `NodeIndex` (`INodeSource`) |
-| Universal resolver | `bytes32` node | injected `INodeSource` (usually `NodeIndex`) |
+| Universal resolver | `bytes32` node | injected `INodeSource` (deploy uses `NodeIndex`) |
 | L2 mirror | `bytes32` node | `L2Registry` keeps its own bridge-local cache |
 
 No ENS registry, resolver, or protocol call is made anywhere; only the `namehash` format is shared.

@@ -11,7 +11,7 @@ tstore guard on `commit`/`register*` stops a bundled tx from skipping the commit
 | --- | --- |
 | `makeCommitment(bytes4 id, bytes27 secret, address recipient) → bytes32` `view` | `keccak256(abi.encodePacked(normalize(id), secret, recipient, address(this), block.chainid))` — the contract and chain bind the digest to this deployment |
 | `commit(bytes32 commitment)` `payable noBatching` | `msg.value >= COMMIT_FEE` (`InsufficientCommitFee`); require the slot is free or its prior commit is older than `MAX_COMMITMENT_AGE` (`CommitmentExists`); store `commitments[commitment] = now`; refund excess; emit `Committed` |
-| Reveal check (inline in each `register*`) | recompute the digest, require `now <= committedAt + MAX_COMMITMENT_AGE` (`CommitmentTooOld`) and `now >= committedAt + MIN_COMMITMENT_AGE` (`CommitmentTooNew`); delete the commitment |
+| Reveal check (inline in each `register*`) | recompute the digest, require `committedAt != 0` (`CommitmentTooOld`) before the age checks, then `now <= committedAt + MAX_COMMITMENT_AGE` (`CommitmentTooOld`) and `now >= committedAt + MIN_COMMITMENT_AGE` (`CommitmentTooNew`); delete the commitment |
 
 Reveal window: **25 seconds – 25 minutes**. The commit fee is non-refundable and accrues to
 `withdraw()`. Because the digest binds `address(this)` and `block.chainid`, a commitment made for
@@ -45,8 +45,9 @@ submit the reveal for that recipient.
 
 Shared structure: decode → compute price → require payment → **availability gate**
 (`now >= _token[tokenId].expiry + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_token[].expiry`/`.owner`/`_resolverOf` once each →
-refund excess. No namehash index is written: the core is bytes4/tokenId-keyed, and node lookups are
+lapsed record in place → write `_token[].expiry`/`.owner` once each (a fresh mint writes no resolver
+pointer; a reclaim deletes `_resolverOf`) → refund excess. No namehash index is written: the core is
+bytes4/tokenId-keyed, and node lookups are
 cached on demand in the optional `NodeIndex` adapter. The gate precedes the commitment consumption,
 so a doomed reveal (too early, or on a name that is still taken) reverts without burning the commitment.
 The commitment recipient is `msg.sender` for `register` and `to` for `registerReserve` /
@@ -66,8 +67,9 @@ decaying `65 ETH → 0`. The full premium accrues to the contract (no split).
 
 **Reclaim block (in place, no burn/mint round-trip):** clear the approval; if the previous owner's
 primary pointed at this token, clear it and emit `PrimarySet(prev, 0)`; `--_account[prev].balance`;
-emit `Transfer(prev, 0, tokenId)` (or `++_totalSupply` if the slot was fresh). Then the new owner
-writes replace the record.
+emit `Transfer(prev, 0, tokenId)` (or `++_totalSupply` if the slot was fresh). A reclaim also
+`delete`s `_resolverOf[tokenId]`; then the new owner writes replace the record. `registerPremium`
+always takes this reclaim path, so it always deletes the pointer.
 
 ## Renewal
 
@@ -86,8 +88,9 @@ Anyone may pay; ownership is unchanged. The cap is checked on raw seconds.
 
 `rejectReserve(bytes4 id)` — require `_token[tokenId].owner == msg.sender` (`NotOwner`), not the
 caller's primary (`PrimaryLocked`), and the name is **active or fully FREE**
-(`exp > now || now >= exp + PREMIUM_END`, `Expired`). Clears approval/`expiry` (the resolver pointer intentionally survives the burn),
-decrements balances and `_totalSupply`, clears `_token[].owner/expiry`, emits `Transfer(msg.sender, 0, id)`.
+(`exp > now || now >= exp + PREMIUM_END`, `Expired`). Clears the approval and the custom resolver
+pointer; decrements the balance and `_totalSupply`; clears `_token[].expiry` and `.owner`; emits
+`Transfer(msg.sender, 0, id)`.
 No refund. A grace/premium burn is blocked so the owner cannot skip the premium window and
 re-register at base price.
 

@@ -11,6 +11,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`registrar.md`](registrar.md) | Business end | `src/Registrar.sol` |
 | [`proquint.md`](proquint.md) | Deployment | `src/Proquint.sol` |
 | [`resolver.md`](resolver.md) | Metadata records | `src/Resolver.sol` |
+| [`namehash.md`](namehash.md) | Node format, `INodeSource`, `NodeIndex` adapter | `src/INodeSource.sol`, `src/NodeIndex.sol` |
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
 | [`stake.md`](stake.md) | External stake/reputation sidecar | `src/stake/**` |
@@ -23,7 +24,8 @@ responsibility, public API, invariants, errors/events, and integration points.
 One deployment: `Proquint is Registry, Registrar, ERC721`, all on the shared `Config` core.
 `Config` holds every constant, error, event, and state mapping, plus the shared ERC-173 owner, so
 the three components read and write the same storage and there are **no cross-contract calls**
-between core components and **no virtuals/overrides** — each function is defined exactly once.
+between core components and **no core virtuals/overrides** — each function is defined exactly once
+(only the external `NodeIndex` adapter overrides `INodeSource`).
 The core is **bytes4/tokenId-keyed and stores no namehash data**; `getNode(bytes4)` is pure, and
 ENS node lookups live in the optional `NodeIndex` adapter (`src/NodeIndex.sol`).
 The core has zero add-on coupling: the stake/reputation layer is an external sidecar
@@ -51,7 +53,7 @@ Full design map and decision log: [`design.md`](design.md).
 
 ### Global invariants
 
-1. `sum(balanceOf) == totalSupply` — the owner address holds no tokens.
+1. `sum(balanceOf) == totalSupply` — the zero address holds no tokens (`balanceOf(0)` reverts).
 2. A token is its owner's **primary** iff `_account[owner].primary == tokenId`; a primary is transfer-locked.
 3. A name is **available** iff `expiry(bytes4) == 0` (never registered, burned, or at/past
    `expiry + PREMIUM_END`).

@@ -6,12 +6,12 @@ Design-level decisions live in [`design.md`](design.md); stake economics in [`st
 ## 1. Measurement method (use this, not aggregate medians)
 
 `forge test --gas-report` aggregates **every** call, including early reverts and suites with
-different setups (`ReputationStakeTest` leaves `defaultResolver = 0`; `ProquintTest` sets one). Aggregate
-medians hid a real 22k win. Use a controlled A/B instead:
+different setups, so aggregate medians can hide a real ~22k win. Use a controlled A/B on the same
+test instead:
 
 ```shell
-forge test --match-contract ProquintTest --match-test test_register -vv   # note [PASS] gas
-git stash -q && forge test --match-contract ProquintTest --match-test test_register -vv   # baseline
+forge test --match-contract RegistrationTest --match-test test_register -vv   # note [PASS] gas
+git stash -q && forge test --match-contract RegistrationTest --match-test test_register -vv   # baseline
 git stash pop -q
 ```
 
@@ -20,7 +20,7 @@ git stash pop -q
 | Change | Effect |
 | --- | --- |
 | Tier-1: cached `_primary`/balance/expiry; transfer caches; `safeTransferAllETH`; `unchecked` refund; TokenURI/Resolver micros | register −2.5k; reclaim −5k; micros |
-| Tier-2: `renew` guard on `exp` (no owner SLOAD); `_resolverOf` survives burns; bridge `Chain`/`l1ChainId` packing; Blockies `unchecked` | renew −2.1k; burns −2.3k; L2 −2.1k |
+| Tier-2: `renew` guard on `exp` (no owner SLOAD); bridge `Chain`/`l1ChainId` packing; Blockies `unchecked` | renew −2.1k; L2 −2.1k |
 | Tier-3: packed `Token{owner,expiry}` and `Account{balance,primary,accepts}` slots; `_totalSupply(uint32)`+`_owner` slot | **register −60.6k** (198.1k → 137.6k pre-refactor median); transferFrom −6.5k; ownerOfId −1.9k |
 | Lazy default resolver: fresh mints skip `_resolverOf`; `_resolve` falls back to `defaultResolver` on `0` (raw `resolver(uint256)` still reads stored) | `test_register` **240,191 → 218,066 (−22,125)** |
 | Commitment digest reuse (`_commitmentOf`, no re-normalize) | −132 / register |
@@ -29,7 +29,8 @@ git stash pop -q
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; resolver ~±0 |
 | **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 
-Test coverage: `forge test` = 267 tests (258 unit incl. `NodeIndex.t.sol` + `CoreInvariant.t.sol`; 9 fork tests skip without RPC; stake sidecar in `ReputationStake.t.sol`).
+Test coverage: `forge test` = 274 tests (265 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
+invariants, and 13 `ReputationStake` tests; 9 fork tests skip without RPC).
 
 Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call
 (30,713 in the renew test) · `transferFrom` ~34.3k per-call · `available` 2,845 · `ownerOfId` 3,411.
@@ -56,7 +57,8 @@ operation costs are out of core scope (see [`stake.md`](stake.md)).
 **Adopted**
 - Packed `Token`/`Account` slots; `_totalSupply(uint32)`+`_owner` slot.
 - Lazy default resolver (semantic change: `setResolverForId(id, 0)` now means "use default"; no opt-out).
-- `_resolverOf` survives burns (inert; overwritten on re-registration).
+- `_resolverOf` is deleted on reclaim and both burns; a fresh mint writes nothing, so `0` always
+  falls back to the live `defaultResolver`.
 - Namehash index removed from the core (`_idsByNode` drop); node lookups are the optional
   `NodeIndex` adapter, and `Registry.getNode` stays pure. This is the 113,156 → 90,313 register win.
 - **Hot paths fully inline** (register/burn/renew/transfer/Registry views/Resolver store-route).
