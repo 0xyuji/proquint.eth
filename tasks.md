@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 276 tests green (267 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 277 tests green (268 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -166,6 +166,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 276 tests (267 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 277 tests (268 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```
