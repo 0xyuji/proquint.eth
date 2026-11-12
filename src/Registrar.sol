@@ -351,7 +351,9 @@ abstract contract Registrar is Config {
 
     /// @notice Withdraw collected registration fees.
     function withdraw() external onlyOwner {
+        uint256 balance = address(this).balance;
         SafeTransferLib.safeTransferAllETH(msg.sender);
+        emit FeesWithdrawn(msg.sender, balance);
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */

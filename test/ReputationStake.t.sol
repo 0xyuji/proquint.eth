@@ -100,6 +100,52 @@ contract ReputationStakeTest is CoreFixture {
         stake.renewWithStake(_renewInput(TEST_ID, 1));
     }
 
+    function test_multiFunder_cannotWithdraw() public {
+        vm.prank(alice);
+        stake.deposit{value: 0.02 ether}(TEST_ID);
+        vm.prank(bob);
+        stake.deposit{value: 0.01 ether}(TEST_ID);
+        assertEq(stake.weightOf(TEST_ID), 0.03 ether);
+        assertEq(stake.creditOwner(uint32(LibProquint.normalize(TEST_ID))), alice);
+
+        vm.prank(bob);
+        vm.expectRevert(ReputationStake.NotCreditOwner.selector);
+        stake.withdraw(TEST_ID, 0.01 ether);
+
+        vm.prank(alice);
+        stake.withdraw(TEST_ID, 0.03 ether);
+        assertEq(stake.weightOf(TEST_ID), 0);
+    }
+
+    function test_fullLifecycle_registerRenewSell() public {
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        _acceptReserves(alice);
+        _commit(ID, TEST_SECRET, alice);
+        vm.prank(alice);
+        stake.deposit{value: 0.05 ether}(ID);
+        vm.prank(alice);
+        stake.registerWithStake(_input(ID, TEST_SECRET, 1));
+        assertEq(registry.ownerOfId(ID), alice);
+
+        // Keeper renews from credit.
+        vm.prank(bob);
+        stake.renewWithStake(_renewInput(ID, 1));
+
+        // Sale: the credit stops paying, and the seller recovers the remainder.
+        uint256 tokenId = _tokenId(ID);
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+        vm.prank(bob);
+        vm.expectRevert(ReputationStake.NotDepositorsName.selector);
+        stake.renewWithStake(_renewInput(ID, 1));
+
+        uint256 left = stake.weightOf(ID);
+        vm.prank(alice);
+        stake.withdraw(ID, left);
+        assertEq(stake.weightOf(ID), 0);
+        assertEq(stake.creditOwner(uint32(ID)), alice);
+    }
+
     function testFuzz_depositWithdraw_roundTrip(uint96 amount) public {
         amount = uint96(bound(amount, 1, 50 ether));
         vm.prank(alice);

@@ -97,6 +97,14 @@ own grants nothing — ownership and expiry are always read live from the core, 
 
 ## Internal
 
+## Node adapter migration
+
+- **Writes are id-based**: `setResolverForId` is the only resolver setter. Integrators that used
+  `setResolverForNode` must resolve the id first (their own cache, or `NodeIndex.idOf(node)`).
+- **Reads** stay node-compatible through `NodeIndex` (`ownerOfNode` / `resolverOfNode`).
+- **Indexing** is permissionless; the deploy/ops choice is whether to run `indexBatch` as a
+  service or leave it to users. Either way the adapter entry is idempotent and grants nothing.
+
 ## Integration
 
 - `UniversalResolver` consumes the `IRegistry` shape (`ownerOfNode`, `isApprovedForAll`) from `NodeIndex`.

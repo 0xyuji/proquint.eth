@@ -112,6 +112,16 @@ holder acting.
 - `_refundExcess(paid, required)` — refunds `paid − required` to `msg.sender` via `SafeTransferLib`.
 - `_commitmentOf(ID, secret, recipient)` — the single source of the domain-separated digest.
 
+## Payout policy
+
+- **Revenue** = commit fees (non-refundable) + registration/renewal/premium payments. It accrues to
+  the contract balance; there is no split and no automatic distribution.
+- **Withdrawal** = `withdraw()` `onlyOwner` transfers the entire balance to the owner and emits
+  `FeesWithdrawn(owner, amount)`. No delayed release, no per-name accounting.
+- **Excess payments** are refunded immediately to `msg.sender` (`_refundExcess`); if the caller
+  rejects ETH the whole call reverts (no swallowed failures).
+- **Commit fees are kept even when a reveal later fails** (the fee is for reserving the commitment).
+
 ## Integration
 
 - `ERC721.transferFrom` / `Registry.setPrimary` / `Registry.setResolverForId` operate on the same state.

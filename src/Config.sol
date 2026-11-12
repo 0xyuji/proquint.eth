@@ -50,6 +50,7 @@ abstract contract Config {
     event Committed(bytes32 indexed commitment, address indexed committer);
     event Renewed(bytes4 indexed id, uint64 newExpiry);
     event ReserveAcceptanceSet(address indexed account, bool accepted);
+    event FeesWithdrawn(address indexed owner, uint256 amount);
 
     // ============ Reserved IDs ============
     /// @dev Unowned max-expiry tombstones; never tokens, never registerable.

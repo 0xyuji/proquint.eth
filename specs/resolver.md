@@ -79,6 +79,20 @@ clear it with `setDelegate(node, 0)`.
   malformed ≥64-byte return is caught rather than reverting the batch, and it only accepts a
   decoded array whose length matches `keys.length`.
 
+## Approval hygiene
+
+Decision: per-node approvals are **owner-scoped** (`approval[currentOwner][node][operator]`), so a
+transfer or re-registration makes a previous owner's approval inert without a clearing write. No
+transfer hook is added to purge stale storage: it would couple the core to the resolver for no
+authority gain.
+
+## Records across re-registration
+
+Decision: records **persist** when a name lapses and is re-registered. Storage is keyed by `node`,
+and write auth is owner-scoped, so a new owner can overwrite but a previous owner's data is not
+served as authoritative unless re-written. No clearing on registration: deletion would be an
+unbounded write on a core path and is not required for correctness.
+
 ## Integration
 
 - Constructed with the `Proquint` address; called by `Proquint`'s `defaultResolver` / per-token

@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: WTFPL.ETH
+pragma solidity ^0.8.30;
+
+import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {Config} from "src/Config.sol";
+import {Registry} from "src/Registry.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
+
+contract LifecycleTest is ProquintBaseTest {
+    // ── Reject reserve ──────────────────────────────────────────────
+
+    function test_rejectReserve() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint256 balBefore = bob.balance;
+        vm.prank(bob);
+        registrar.rejectReserve(ID);
+
+        assertEq(registry.balanceOf(bob), 0);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(_tokenId(ID));
+        assertEq(bob.balance, balBefore, "no refund");
+    }
+
+    function test_rejectReserve_thenReregister_keepsNodeIndex() public {
+        // `_idsByNode` is written only on the fresh-mint branch; a burn leaves it set, so a
+        // later re-registration (also fresh) must still resolve the node to the new owner.
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 node = LibProquint.namehash4(ID);
+        vm.prank(bob);
+        registrar.rejectReserve(ID);
+        assertEq(_ownerByNode(node), address(0), "burned record is not live");
+
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        assertEq(_ownerByNode(node), alice, "node resolves after re-register");
+        assertEq(registry.getNode(ID), node);
+        assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_reclaim_keepsNodeIndex() public {
+        // Reclaim path takes over a lapsed record; the node entry already exists and is not
+        // rewritten. Reading it through the node view must still resolve to the new owner.
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 node = LibProquint.namehash4(ID);
+        uint64 exp = registry.expiry(tokenId);
+        vm.warp(exp + GRACE_PERIOD + PREMIUM_PERIOD);
+
+        _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
+        assertEq(_ownerByNode(node), bob, "node resolves after reclaim");
+        assertEq(registry.getNode(ID), node);
+    }
+
+    function test_rejectReserve_revert_primaryLocked() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(alice);
+        vm.expectRevert(Config.PrimaryLocked.selector);
+        registrar.rejectReserve(ID);
+        assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_rejectReserve_revert_inGrace() public {
+        // Burning mid-lifecycle would skip the premium window and allow base-price re-registration.
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + 1);
+        vm.prank(bob);
+        vm.expectRevert(Config.Expired.selector);
+        registrar.rejectReserve(ID);
+        assertEq(registry.ownerOf(_tokenId(ID)), bob);
+    }
+
+    function test_rejectReserve_revert_inPremium() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + 1);
+        vm.prank(bob);
+        vm.expectRevert(Config.Expired.selector);
+        registrar.rejectReserve(ID);
+        assertEq(registry.ownerOf(_tokenId(ID)), bob);
+    }
+
+    function test_rejectReserve_whenFree_stillWorks() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+        vm.prank(bob);
+        registrar.rejectReserve(ID);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(_tokenId(ID));
+    }
+
+    // ── Clean reserve (permissionless, fully-free only) ─────────────
+
+    /// @dev Anyone may burn a fully-free reserve, releasing the holder's balance slot.
+    function test_cleanReserve() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+
+        vm.prank(carol);
+        registrar.cleanReserve(ID);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(_tokenId(ID));
+        assertEq(registry.balanceOf(bob), 0);
+        assertEq(registry.totalSupply(), 0);
+    }
+
+    /// @dev The freed name is re-registrable immediately.
+    function test_cleanReserve_thenReregister() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+        vm.prank(carol);
+        registrar.cleanReserve(ID);
+
+        _commitAndRegister(carol, TEST_ID, 1, TEST_SECRET);
+        assertEq(registry.ownerOf(_tokenId(ID)), carol);
+    }
+
+    function test_cleanReserve_revert_active() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(carol);
+        vm.expectRevert(Config.Expired.selector);
+        registrar.cleanReserve(ID);
+    }
+
+    function test_cleanReserve_revert_inGrace() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + 1);
+        vm.prank(carol);
+        vm.expectRevert(Config.Expired.selector);
+        registrar.cleanReserve(ID);
+    }
+
+    function test_cleanReserve_revert_primaryLocked() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+        vm.prank(carol);
+        vm.expectRevert(Config.PrimaryLocked.selector);
+        registrar.cleanReserve(ID);
+        assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_cleanReserve_revert_notMinted() public {
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(carol);
+        vm.expectRevert(Config.NotMinted.selector);
+        registrar.cleanReserve(ID);
+    }
+
+    // ── Renew ───────────────────────────────────────────────────────
+
+    function test_renew() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 oldExpiry = registry.expiry(ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        registrar.renew{value: 1 ether}(renewInput);
+        assertEq(registry.expiry(ID), oldExpiry + REGISTRATION_PERIOD);
+    }
+
+    function test_renew_anyoneCanPay() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(carol);
+        registrar.renew{value: 1 ether}(renewInput);
+        assertEq(registry.ownerOf(_tokenId(ID)), alice, "ownership unchanged");
+    }
+
+    function test_renew_revert_notMinted() public {
+        // The kernel is the single enforcement point: an unminted name reverts NotMinted.
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.NotMinted.selector);
+        registrar.renew{value: 1 ether}(renewInput);
+    }
+
+    function test_renew_revert_pastGrace() public {
+        // Past grace the kernel reverts Expired — the Registrar adds no duplicate gate.
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(registry.expiry(ID) + GRACE_PERIOD + 1);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.Expired.selector);
+        registrar.renew{value: 1 ether}(renewInput);
+    }
+
+    function test_renew_inGrace() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
+        vm.warp(exp + 1 days);
+
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        registrar.renew{value: 1 ether}(renewInput);
+
+        // Renewal extends the existing term rather than granting elapsed grace time for free.
+        assertEq(registry.expiry(ID), exp + uint64(REGISTRATION_PERIOD));
+    }
+
+    function test_renew_atGraceBoundary_renewStillWorks() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
+        // Exactly at `expiry + GRACE` the name is still in grace, so `renew` is accepted.
+        vm.warp(uint256(exp) + GRACE_PERIOD);
+
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        registrar.renew{value: 1 ether}(renewInput);
+        assertEq(registry.expiry(ID), exp + uint64(REGISTRATION_PERIOD));
+        // Renewal is anchored to the old expiry, so a last-second-of-grace renewal yields only
+        // `1 year - GRACE` of forward coverage for a full year's price (ENS-standard).
+        assertEq(uint256(registry.expiry(ID)) - block.timestamp, REGISTRATION_PERIOD - uint256(GRACE_PERIOD));
+    }
+
+    function test_renew_revert_exceedsMaxYears() public {
+        // Register for 11 years
+        _commitAndRegister(alice, TEST_ID, 11, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+
+        // Renew 2 more years: ~11y remaining + 2y > 12y cap
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(2), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.renew{value: 3 ether}(renewInput);
+    }
+
+    function test_renew_revert_invalidYears() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(0), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.renew{value: 1 ether}(renewInput);
+    }
+}

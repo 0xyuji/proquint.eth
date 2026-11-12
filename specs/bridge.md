@@ -78,6 +78,12 @@ outside the L1 reserved tombstones — `id != 0 && id != 0xffffffff` (`InvalidId
 and the namehash index, emits `OwnerSet`. `ownerOfId` normalizes; `ownerOfNode` returns `0`
 for `id == 0` or a namehash mismatch. `getNode(id)` returns the namehash.
 
+## L2 node cache
+
+Decision: `L2Registry` keeps its own `namehash4(id) -> id` cache (`_idsByNode`) because it is
+bridge-local and answers L2 node reads without an extra contract. This is not core state and does
+not contradict the bytes4-only core; the bridge can adopt the `NodeIndex` shape later if needed.
+
 ## Invariants
 
 - One-way only; `L2Registry.setOwner` is callable only by the configured `L2Bridge`.
