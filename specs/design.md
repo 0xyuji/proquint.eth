@@ -83,4 +83,5 @@ restores baseline behavior. Dapp is thin and addresses are operator-configured.
 
 `AGENTS.md` (invariants) → `specs/README.md` (module index) → per-module specs →
 [`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) + [`stake-research.md`](stake-research.md)
-(stake design & backlog) → `tasks.md` (state).
+(stake design & backlog) → [`design-review.md`](design-review.md) (research scope, threat model,
+barriers to freeze) → `tasks.md` (state).

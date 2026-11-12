@@ -17,6 +17,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`stake-research.md`](stake-research.md) | Stake/registrar research backlog & extraction cost | — |
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
 | [`design.md`](design.md) | Whole-design map and simplification decision log | — |
+| [`design-review.md`](design-review.md) | Research scope, threat model, evidence, gates | — |
 
 ## System overview
 

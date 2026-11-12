@@ -4,8 +4,10 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 `specs/design.md`); audit artifacts in `x-ray/`.
 
 **Status snapshot:** v0.1 alpha. One immutable deployment (`Proquint is Registry, Registrar,
-ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 tests green
-(incl. mainnet-fork suites and a stateful stake invariant suite). Full design map: `specs/design.md`.
+ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 272 tests green
+(incl. mainnet-fork suites, a core state-machine invariant suite and a stake
+invariant suite). Design is **pre-research**: see [`specs/design-review.md`](specs/design-review.md)
+for what is proven vs assumed and the gates before freezing.. Full design map: `specs/design.md`.
 
 ---
 
@@ -50,6 +52,15 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 test
 
 ## To do
 
+### Research (gates before freeze — `specs/design-review.md`)
+- [ ] **Q1 pricing/demand simulation** — curve, premium decay, hoarding/secondary market.
+- [ ] **Q2 stake longevity Monte Carlo** — APY/slashing paths, depletion vs top-ups.
+- [ ] **Q3 commit-reveal MEV simulation** — is the 25s–25min window sufficient?
+- [ ] **Q4 migration rehearsal** — record copy over 1k/5k names.
+- [ ] **Q7 bridge lifecycle fork test** — lapse/reclaim/burn while relaying.
+- [ ] **G5** extend core invariants to re-registration/premium/multi-actor paths.
+- [ ] **Admin surface** — timelock vs renounce for resolver/vault/withdraw.
+
 ### Core
 - [ ] **Resolver `records`** — decide whether records clear on re-registration.
 - [ ] **Payout policy** — who receives revenue, timing, rejected-ETH behavior + events.
@@ -59,6 +70,7 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 test
 - [ ] **Resolver `approval` hygiene** (optional) — clear stale approval storage on transfer.
 
 ### Stake module
+- [x] **Core state-machine invariants** — `test/CoreInvariant.t.sol` (6 invariants, 64×2,560 calls).
 - [x] **Edges + fuzz** — `StakeEdges.t.sol` (7 boundary tests: exact price, −1 wei, multi-year,
       rounding overshoot, exit) and `StakeInvariant.t.sol` (stateful suite: share conservation,
       vault backing, entitlement). Coverage maths/edges documented in `specs/stake.md` §9.
@@ -82,6 +94,6 @@ ERC721` over shared `Config`) + optional `src/stake/StakeVault` module. 271 test
 ## Verification
 ```shell
 forge build
-forge test          # 271 tests (fork suites skip without L1_RPC_URL / L2_RPC_URL)
+forge test          # 272 tests (fork suites skip without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

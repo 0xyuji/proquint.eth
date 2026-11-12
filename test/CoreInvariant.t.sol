@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: WTFPL.ETH
+pragma solidity ^0.8.30;
+
+import "forge-std/Test.sol";
+import {Proquint} from "src/Proquint.sol";
+import {Registrar} from "src/Registrar.sol";
+import {UniversalResolver} from "src/Resolver.sol";
+import {LibProquint} from "src/utils/LibProquint.sol";
+
+/// @notice Randomly drives the name lifecycle: commit/register, renew, transfer, primary changes,
+///         burns and time warps. All actions are contained: a rejected action is a no-op.
+contract CoreHandler is Test {
+    Proquint public immutable p;
+    address public immutable a;
+    address public immutable b;
+
+    uint256[] public ids;
+    mapping(uint256 => bool) public hasCommitment;
+
+    bytes27 internal constant SECRET = bytes27(uint216(7));
+
+    constructor(Proquint p_, address a_, address b_, uint256[] memory ids_) {
+        p = p_;
+        a = a_;
+        b = b_;
+        for (uint256 i; i < ids_.length; ++i) {
+            ids.push(ids_[i]);
+        }
+    }
+
+    function _pick(uint256 seed) internal view returns (uint256) {
+        return ids[bound(seed, 0, ids.length - 1)];
+    }
+
+    function commit(uint256 seed) external {
+        uint256 id = _pick(seed);
+        bytes4 ID = bytes4(uint32(id));
+        bytes32 c = p.makeCommitment(ID, SECRET, a);
+        try p.commit{value: 1e12}(c) {
+            hasCommitment[id] = true;
+        } catch {}
+    }
+
+    function registerReserve(uint256 seed, uint8 yrs) external {
+        uint256 id = _pick(seed);
+        if (!hasCommitment[id]) return;
+        yrs = uint8(bound(yrs, 1, 12));
+        bytes4 ID = bytes4(uint32(id));
+        bytes32 input = bytes32(abi.encodePacked(yrs, ID, SECRET));
+        try p.registerReserve{value: 1 ether}(input, a) {
+            hasCommitment[id] = false;
+        } catch {}
+        // reset commitments each action so subsequent warps do not expire them silently
+        hasCommitment[id] = false;
+    }
+
+    function registerPrimary(uint256 seed, uint8 yrs) external {
+        uint256 id = _pick(seed);
+        if (!hasCommitment[id]) return;
+        yrs = uint8(bound(yrs, 1, 12));
+        bytes4 ID = bytes4(uint32(id));
+        bytes32 input = bytes32(abi.encodePacked(yrs, ID, SECRET));
+        vm.prank(a);
+        try p.register{value: 1 ether}(input) {} catch {}
+        hasCommitment[id] = false;
+    }
+
+    function renew(uint256 seed, uint8 yrs) external {
+        uint256 id = _pick(seed);
+        yrs = uint8(bound(yrs, 1, 12));
+        bytes4 ID = bytes4(uint32(id));
+        bytes5 input = bytes5((uint40(yrs) << 32) | uint40(uint32(ID)));
+        address owner = _rawOwner(id);
+        if (owner == address(0)) return;
+        vm.prank(owner);
+        try p.renew{value: 1 ether}(input) {} catch {}
+    }
+
+    function setPrimary(uint256 seed) external {
+        uint256 id = _pick(seed);
+        address owner = _rawOwner(id);
+        if (owner == address(0)) return;
+        vm.prank(owner);
+        try p.setPrimary(bytes4(uint32(id))) {} catch {}
+    }
+
+    function clearPrimary(address who) external {
+        vm.prank(who == b ? b : a);
+        try p.clearPrimary() {} catch {}
+    }
+
+    function transfer(uint256 seed, bool toB) external {
+        uint256 id = _pick(seed);
+        address owner = _rawOwner(id);
+        if (owner == address(0)) return;
+        address to = toB ? b : a;
+        if (to == owner) return;
+        vm.prank(owner);
+        try p.transferFrom(owner, to, id) {} catch {}
+    }
+
+    function burn(uint256 seed) external {
+        uint256 id = _pick(seed);
+        address owner = _rawOwner(id);
+        if (owner == address(0)) return;
+        bytes4 ID = bytes4(uint32(id));
+        // Anything may be used; bad preconditions just no-op.
+        vm.prank(owner);
+        try p.rejectReserve(ID) {
+            return;
+        } catch {}
+        try p.cleanReserve(ID) {} catch {}
+    }
+
+    function warp(uint256 delta) external {
+        vm.warp(block.timestamp + bound(delta, 0, 400 days));
+    }
+
+    // ── views ──
+    function _rawOwner(uint256 id) internal view returns (address) {
+        try p.ownerOf(id) returns (address o) {
+            return o;
+        } catch {
+            return address(0);
+        }
+    }
+}
+
+contract CoreInvariantTest is Test {
+    receive() external payable {}
+
+    Proquint internal p;
+    UniversalResolver internal resolver;
+    CoreHandler internal handler;
+
+    address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    uint256[] internal ids;
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        p = new Proquint(address(this));
+        resolver = new UniversalResolver(address(p));
+        p.setDefaultResolver(address(resolver));
+
+        ids.push(uint256(uint32(LibProquint.normalize(bytes4(0x00010002)))));
+        ids.push(uint256(uint32(LibProquint.normalize(bytes4(0x00010003)))));
+        ids.push(uint256(uint32(LibProquint.normalize(bytes4(0x00020004)))));
+        ids.push(uint256(uint32(LibProquint.normalize(bytes4(0x00020003)))));
+
+        // Seed live records so every invariant is meaningful from the first handler call.
+        vm.deal(address(this), 10 ether);
+        vm.prank(alice);
+        p.setAcceptsReserves(true);
+        uint256 t = block.timestamp;
+        for (uint256 i; i < ids.length; ++i) {
+            bytes4 ID = bytes4(uint32(ids[i]));
+            bytes32 input = bytes32(abi.encodePacked(uint8(1), ID, bytes27(uint216(7))));
+            p.commit{value: 1e12}(p.makeCommitment(ID, bytes27(uint216(7)), alice));
+            t += 26;
+            vm.warp(t);
+            p.registerReserve{value: 1 ether}(input, alice);
+        }
+
+        handler = new CoreHandler(p, alice, bob, ids);
+        vm.deal(address(handler), 500 ether);
+        targetContract(address(handler));
+    }
+
+    function _sumBalances() internal view returns (uint256 sum) {
+        sum = p.balanceOf(alice) + p.balanceOf(bob) + p.balanceOf(address(handler)) + p.balanceOf(address(this));
+    }
+
+    /// @dev The tracked universe is bounded by the seeded ids (no phantom supply).
+    function invariant_supplyBounded() public view {
+        assertLe(p.totalSupply(), ids.length, "supply <= tracked ids");
+    }
+
+    /// @dev Tokens are accounted for exactly once.
+    function invariant_supplyMatchesBalances() public view {
+        assertEq(p.totalSupply(), _sumBalances(), "supply == sum(balances)");
+    }
+
+    /// @dev Every primary pointer references an existing token.
+    function invariant_primaryPointsAtExistingToken() public view {
+        address[2] memory who = [alice, bob];
+        for (uint256 i; i < 2; ++i) {
+            uint256 primary = p.primaryOf(who[i]);
+            if (primary != 0) {
+                assertEq(p.ownerOf(primary), who[i], "primary owner matches");
+            }
+        }
+    }
+
+    /// @dev Node index never contradicts live ownership.
+    function invariant_nodeIndexConsistent() public view {
+        for (uint256 i; i < ids.length; ++i) {
+            bytes32 node = p.getNode(bytes4(uint32(ids[i])));
+            assertEq(p.ownerOfNode(node), p.ownerOfId(bytes4(uint32(ids[i]))), "node == id view");
+        }
+    }
+
+    /// @dev The lifecycle quote views agree with the effective-expiry rule.
+    function invariant_phaseAndAvailabilityAgree() public view {
+        for (uint256 i; i < ids.length; ++i) {
+            bytes4 ID = bytes4(uint32(ids[i]));
+            assertEq(p.available(ID), uint8(p.phase(ID)) == 0, "available == Free"); // Phase.Free = 0
+            assertEq(p.expiry(ID) == 0, p.available(ID), "effective expiry 0 iff available");
+        }
+    }
+
+    /// @dev Live ownership is exactly "record exists and is not lapsed".
+    function invariant_liveOwnerConsistency() public view {
+        for (uint256 i; i < ids.length; ++i) {
+            uint256 id = ids[i];
+            bytes4 ID = bytes4(uint32(id));
+            address liveOwner = p.ownerOfId(ID);
+            address rawOwner;
+            try p.ownerOf(id) returns (address o) {
+                rawOwner = o;
+            } catch {}
+            // Live means `expiry > now` (active only). Through grace/premium the raw record still
+            // has an owner but `ownerOfId` is already 0 — that is the documented read surface.
+            if (p.expiry(id) > block.timestamp && rawOwner != address(0)) {
+                assertEq(liveOwner, rawOwner, "live owner == raw owner");
+            } else {
+                assertEq(liveOwner, address(0), "no live owner once lapsed/burned");
+            }
+        }
+    }
+}
