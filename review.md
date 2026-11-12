@@ -6,7 +6,7 @@ are §5.
 
 **Design constraint:** hard, immutable core — one deployment. `Proquint is Registry, Registrar,
 ERC721` over a shared `Config`: no upgradeability, no module wiring, no cross-contract calls.
-`defaultResolver` and `TokenURI` stay replaceable by the control owner; the registrar business
+`defaultResolver` and `TokenURI` stay replaceable by the shared owner; the registrar business
 logic is baked in, so there is no `setRegistrar` to attack.
 
 This is a design/security review, not an audit or a proof of security.

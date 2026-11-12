@@ -14,20 +14,20 @@ Registrar references **10 shared state variables, 75 times**:
 
 | State | Registrar refs | Registry | ERC721 |
 | --- | --- | --- | --- |
-| `_primary` | 16 | 4 | 1 |
-| `_expiryOf` | 15 | 9 | 3 |
-| `_balanceOf` | 11 | 4 | 4 |
-| `_ownerOf` | 11 | 9 | 9 |
-| `_resolverOf` | 6 | 3 | 3 |
-| `_approvals` | 5 | 5 | 5 |
+| `_primary` | 16 | 3 | 1 |
+| `_expiryOf` | 15 | 6 | 3 |
+| `_balanceOf` | 11 | — | 4 |
+| `_ownerOf` | 11 | 4 | 5 |
+| `_resolverOf` | 6 | 2 | 1 |
+| `_approvals` | 5 | — | 5 |
 | `_idsByNode` | 4 | 3 | — |
-| `_totalSupply` | 4 | 1 | 1 |
+| `_totalSupply` | 4 | — | 1 |
 | `_acceptsReserves` | 2 | 2 | — |
 | `_owner` (admin) | 1 | — | — |
-| **total** | **75** | **43** | **14** |
+| **total** | **75** | **20** | **20** |
 
-Registrar is 360 lines / 15 functions; the shared `Config` is 143 lines. Any split must move or
-expose all ten variables — that is the whole cost.
+All ten must move or be exposed — that is the whole cost. (Counts are word-boundary occurrences
+in each file; column sums equal the totals.)
 
 ### A.1 Option 1 — stay monolithic (recommended for alpha)
 
@@ -90,6 +90,45 @@ Registrar genuinely becomes a product boundary. The stake module already respect
 | R7 | Migration rehearsal (if a redeploy is ever needed) | script a record-copy migration over synthetic 1k/5k names | gas per name, batch size, total cost |
 | R8 | Dapp needs for `weight(id)` | indexer query design | reads per page; shares view vs per-ID balance |
 
+## A.5 What the archive already tells us (tempo / redesign-2025-12 / pq4 / origin-2023)
+
+Full notes: `research/README.md` and (for the module boundaries) the archived specs. Extract:
+
+**Adopt**
+1. **Immutable core + replaceable policy pointer** — `redesign-2025-12` kept token state in
+   `Proquint` and swapped the `Registrar` by pointer (`updateRegistrar` + `deactivate`), which is
+   the cleanest "updatable registrar" without proxy storage. Costs observed: old commitments
+   stranded, old-registrar funds stranded, no state migration needed (state lives in core). If we
+   ever extract, this is the pattern; keep fee/stake custody out of the replaceable contract.
+2. **Explicit authority boundary** — tempo: "Registrar decides commercial policy; Core enforces
+   lifecycle invariants; Registry is a storage backend and must not absorb policy." Matches the
+   helper boundary in `stake.md`.
+3. **Liability-aware treasury** — pq4 tracked `reserved = sum(prepaidDays) × 1 szabo` and let the
+   owner withdraw only `1% of (balance − reserved)`. Directly reusable if stake ever holds
+   obligations the protocol owes back.
+4. **Pure, separately-testable pricing** — tempo inlined pricing and had zero pricing fuzz tests,
+   which the audit flagged. Current `priceWei`/`renewPriceWei` are pure and fuzzed; keep it.
+5. **Commit binding** — keep `makeCommitment`'s `(address(this), chainid)` binding if any
+   registrar swap is ever added.
+
+**Do not revive**
+1. Hybrid v1/v2 subregistry ownership (tempo H-1) — no subregistry in the current stack; don't
+   reintroduce.
+2. `defaultSubRegistry = address(this)` self-delegation — caused recursion guards and ambiguity.
+3. Unsolicited inbox delivery / "anyone" force-accept — superseded by the consent gate; the inbox
+   system is gone (see `stake.md` §7 modularity).
+4. Broad `noBatching` on transfers/approvals/resolver writes — kept narrow (commit/register only).
+5. Single-sig instant `setRegistrar`/`setDefaultResolver`, unrestricted token `withdraw`, and
+   `MAX_YEARS = 50` with unchecked exponential pricing — all rejected for concrete reasons.
+6. Resolver data+logic in one upgradeable contract — current `Resolver` already keeps them apart.
+7. Copying the archived tree: `redesign-2025-12` cannot build (stale import paths, no concrete
+   `Registry`, `MIN_COMMITMENT_AGE = 5s` vs 5 min NatSpec). Reference only.
+
+**Pricing/stake prior art:** no archived iteration used staking or slashing. The only
+deposit-like ideas are prepaid rent and pq4's `reserved` liability bucket; commit fees are
+non-refundable and transfer penalties are time-based. The optional-stake design is novel in this
+lineage.
+
 ## C. Test scope (before any code is merged)
 
 **Unit (stake helper, no core):**
@@ -107,7 +146,8 @@ Registrar genuinely becomes a product boundary. The stake module already respect
 - withdrawal never changes expiry/ownership
 
 **Fork/integration:**
-- mainnet-fork: register with stake → renew draws → shortfall paid → grace autoRenew (if kept)
+- mainnet-fork: register with stake → renew draws → shortfall paid (the grace path is covered by
+  the existing suite; `autoRenew` is out of scope for v1)
 - Lido pause/bunker: withdrawals blocked, renewals still work
 - resolver + bridge unaffected with module enabled
 
@@ -119,5 +159,6 @@ Registrar genuinely becomes a product boundary. The stake module already respect
 2. Freeze `IStakeVault` (deposit/withdraw/payRenewal/valueOf/lastOwner/claim) in `specs/stake.md`.
 3. Build helper against R1/R2 findings; run the unit + invariant suites.
 4. Add `Config.stakeVault` + hooks; prove the deletion test and gas delta (R2).
-5. Fork test + R3/R5 data capture; then decide treasury destination and whether `autoRenew` ships.
+5. Fork test + R3/R5 data capture; then confirm treasury destination (stETH, no swap) and the
+   `renew` mutable-vs-immutable `stakeVault` choice.
 6. Document the migration policy for alpha (record copy + commitment drop + bridge redeploy).

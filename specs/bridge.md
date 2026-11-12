@@ -89,7 +89,7 @@ for `id == 0` or a namehash mismatch. `getNode(id)` returns the namehash.
 ## Known gaps
 
 - `L2Registry.setOwner` rejects `id == 0`, but `to != 0` means a mirror entry can never be reset to
-  "unowned" (tracked in `tasks.md`).
+  "unowned" — by design, push-only (see `tasks.md` P1 L2Registry item).
 - `test/Bridge.t.sol` exercises the L2 logic directly (`onL1Message`/`onBridgeMessage` via mocks)
   plus adapter framing/auth; `test/fork/BridgeFork.t.sol` covers the real OP Stack transport on
   mainnet forks (skipped unless `L1_RPC_URL`/`L2_RPC_URL` are set — see `.env.example`).

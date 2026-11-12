@@ -42,7 +42,7 @@ these getters).
 | `_resolverOf` | `mapping(uint256 => address)` | per-token resolver (pinned to `defaultResolver` at registration) |
 | `_totalSupply` | `uint256` | live token count |
 | `_owner` | `address` | ERC-173 contract owner |
-| `defaultResolver` | `address` | fallback resolver for tokens with `_resolverOf == 0` |
+| `defaultResolver` | `address` | resolver pinned at registration (`_resolverOf` is written with it); no read-time fallback |
 | `_idsByNode` | `mapping(bytes32 => uint256)` | namehash → tokenId index (never deleted) |
 | `_primary` | `mapping(address => uint256)` | owner's primary tokenId |
 | `_acceptsReserves` | `mapping(address => bool)` | addresses that accept reserve mints from others (default off) |
@@ -73,7 +73,7 @@ Registrar: `InvalidYears`, `NameNotAvailable`, `CommitmentExists`, `CommitmentTo
 - `transferOwnership(address)` — `onlyOwner`.
 - `modifier onlyOwner` — `msg.sender == _owner`.
 
-The owner manages `defaultResolver`, `tokenURIGenerator`, and fee withdrawal. It has no power over
+The owner manages `defaultResolver`, fee withdrawal, and (on `Proquint`) `tokenURIGenerator`. It has no power over
 name ownership or expiry.
 
 ## Constructor

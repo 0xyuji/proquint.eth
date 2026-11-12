@@ -15,6 +15,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
 | [`stake.md`](stake.md) | *Proposal:* optional prepaid stake module — design, scope, research | — |
 | [`stake-research.md`](stake-research.md) | *Proposal:* Registrar extraction cost + research/test backlog | — |
+| [`gas-golfing.md`](gas-golfing.md) | *Proposal:* core gas golfing & simplification backlog | `src/**` |
 
 ## System overview
 
