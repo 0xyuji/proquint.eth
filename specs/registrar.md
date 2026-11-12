@@ -3,7 +3,7 @@
 Abstract business end: commit-reveal registration, exponential pricing, premium re-registration,
 renewals, reserve burns, and fee custody. Inherits `Config` and writes the shared state directly —
 registration is fully inline per path (no `_register`/`_clearRecord` kernel, no separate registrar contract). The `noBatching`
-tstore guard on `commit`/`register*` stops a bundled tx from skipping the commit-reveal delay.
+tstore guard is on `commit` only; `register*` is batchable because the commit age check blocks a same-tx reveal.
 
 ## Commit-reveal
 

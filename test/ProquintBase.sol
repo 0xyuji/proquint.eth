@@ -45,6 +45,18 @@ contract BatchRegistrarCaller {
         registrar_.commit{value: msg.value - price}(commitment);
         registrar_.register{value: price}(input);
     }
+
+    function registerReserveTwo(
+        Registrar registrar_,
+        bytes32 first,
+        bytes32 second,
+        uint256 firstPrice,
+        uint256 secondPrice,
+        address to
+    ) external payable {
+        registrar_.registerReserve{value: firstPrice}(first, to);
+        registrar_.registerReserve{value: secondPrice}(second, to);
+    }
 }
 
 abstract contract ProquintBaseTest is Test {

@@ -165,8 +165,36 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         uint256 price = _estimateFee(1, ID);
         vm.prank(alice);
-        vm.expectRevert(Config.BatchedCallDisallowed.selector);
+        // Batching is allowed on `register*`; the age check alone blocks a same-tx reveal.
+        vm.expectRevert(Config.CommitmentTooNew.selector);
         batcher.commitAndRegister{value: COMMIT_FEE + price}(registrar, commitment, input, price);
+    }
+
+    function test_register_batchedReveals_allowed() public {
+        // Two pre-committed reserves minted in one transaction (saves ~21k intrinsic per extra name).
+        bytes4 ID2 = LibProquint.normalize(bytes4(0x00030004));
+        bytes27 secret2 = bytes27(uint216(77));
+        address batcher = address(new BatchRegistrarCaller());
+        vm.deal(batcher, 10 ether);
+        bytes32 c1 = registrar.makeCommitment(LibProquint.normalize(TEST_ID), TEST_SECRET, batcher);
+        bytes32 c2 = registrar.makeCommitment(ID2, secret2, batcher);
+        vm.prank(batcher);
+        registrar.commit{value: COMMIT_FEE}(c1);
+        vm.prank(batcher);
+        registrar.commit{value: COMMIT_FEE}(c2);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+
+        BatchRegistrarCaller(batcher).registerReserveTwo(
+            registrar,
+            _makeInput(1, LibProquint.normalize(TEST_ID), TEST_SECRET),
+            _makeInput(1, ID2, secret2),
+            _estimateFee(1, LibProquint.normalize(TEST_ID)),
+            _estimateFee(1, ID2),
+            batcher
+        );
+        assertEq(registry.ownerOfId(LibProquint.normalize(TEST_ID)), batcher);
+        assertEq(registry.ownerOfId(ID2), batcher);
+        assertEq(registry.balanceOf(batcher), 2);
     }
 
     // ── Register (primary) ──────────────────────────────────────────

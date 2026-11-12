@@ -18,7 +18,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (269 unit tests) plus 9 fork tests run green: **278 tests**.
+The core suite (270 unit tests) plus 9 fork tests run green: **279 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 

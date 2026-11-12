@@ -32,7 +32,7 @@ git stash pop -q
 Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
 (13 tests). Use `--check`/`--diff` for regressions.
 
-Test coverage: `forge test` = 278 tests (269 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
+Test coverage: `forge test` = 279 tests (270 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 9 fork tests skip without RPC).
 
 Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call
@@ -76,9 +76,10 @@ operation costs are out of core scope (see [`stake.md`](stake.md)).
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250 gas, wire churn).
 
-**Open**
-- Batched `register` reveals (keep `noBatching` on `commit`): saves ~21k intrinsic per extra
-  name in a multicall. Needs a short security review before implementation.
+**Applied**
+- Batched `register` reveals: `noBatching` is now only on `commit`; `register*` batches save
+  ~21k intrinsic per extra name. Same-tx commit+reveal is still impossible via the commit age
+  check (tested).
 - Blockies pre-sized buffer / allocation-free `_seedrand` (~1–4k per `tokenURI`, view-only;
   requires an SVG snapshot test to prove byte-identical output).
 - `L2Registry.setOwner` repeat-write skip applied; `ownerOfNode` namehash re-derivation kept

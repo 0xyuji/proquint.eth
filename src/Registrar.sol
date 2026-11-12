@@ -11,8 +11,9 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
  *         pricing, premium re-registration, renewals, reserve burns, and fee custody.
  * @dev Abstract component on `Config` — writes the shared state directly; every lifecycle check
  *      and every reclaim/burn tail is INLINE (no shared `_register`/`_mint`/`_burn` kernel).
- *      `commit`/`register*` carry a transient `noBatching` guard so a bundled tx can't skip the
- *      commit-reveal delay.
+ *      `commit` carries a transient `noBatching` guard. `register*` is batchable: the commit age
+ *      check (`now >= committedAt + MIN_COMMITMENT_AGE`) already makes a same-tx commit+reveal
+ *      impossible, so batching only saves intrinsic gas for pre-committed reveals.
  */
 abstract contract Registrar is Config {
     /* ─────────────────────────────── Commit ───────────────────────────────── */
@@ -61,7 +62,7 @@ abstract contract Registrar is Config {
      *      in place — its approval and the old owner's pointer/balance are cleared — then the
      *      record is overwritten. Everything here is inline: this is the hot path.
      */
-    function register(bytes32 input) external payable noBatching {
+    function register(bytes32 input) external payable {
         (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
         uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
         require(msg.value >= price, InsufficientPayment());
@@ -136,7 +137,7 @@ abstract contract Registrar is Config {
     /// @dev Minting to someone else requires that address to have opted in
     ///      (`Registry.setAcceptsReserves`), so a balance cannot be filled with unsolicited
     ///      reserves to exhaust the `MAX_IDS` cap.
-    function registerReserve(bytes32 input, address to) external payable noBatching {
+    function registerReserve(bytes32 input, address to) external payable {
         require(to != address(0), ZeroAddress());
         require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
         (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
@@ -201,7 +202,7 @@ abstract contract Registrar is Config {
     ///      strictly stronger, since it also points `to`'s primary at the name, so an
     ///      unsolicited mint here would let a payer claim a name *and* a reverse record on
     ///      another address's behalf.
-    function registerPremium(bytes32 input, address to) external payable noBatching {
+    function registerPremium(bytes32 input, address to) external payable {
         require(to != address(0), ZeroAddress());
         require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
         (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
