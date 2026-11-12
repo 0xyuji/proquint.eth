@@ -72,7 +72,9 @@ All 240 tests green; specs/AGENTS updated to the packed layout.
   (not even the SLOAD).
 - `renew` is inherently per-call: a *mutable* vault costs ~2,100 SLOAD on every renewal even when
   disabled; an *immutable/constant* vault costs ~6–10 gas and no SLOAD, at the price of a redeploy
-  to swap. Decision pending (see `stake.md` §8).
+  to swap. **Decided: mutable**, because `setStakeVault` now guards rotation (new vault bound to
+  this deployment; old vault must hold zero shares), so swapping cannot strand stake. The SLOAD is
+  the accepted cost of the optional module.
 - `cleanReserve`: no hook (helper `claim` survives the burn). `transferFrom`: no hook.
 - Pass the cached `vault` and already-read `prev_`/`id` straight into the one external call; do not
   wrap in a per-site helper or re-read `stakeVault`.

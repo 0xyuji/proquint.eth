@@ -153,13 +153,19 @@ per-module specs in `specs/`.
   `src/stake/IStakeVault.sol`; hooks live and opt-in (`Config.stakeVault`, `setStakeVault`, all
   try/catch). `test/Stake.t.sol` covers deposit/withdraw, funded renewal + shortfall, disabled and
   reverting-helper fallbacks, claim on burn/reclaim/`cleanReserve`, and fuzz invariants
-  (round-trip, draw ≤ cap) — 15 tests. **R1/R2 closed:** `test/fork/StakeFork.t.sol` passes
+  (round-trip, draw ≤ cap), plus adversarial regressions (paused-Lido sticky payee,
+  outsider cannot spend stake, burned-record deposits rejected, rotation guards) — 20 tests. **R1/R2 closed:** `test/fork/StakeFork.t.sol` passes
   against real mainnet Lido (`L1_RPC_URL` set; skips otherwise): deposit tracks the real share
   rate, renewal draws real stETH, full-value withdrawal exits with no dust. Measured module gas
   (median): deposit 172.7k, withdraw 78.1k, claim 72.6k, payRenewal 71.5k, valueOf 10.2k;
   register stays at the no-module cost when unused. Deploy wiring opt-in via
   `STETH_ADDRESS`/`STAKE_TREASURY`; alpha migration policy in `stake-research.md` §A.4b.
-  Suite 258 green.
+  **Adversarial hardening applied:** sticky `pendingPayee` on failed claims (Lido pause),
+  owner-only stake draws, live-record-only deposits, `setStakeVault` rotation guards
+  (bound-to-this-deployment + old vault empty), Lido-floor-aware draw rounding with exact
+  credit, `payRenewal` reentrancy guard, constructor/treasury validation, internal ID
+  normalization.
+  Suite 263 green.
 
 ---
 
