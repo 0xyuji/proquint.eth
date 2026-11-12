@@ -122,12 +122,18 @@ contract BridgeTest is Test {
     function test_bridge_ownerPushesSetOwner() public {
         address recipient = address(0xBEEF);
         vm.deal(alice, 1 ether);
+
+        // OP Stack forwards msg.value to the non-payable L2 entry point: value must be rejected.
         vm.prank(alice);
+        vm.expectRevert(bytes4(keccak256("NonZeroValue()")));
         manager.bridge{value: 0.1 ether}(TEST_ID, L2_CHAIN_ID, recipient);
+
+        vm.prank(alice);
+        manager.bridge(TEST_ID, L2_CHAIN_ID, recipient);
 
         assertEq(l1Messenger.lastTarget(), L2_TARGET);
         assertEq(l1Messenger.lastGasLimit(), MIN_GAS_LIMIT);
-        assertEq(l1Messenger.lastValue(), 0.1 ether);
+        assertEq(l1Messenger.lastValue(), 0);
 
         // The adapter frames the payload for the L2 receiver entry point.
         assertEq(

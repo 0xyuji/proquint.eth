@@ -331,4 +331,35 @@ contract ViewsTest is ProquintBaseTest {
         vm.expectRevert(Config.ZeroAddress.selector);
         registry.setTokenURI(address(0));
     }
+
+    function test_resolver_clearedOnBurn_andReregister() public {
+        // A custom resolver must not survive a burn: otherwise the next registrant inherits the
+        // previous owner's resolution pointer (and any records behind it).
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        assertEq(_resolverById(ID), address(resolver), "default at registration");
+        vm.prank(alice);
+        registry.setResolverForId(ID, address(0xBEEF));
+        assertEq(_resolverById(ID), address(0xBEEF));
+
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registrar.rejectReserve(ID);
+        assertEq(registry.resolverOfId(ID), address(0), "burned record has no resolver");
+
+        _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
+        assertEq(_resolverById(ID), address(resolver), "re-registration falls back to default");
+    }
+
+    function test_resolver_clearedOnReclaim() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(alice);
+        registry.setResolverForId(ID, address(0xBEEF));
+
+        vm.warp(block.timestamp + uint256(REGISTRATION_PERIOD) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1);
+        _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
+        assertEq(_resolverById(ID), address(resolver), "reclaim resets to the live default");
+    }
 }

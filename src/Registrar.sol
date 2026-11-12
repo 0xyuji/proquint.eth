@@ -70,22 +70,23 @@ abstract contract Registrar is Config {
         // Availability first: a doomed reveal must not burn the commitment.
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, NameNotAvailable());
 
-        // Consume the commitment inline (no shared helper on the hot path).
-        {
-            bytes32 c = _commitmentOf(ID, secret, msg.sender);
-            uint256 committedAt = commitments[c];
-            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-            delete commitments[c];
-        }
-
-        // The caller's primary must be free; a fully-lapsed pointer self-clears.
+        // The caller's primary must be free before the commitment is consumed (a doomed reveal
+        // must not burn it); a fully-lapsed pointer self-clears.
         uint256 p = _account[msg.sender].primary;
         if (p != 0 && block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END) {
             _account[msg.sender].primary = 0;
             p = 0;
         }
         require(p == 0, HasPrimary());
+
+        {
+            bytes32 c = _commitmentOf(ID, secret, msg.sender);
+            uint256 committedAt = commitments[c];
+            require(committedAt != 0, CommitmentTooOld());
+            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+            delete commitments[c];
+        }
 
         // Reclaim in place (or index a fresh slot).
         address prev_ = _token[tokenId].owner;
@@ -118,8 +119,9 @@ abstract contract Registrar is Config {
         // `0` means "use `defaultResolver`"; a fresh mint writes nothing, a reclaim only resets a
         // custom pointer (saves a cold SSTORE in the common case).
         if (prev_ != address(0)) {
-            address resolver_ = defaultResolver;
-            if (_resolverOf[tokenId] != resolver_) _resolverOf[tokenId] = resolver_;
+            // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
+            // and this cannot leak a prior owner's resolver into a fresh registration.
+            delete _resolverOf[tokenId];
         }
         emit Transfer(address(0), msg.sender, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -147,6 +149,7 @@ abstract contract Registrar is Config {
         {
             bytes32 c = _commitmentOf(ID, secret, to);
             uint256 committedAt = commitments[c];
+            require(committedAt != 0, CommitmentTooOld());
             require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
             require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
             delete commitments[c];
@@ -179,8 +182,9 @@ abstract contract Registrar is Config {
         _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].owner = to;
         if (prev_ != address(0)) {
-            address resolver_ = defaultResolver;
-            if (_resolverOf[tokenId] != resolver_) _resolverOf[tokenId] = resolver_;
+            // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
+            // and this cannot leak a prior owner's resolver into a fresh registration.
+            delete _resolverOf[tokenId];
         }
         emit Transfer(address(0), to, tokenId);
 
@@ -219,21 +223,23 @@ abstract contract Registrar is Config {
         uint256 totalPrice = priceWei(yrs, LibProquint.isTwin(ID)) + premium;
         require(msg.value >= totalPrice, InsufficientPayment());
 
-        {
-            bytes32 c = _commitmentOf(ID, secret, to);
-            uint256 committedAt = commitments[c];
-            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-            delete commitments[c];
-        }
-
-        // `to`'s primary must be free: self re-registration or a fully-lapsed pointer self-clears.
+        // `to`'s primary must be free before the commitment is consumed: self re-registration or
+        // a fully-lapsed pointer self-clears.
         uint256 p = _account[to].primary;
         if (p != 0 && (p == tokenId || block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END)) {
             _account[to].primary = 0;
             p = 0;
         }
         require(p == 0, HasPrimary());
+
+        {
+            bytes32 c = _commitmentOf(ID, secret, to);
+            uint256 committedAt = commitments[c];
+            require(committedAt != 0, CommitmentTooOld());
+            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+            delete commitments[c];
+        }
 
         // Reclaim (unconditional on this path).
         delete _approvals[tokenId];
@@ -255,10 +261,7 @@ abstract contract Registrar is Config {
         // forge-lint: disable-next-line(unsafe-typecast)
         _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].owner = to;
-        {
-            address resolver_ = defaultResolver;
-            if (_resolverOf[tokenId] != resolver_) _resolverOf[tokenId] = resolver_;
-        }
+        delete _resolverOf[tokenId];
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[to].primary = uint32(tokenId);
@@ -314,6 +317,7 @@ abstract contract Registrar is Config {
 
         // Burn inline: clear the record.
         delete _approvals[tokenId];
+        delete _resolverOf[tokenId];
         _token[tokenId].expiry = 0;
         unchecked {
             --_account[msg.sender].balance;
@@ -338,6 +342,7 @@ abstract contract Registrar is Config {
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, Expired());
 
         delete _approvals[tokenId];
+        delete _resolverOf[tokenId];
         _token[tokenId].expiry = 0;
         unchecked {
             --_account[owner_].balance;

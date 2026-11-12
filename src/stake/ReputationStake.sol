@@ -11,6 +11,7 @@ interface IProquintCore {
     function registerReserve(bytes32 input, address to) external payable;
     function renew(bytes5 input) external payable returns (uint64);
     function ownerOfId(bytes4 id) external view returns (address);
+    function ownerOf(uint256 tokenId) external view returns (address);
     function acceptsReserves(address account) external view returns (bool);
     function expiry(uint256 tokenId) external view returns (uint64);
 }
@@ -31,6 +32,7 @@ contract ReputationStake is ReentrancyGuardTransient {
     error RecipientNotOptedIn();
     error NotDepositorsName();
     error NotRegistered();
+    error KeeperLimitedToOneYear();
 
     event Deposited(bytes4 indexed id, address indexed owner, uint256 amount);
     event Withdrawn(bytes4 indexed id, address indexed owner, uint256 amount);
@@ -49,18 +51,22 @@ contract ReputationStake is ReentrancyGuardTransient {
 
     /* ─────────────────────────────── Credit ──────────────────────────────── */
 
-    /// @notice Add ETH credit for `id`. The first depositor becomes the credit owner.
+    /// @notice Add ETH credit for `id`. The first depositor becomes the credit owner; after that
+    ///         only the credit owner may top up (no third-party capture of the bucket).
     function deposit(bytes4 id) external payable nonReentrant {
         require(msg.value != 0, ZeroAmount());
-        uint32 tokenId = uint32(LibProquint.normalize(id));
+        bytes4 ID = LibProquint.normalize(id);
+        uint32 tokenId = uint32(ID);
         address owner = creditOwner[tokenId];
         if (owner == address(0)) {
             creditOwner[tokenId] = msg.sender;
+        } else {
+            require(msg.sender == owner, NotCreditOwner());
         }
         uint256 next = creditOf[tokenId] + msg.value;
         require(next <= type(uint128).max, ZeroAmount());
         creditOf[tokenId] = uint128(next);
-        emit Deposited(id, msg.sender, msg.value);
+        emit Deposited(ID, msg.sender, msg.value);
     }
 
     /// @notice Withdraw credit. Only the depositor-bound credit owner may withdraw.
@@ -75,7 +81,7 @@ contract ReputationStake is ReentrancyGuardTransient {
         }
         (bool ok,) = msg.sender.call{value: amount}("");
         require(ok, ZeroAmount());
-        emit Withdrawn(id, msg.sender, amount);
+        emit Withdrawn(bytes4(tokenId), msg.sender, amount);
     }
 
     /* ─────────────────────── Staked lifecycle entries ────────────────────── */
@@ -105,7 +111,15 @@ contract ReputationStake is ReentrancyGuardTransient {
 
         address creditHolder = creditOwner[tokenId];
         if (creditHolder == address(0)) revert NotDepositorsName();
-        if (core.ownerOfId(ID) != creditHolder) revert NotDepositorsName();
+        // Raw owner: `ownerOfId` returns 0 through grace, but grace is exactly when renewal must
+        // still work. `ownerOf` reverts only once the record is burned.
+        address recordOwner;
+        try core.ownerOf(uint256(tokenId)) returns (address o) {
+            recordOwner = o;
+        } catch {}
+        if (recordOwner != creditHolder) revert NotDepositorsName();
+        // A keeper (not the credit owner) may only extend by one year; the owner chooses terms.
+        if (msg.sender != creditHolder && yrs != 1) revert KeeperLimitedToOneYear();
 
         uint64 exp = core.expiry(uint256(tokenId));
         if (exp == 0 || exp == type(uint64).max) revert NotRegistered();

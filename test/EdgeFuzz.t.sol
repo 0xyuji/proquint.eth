@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {CoreFixture} from "./CoreFixture.sol";
 import {Config} from "src/Config.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+import {ReputationStake} from "src/stake/ReputationStake.sol";
 
 /// @notice Boundary and invariant fuzzing for pricing, commit-reveal, lifecycle seams, and the
 ///         node adapter.
@@ -139,8 +140,13 @@ contract EdgeFuzzTest is CoreFixture {
         b = uint96(bound(b, 1, 5 ether));
         vm.prank(alice);
         stake.deposit{value: a}(TEST_ID);
-        vm.prank(bob); // top-ups are allowed; creditOwner stays alice
+        vm.prank(alice); // only the credit owner may top up
         stake.deposit{value: b}(TEST_ID);
+
+        // Third parties cannot capture the bucket.
+        vm.prank(bob);
+        vm.expectRevert(ReputationStake.NotCreditOwner.selector);
+        stake.deposit{value: 1}(TEST_ID);
 
         w = uint96(bound(w, 0, uint256(a) + uint256(b)));
         if (w != 0) {

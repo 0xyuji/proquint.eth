@@ -21,6 +21,7 @@ contract OPStackAdapter is IBridgeAdapter {
     error ZeroAddress();
     error Unauthorized();
     error GasLimitOverflow();
+    error NonZeroValue();
 
     /// @dev The L2 receiver entry point (`bytes4(keccak256("onL1Message(bytes)")) == 0x33402ec6`).
     bytes4 internal constant ON_L1_MESSAGE_SELECTOR = bytes4(keccak256("onL1Message(bytes)"));
@@ -37,6 +38,9 @@ contract OPStackAdapter is IBridgeAdapter {
     /// @inheritdoc IBridgeAdapter
     function send(uint256, address target, uint256 extra, bytes calldata payload) external payable {
         require(msg.sender == manager, Unauthorized());
+        // `L2Bridge.onL1Message` is non-payable; OP Stack forwards msg.value to the target, so any
+        // value would make the message permanently unrelayable and lock the ETH in the messenger.
+        require(msg.value == 0, NonZeroValue());
         require(extra <= type(uint32).max, GasLimitOverflow());
         // forge-lint: disable-next-line(unsafe-typecast)
         uint32 minGasLimit = uint32(extra);

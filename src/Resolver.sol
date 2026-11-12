@@ -219,20 +219,23 @@ contract UniversalResolver {
             results = new bytes[](calls.length);
             bytes32 lastNode;
             address lastDelegate;
+            bool hasLast;
             for (uint256 i; i < calls.length; ++i) {
                 bytes memory c = calls[i];
                 if (c.length <= 35) continue;
 
                 bytes32 node = LibBytes.load(c, 4);
                 // Cache the routing decision per node: a multicall usually targets one name, and
-                // `_activeDelegate` costs two SLOADs plus an external owner lookup.
+                // `_activeDelegate` costs two SLOADs plus an external owner lookup. `hasLast` keeps
+                // node 0 from being mistaken for the initial cache state.
                 address delegate;
-                if (node == lastNode) {
+                if (hasLast && node == lastNode) {
                     delegate = lastDelegate;
                 } else {
                     delegate = _activeDelegate(node);
                     lastNode = node;
                     lastDelegate = delegate;
+                    hasLast = true;
                 }
                 if (delegate != address(0)) {
                     results[i] = _delegateResolve(delegate, c);

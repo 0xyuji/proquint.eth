@@ -100,21 +100,50 @@ contract ReputationStakeTest is CoreFixture {
         stake.renewWithStake(_renewInput(TEST_ID, 1));
     }
 
-    function test_multiFunder_cannotWithdraw() public {
+    function test_secondFunder_cannotDepositOrWithdraw() public {
         vm.prank(alice);
         stake.deposit{value: 0.02 ether}(TEST_ID);
-        vm.prank(bob);
-        stake.deposit{value: 0.01 ether}(TEST_ID);
-        assertEq(stake.weightOf(TEST_ID), 0.03 ether);
         assertEq(stake.creditOwner(uint32(LibProquint.normalize(TEST_ID))), alice);
 
+        // A third party can neither top up nor withdraw the bucket.
+        vm.prank(bob);
+        vm.expectRevert(ReputationStake.NotCreditOwner.selector);
+        stake.deposit{value: 0.01 ether}(TEST_ID);
         vm.prank(bob);
         vm.expectRevert(ReputationStake.NotCreditOwner.selector);
         stake.withdraw(TEST_ID, 0.01 ether);
 
         vm.prank(alice);
+        stake.deposit{value: 0.01 ether}(TEST_ID);
+        vm.prank(alice);
         stake.withdraw(TEST_ID, 0.03 ether);
         assertEq(stake.weightOf(TEST_ID), 0);
+    }
+
+    function test_renewWithStake_worksInGrace() public {
+        uint256 tokenId = _registerPrimary(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        stake.deposit{value: 0.05 ether}(TEST_ID);
+        uint64 exp = registry.expiry(tokenId);
+        vm.warp(uint256(exp) + 1); // grace: ownerOfId is 0, raw owner still alice
+
+        vm.prank(bob);
+        stake.renewWithStake(_renewInput(TEST_ID, 1));
+        assertGt(registry.expiry(tokenId), exp);
+    }
+
+    function test_keeprCannotChooseMultiYear() public {
+        _registerPrimary(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        stake.deposit{value: 1 ether}(TEST_ID);
+
+        vm.prank(bob);
+        vm.expectRevert(ReputationStake.KeeperLimitedToOneYear.selector);
+        stake.renewWithStake(_renewInput(TEST_ID, 2));
+
+        // The credit owner may choose the term.
+        vm.prank(alice);
+        stake.renewWithStake(_renewInput(TEST_ID, 2));
     }
 
     function test_fullLifecycle_registerRenewSell() public {

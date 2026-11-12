@@ -60,6 +60,7 @@ interface IProquint {
     event TokenURIUpdated(address indexed oldGenerator, address indexed newGenerator);
     event Committed(bytes32 indexed commitment, address indexed committer);
     event Renewed(bytes4 indexed id, uint64 newExpiry);
+    event FeesWithdrawn(address indexed owner, uint256 amount);
 
     // ============ ERC173 ============
     function owner() external view returns (address);
