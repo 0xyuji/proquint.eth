@@ -5,7 +5,6 @@ import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
 import {IStakeVault} from "./stake/IStakeVault.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
-
 /**
  * @title Registrar
  * @notice The business end of the proquint contract: commit-reveal registration, exponential
@@ -260,13 +259,13 @@ abstract contract Registrar is Config {
         uint256 remaining = exp > block.timestamp ? exp - block.timestamp : 0;
         uint256 price = renewPriceWei(yrs, remaining, LibProquint.isTwin(ID));
 
-        // Optional stake: draw up to the price from the ID's stake, then charge the rest.
-        // A helper failure must never block renewal — fall through to the full price.
+        // Optional stake: only the record owner may draw from their own stake; permissionless
+        // renewers pay ETH. A helper failure must never block renewal.
         uint256 rebate;
         address vault = stakeVault;
-        if (vault != address(0)) {
+        if (vault != address(0) && _token[tokenId].owner == msg.sender) {
             try IStakeVault(vault).payRenewal(ID, price) returns (uint256 paid) {
-                rebate = paid;
+                rebate = paid > price ? price : paid;
             } catch {}
         }
         require(msg.value + rebate >= price, InsufficientPayment());
@@ -318,6 +317,9 @@ abstract contract Registrar is Config {
         require(owner_ != address(0), NotMinted());
         require(_account[owner_].primary != tokenId, PrimaryLocked());
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, Expired());
+        // Release the holder's stake before the record disappears: after the burn the raw
+        // record is gone, and a later fresh registration must never inherit it.
+        _claimStake(ID);
         delete _approvals[tokenId];
         _token[tokenId].expiry = 0;
         // See `rejectReserve`: the resolver pointer intentionally survives the burn.

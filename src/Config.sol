@@ -18,6 +18,8 @@ abstract contract Config {
     error Expired();
     error NotOwner();
     error PrimaryLocked();
+    error StakeOutstanding();
+    error InvalidStakeVault();
     error HasPrimary();
     error TooManyIds();
     // ERC-721

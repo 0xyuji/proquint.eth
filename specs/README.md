@@ -13,9 +13,9 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`resolver.md`](resolver.md) | Metadata records | `src/Resolver.sol` |
 | [`utils.md`](utils.md) | Encoding / metadata | `src/utils/*.sol` |
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
-| [`stake.md`](stake.md) | *Proposal:* optional prepaid stake module — design, scope, research | — |
+| [`stake.md`](stake.md) | Optional prepaid stake module (implemented, opt-in) | `src/stake/**` |
 | [`stake-research.md`](stake-research.md) | *Proposal:* Registrar extraction cost + research/test backlog | — |
-| [`gas-golfing.md`](gas-golfing.md) | *Proposal:* core gas golfing & simplification backlog | `src/**` |
+| [`gas-golfing.md`](gas-golfing.md) | Core gas golfing & simplification (Tiers 1–3 applied) | `src/**` |
 
 ## System overview
 

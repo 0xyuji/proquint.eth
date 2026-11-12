@@ -39,8 +39,9 @@ Proquint (immutable: names, ownership, expiry, resolver)
 interface IStakeVault {
     /// @notice Deposit msg.value into `id`'s stake (live owner only).
     function deposit(bytes4 id) external payable;
-    /// @notice Deposit existing stETH shares (rate-limit fallback path; needs allowance).
-    function depositShares(bytes4 id, uint256 sharesAmount) external;
+    /// @notice Deposit existing stETH worth `amountInEth` (rate-limit fallback; Lido's
+    ///         allowance is denominated in tokens, not shares).
+    function depositStEth(bytes4 id, uint256 amountInEth) external;
     /// @notice Withdraw stETH worth `amountInEth` to the entitled party.
     function withdraw(bytes4 id, uint256 amountInEth) external;
     /// @notice Draw up to `maxStEthIn` (ETH terms) towards a renewal; returns ETH paid.
@@ -52,15 +53,24 @@ interface IStakeVault {
     /// @notice Party entitled to `id`'s remaining stake (record owner, else last owner).
     function entitledOf(bytes4 id) external view returns (address);
     /// @notice Release all of the stake to `entitledOf` — the only release primitive,
-    ///         permissionless to trigger; used by the reclaim/burn hooks.
+    ///         permissionless to trigger; used by the reclaim/burn hooks. A failed transfer
+    ///         pins the beneficiary in `pendingPayee` instead of reverting.
     function claim(bytes4 id) external;
+    /// @notice The Proquint deployment this vault is bound to.
+    function proquint() external view returns (address);
+    /// @notice Total shares held across all IDs (nonzero blocks vault rotation).
+    function totalSharesHeld() external view returns (uint256);
 }
 ```
 
 `claim(id)` is the one release primitive; register/burn hooks call it and there is no separate
-"release". It never touches stETH in the core. Rounding: deposits credit submit's returned
-shares; `valueOf` rounds down; draws round shares up (protocol-favourable). Withdrawing the full
-`valueOf` exits the position entirely (no dust).
+"release". It never touches stETH in the core. **Sticky entitlement:** if a release cannot
+transfer (Lido stopped, backend failure), the vault keeps the shares and records
+`pendingPayee[id]`; only that party can later claim/withdraw, so a reclaim by someone else can
+never inherit the stake. Rounding: deposits credit submit's returned shares; `valueOf` floors;
+draws take one extra share when the floored value would land below the quote (protocol-favourable,
+capped at the position) and credit exactly the ETH value moved. Withdrawing the full `valueOf`
+exits the position entirely (no dust).
 - **Registrar policy layer is the design intent**, but the current deployment is one immutable
   `Proquint`; extraction cost is measured in [`stake-research.md`](stake-research.md) §A and the
   alpha decision is recorded there. The helper boundary is the first modular seam and does not
@@ -74,9 +84,12 @@ shares; `valueOf` rounds down; draws round shares up (protocol-favourable). With
 
 - `price` for `register*`/`renew` is unchanged (exponential upfront, ~365 szabo/year marginal).
 - **Optional stake:** instead of refunding `msg.value − price`, the excess is deposited to the ID's
-  stake **only via an explicit call** (`stake(id) payable` recommended; an opt-in flag is the
-  alternative). Today's refund behavior must never silently change.
-- **Renewal draw (settlement rule, unambiguous):** price is quoted in ETH; the helper transfers
+  stake **only via an explicit call** (`deposit(id) payable`; `depositStEth` for existing stETH).
+  Today's refund behavior must never silently change. Deposits require a **live record** and the
+  current owner; burned/lapsed slots cannot be funded (prevents orphaned stake).
+- **Renewal draw (owner-only):** only the record owner's `renew` may draw the stake;
+  permissionless renewers pay ETH and leave the stake untouched (no involuntary liquidation).
+  Price is quoted in ETH; the helper transfers
   **stETH** worth exactly that quote to the treasury, converting via Lido's own share rate
   (`getSharesByPooledEth(price)`, rounds up → protocol-favourable, `shares[id] -= ceil`). No DEX,
   no swap, no liquidation — the treasury holds stETH. The caller pays only the shortfall in ETH.
@@ -130,11 +143,13 @@ input).
 | `register` / `registerReserve` / `registerPremium` reclaim blocks (`prev_` already read) | release/claim before the record write | funds stay claimable; registration proceeds |
 | `renew` | quote + draw before the `_token[].expiry` write | caught; pure-payment path runs unchanged |
 | `rejectReserve` (owner burn) | release stake to the burner | fallback escrow |
-| `cleanReserve` (anyone, fully-free) | **none** — `claim(id)` survives the burn; `lastOwner` in the helper prevents stranding | — |
+| `cleanReserve` (anyone, fully-free) | `claim(id)` before the record is deleted — burn paths must not leave stake whose `entitledOf` would flip to a later registrant | funds released; burn proceeds even if the helper reverts |
 | `transferFrom` / resolver writes / commit-reveal / bridge | none | — |
 
-`lastOwner[id]` (helper storage, only for staked IDs) is required because `cleanReserve` deletes
-the record without a reclaim — the v4 claim that `prev_` is always enough was wrong.
+`lastOwner[id]` (helper storage, only for staked IDs) backs claims after a record is gone.
+Burn paths (`rejectReserve`, `cleanReserve`) settle at burn time, so a fresh registration
+(`prev_ == 0`) can never inherit stake — this closes the hole the earlier design had, where
+`cleanReserve` deleted the record without a reclaim.
 
 ## 6. Invariants
 
@@ -168,8 +183,9 @@ Recorded decisions:
 - **`autoRenew`:** dropped for v1.
 - **Premium compensation:** deferred; `claim` returns the leftover stake.
 
-Still open: dapp stake/weight views; exact `payRenewal` rounding direction at the 1-wei boundary;
-whether `renew` reads a mutable or immutable `stakeVault` (gas vs upgradeability — see gas audit).
+Still open: dapp stake/weight views. Resolved: `stakeVault` stays mutable (rotation is guarded —
+new vault must be bound to this deployment and the old vault must hold zero shares); `payRenewal`
+rounding is protocol-favourable with one extra share, credited at the moved value.
 
 ## Sources
 

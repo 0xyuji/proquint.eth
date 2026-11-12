@@ -12,11 +12,18 @@ import {IStakeVault} from "src/stake/IStakeVault.sol";
 /// @dev Share-based stETH stand-in: 1:1 at genesis, yield raises `pooledEth` (rate rises).
 contract MockStETH {
     mapping(address => uint256) public sharesOf;
+    /// @dev Allowances are nominated in tokens (ETH), matching Lido's `transferSharesFrom`.
     mapping(address => mapping(address => uint256)) public allowance;
     uint256 public totalShares;
     uint256 public pooledEth;
+    bool public paused;
+
+    function setPaused(bool p) external {
+        paused = p;
+    }
 
     function submit(address) external payable returns (uint256 shares) {
+        require(!paused, "stopped");
         shares = totalShares == 0 ? msg.value : (msg.value * totalShares) / pooledEth;
         sharesOf[msg.sender] += shares;
         totalShares += shares;
@@ -28,7 +35,8 @@ contract MockStETH {
     }
 
     function getSharesByPooledEth(uint256 eth) public view returns (uint256) {
-        return totalShares == 0 ? eth : (eth * totalShares + pooledEth - 1) / pooledEth;
+        // Lido floors this conversion.
+        return totalShares == 0 ? eth : (eth * totalShares) / pooledEth;
     }
 
     function balanceOf(address who) external view returns (uint256) {
@@ -36,14 +44,17 @@ contract MockStETH {
     }
 
     function transferShares(address to, uint256 shares) external returns (uint256) {
+        require(!paused, "stopped");
         sharesOf[msg.sender] -= shares;
         sharesOf[to] += shares;
     }
 
     function transferSharesFrom(address from, address to, uint256 shares) external returns (uint256) {
+        require(!paused, "stopped");
+        uint256 tokens = getPooledEthByShares(shares);
         uint256 allowed = allowance[from][msg.sender];
-        require(allowed >= shares, "allowance");
-        if (allowed != type(uint256).max) allowance[from][msg.sender] = allowed - shares;
+        require(allowed >= tokens, "allowance");
+        if (allowed != type(uint256).max) allowance[from][msg.sender] = allowed - tokens;
         sharesOf[from] -= shares;
         sharesOf[to] += shares;
     }
@@ -60,6 +71,16 @@ contract MockStETH {
 
 /// @dev Vault that always reverts, to prove the hooks are failure-contained.
 contract RevertingVault {
+    address public immutable proquint;
+
+    constructor(address proquint_) {
+        proquint = proquint_;
+    }
+
+    function totalSharesHeld() external pure returns (uint256) {
+        return 0;
+    }
+
     function claim(bytes4) external pure {
         revert("nope");
     }
@@ -236,7 +257,7 @@ contract StakeTest is Test {
 
     function test_renew_survivesRevertingVault() public {
         uint256 tokenId = _register(alice, TEST_ID, TEST_SECRET);
-        RevertingVault bad = new RevertingVault();
+        RevertingVault bad = new RevertingVault(address(proquint));
         vm.prank(deployer);
         proquint.setStakeVault(address(bad));
 
@@ -310,9 +331,9 @@ contract StakeTest is Test {
         assertEq(proquint.ownerOf(uint256(uint32(TEST_ID))), bob);
     }
 
-    function test_claim_survivesCleanReserve() public {
-        // Reserve burn: the record is gone before any claim hook, so the stored `lastOwner`
-        // backstop must release the stake.
+    function test_claim_paysHolderOnCleanReserve() public {
+        // Reserve burn is permissionless; the hook must release the stake at burn time so a
+        // later fresh registration can never inherit it.
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.prank(bob);
         proquint.setAcceptsReserves(true);
@@ -327,12 +348,96 @@ contract StakeTest is Test {
         vm.prank(bob);
         vault.deposit{value: 0.02 ether}(ID);
         vm.warp(block.timestamp + REGISTRATION_PERIOD + GRACE_PERIOD + PREMIUM_PERIOD + 1);
-        proquint.cleanReserve(ID); // permissionless, no hook
 
-        // After the burn the raw record is gone; `claim` falls back to the stored last owner.
         uint256 before = steth.balanceOf(bob);
-        vault.claim(ID);
-        assertGt(steth.balanceOf(bob), before, "last owner released");
+        proquint.cleanReserve(ID);
+        assertGt(steth.balanceOf(bob), before, "holder paid at burn");
         assertEq(vault.valueOf(ID), 0);
+
+        // A newcomer registering the freed id starts from zero.
+        _register(alice, TEST_ID, TEST_SECRET);
+        assertEq(vault.valueOf(TEST_ID), 0);
+    }
+
+    /* ── Adversarial regressions ───────────────────────────────────── */
+
+    function test_renew_nonOwnerCannotSpendStake() public {
+        uint256 tokenId = _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: 0.02 ether}(TEST_ID);
+        uint256 stakeBefore = vault.valueOf(TEST_ID);
+
+        uint64 exp = proquint.expiry(tokenId);
+        uint256 price = _renewPrice(TEST_ID, uint256(exp) - block.timestamp);
+        // Bob renews with fresh ETH: the stake is untouched.
+        vm.prank(bob);
+        registrar.renew{value: price}(_renewInput(TEST_ID));
+
+        assertGt(proquint.expiry(tokenId), exp);
+        assertEq(vault.valueOf(TEST_ID), stakeBefore, "stake untouched by outsider");
+    }
+
+    function test_claim_pausedLido_pinsPayeeToOldOwner() public {
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: 0.02 ether}(TEST_ID);
+
+        vm.warp(block.timestamp + REGISTRATION_PERIOD + GRACE_PERIOD + PREMIUM_PERIOD + 1);
+        steth.setPaused(true); // Lido stopped: transfers revert
+
+        // Bob reclaims; the claim cannot transfer and must pin the beneficiary to Alice.
+        _register(bob, TEST_ID, TEST_SECRET);
+        assertEq(vault.pendingPayee(uint256(uint32(TEST_ID))), alice, "pending payee pinned");
+        assertEq(vault.entitledOf(TEST_ID), alice);
+
+        steth.setPaused(false);
+        vm.prank(bob);
+        vm.expectRevert(StakeVault.NotOwner.selector);
+        vault.withdraw(TEST_ID, 0.001 ether);
+
+        uint256 before = steth.balanceOf(alice);
+        vault.claim(TEST_ID);
+        assertGt(steth.balanceOf(alice), before, "old owner paid");
+        assertEq(vault.valueOf(TEST_ID), 0);
+        assertEq(vault.pendingPayee(uint256(uint32(TEST_ID))), address(0));
+    }
+
+    function test_deposit_revertsOnBurnedRecord() public {
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        proquint.clearPrimary();
+        vm.prank(alice);
+        registrar.rejectReserve(TEST_ID);
+
+        vm.prank(alice);
+        vm.expectRevert(StakeVault.NameNotLive.selector);
+        vault.deposit{value: 0.01 ether}(TEST_ID);
+    }
+
+    function test_depositStEth_usesTokenAllowance() public {
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.startPrank(alice);
+        steth.submit{value: 0.02 ether}(address(0)); // hold stETH to deposit
+        steth.approve(address(vault), 0.01 ether);
+        vault.depositStEth(TEST_ID, 0.01 ether);
+        vm.stopPrank();
+        assertApproxEqAbs(vault.valueOf(TEST_ID), 0.01 ether, 2);
+    }
+
+    function test_setStakeVault_guards() public {
+        // A vault bound to another deployment is rejected.
+        Proquint other = new Proquint(deployer);
+        StakeVault foreign = new StakeVault(address(steth), address(other), treasury);
+        vm.prank(deployer);
+        vm.expectRevert(Config.InvalidStakeVault.selector);
+        proquint.setStakeVault(address(foreign));
+
+        // Rotation is refused while positions are open.
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: 0.02 ether}(TEST_ID);
+        vm.prank(deployer);
+        vm.expectRevert(Config.StakeOutstanding.selector);
+        proquint.setStakeVault(address(0));
     }
 }

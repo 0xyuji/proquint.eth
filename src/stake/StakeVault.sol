@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
+import {LibProquint} from "../utils/LibProquint.sol";
 
 interface ILido {
     function submit(address referral) external payable returns (uint256 shares);
@@ -16,27 +17,28 @@ interface ILido {
 
 interface IProquintOwner {
     function ownerOf(uint256 tokenId) external view returns (address);
+    function expiry(uint256 tokenId) external view returns (uint64);
 }
 
 /// @title StakeVault
 /// @notice Optional prepaid-renewal stake module for Proquint. Holds stETH for all IDs in one
-///         contract and attributes value per ID via Lido shares (Lido's own recommended pattern):
-///         `valueOf(id) = getPooledEthByShares(shares[id])`. No basis, no yield accounting, no
-///         swaps: renewals draw stETH to the treasury at Lido's share rate, withdrawals deliver
-///         stETH to the owner, and the remaining stake always belongs to the entitled party.
-/// @dev The core calls `payRenewal` on `renew` and `claim` on reclaim/burn paths, all behind
-///      `Config.stakeVault != 0` and try/catch. Nothing here can block naming operations.
+///         contract and attributes value per ID via Lido shares: `valueOf(id) =
+///         getPooledEthByShares(shares[id])`. No basis, no yield accounting, no swaps.
+/// @dev Entitlement is sticky under failure: if a release cannot transfer (e.g. Lido is paused)
+///      the vault records `pendingPayee[id]`, so a later reclaim by someone else can never
+///      redirect the stake. All IDs are normalized internally.
 contract StakeVault is ReentrancyGuardTransient {
     error ZeroAddress();
     error NotOwner();
     error NotProquint();
     error AmountTooLarge();
-    error NothingToWithdraw();
+    error NameNotLive();
 
     event Staked(bytes4 indexed id, address indexed owner, uint256 shares);
     event Withdrawn(bytes4 indexed id, address indexed owner, uint256 shares);
     event RenewalPaid(bytes4 indexed id, uint256 paidEth, uint256 shares);
     event Claimed(bytes4 indexed id, address indexed owner, uint256 shares);
+    event ClaimPending(bytes4 indexed id, address indexed payee, uint256 shares);
 
     ILido public immutable stETH;
     IProquintOwner public immutable proquint;
@@ -44,9 +46,14 @@ contract StakeVault is ReentrancyGuardTransient {
 
     mapping(uint256 id => uint128 shares) public sharesOf;
     mapping(uint256 id => address owner) public lastOwner;
+    /// @dev Non-zero means a release failed and this party is owed `sharesOf[id]`.
+    mapping(uint256 id => address payee) public pendingPayee;
+    /// @dev Sum of all `sharesOf`; guards vault rotation in the core.
+    uint256 public totalSharesHeld;
 
     constructor(address stETH_, address proquint_, address treasury_) {
         require(stETH_ != address(0) && proquint_ != address(0) && treasury_ != address(0), ZeroAddress());
+        require(treasury_ != stETH_ && treasury_ != address(this), ZeroAddress());
         stETH = ILido(stETH_);
         proquint = IProquintOwner(proquint_);
         treasury = treasury_;
@@ -59,36 +66,42 @@ contract StakeVault is ReentrancyGuardTransient {
 
     /* ─────────────────────────────── Entry ───────────────────────────────── */
 
-    /// @notice Deposit ETH into `id`'s stake. Only the address currently owning the record.
+    /// @notice Deposit ETH into `id`'s stake. Only the live record owner.
     function deposit(bytes4 id) external payable nonReentrant {
         require(msg.value != 0, AmountTooLarge());
-        require(msg.sender == _entitled(id), NotOwner());
+        bytes4 ID = LibProquint.normalize(id);
+        _requireLiveOwner(ID);
         uint256 shares = stETH.submit{value: msg.value}(address(0));
-        _credit(id, msg.sender, shares);
+        _credit(ID, msg.sender, shares);
     }
 
-    /// @notice Deposit existing stETH shares (rebase-agnostic path; requires allowance).
-    /// @dev Used when Lido's staking rate limit blocks `submit`; same ownership rule.
-    function depositShares(bytes4 id, uint256 sharesAmount) external nonReentrant {
-        require(sharesAmount != 0, AmountTooLarge());
-        require(msg.sender == _entitled(id), NotOwner());
-        stETH.transferSharesFrom(msg.sender, address(this), sharesAmount);
-        _credit(id, msg.sender, sharesAmount);
+    /// @notice Deposit existing stETH for `id` (rate-limit fallback). `amountInEth` is the
+    ///         stETH amount, matching Lido's allowance denomination (tokens, not shares).
+    function depositStEth(bytes4 id, uint256 amountInEth) external nonReentrant {
+        require(amountInEth != 0, AmountTooLarge());
+        bytes4 ID = LibProquint.normalize(id);
+        _requireLiveOwner(ID);
+        uint256 shares = stETH.getSharesByPooledEth(amountInEth);
+        require(shares != 0, AmountTooLarge());
+        stETH.transferSharesFrom(msg.sender, address(this), shares);
+        _credit(ID, msg.sender, shares);
     }
 
     /* ─────────────────────────────── Owner ops ───────────────────────────── */
 
-    /// @notice Withdraw stETH worth `amountInEth` to the entitled party.
+    /// @notice Withdraw stETH worth `amountInEth` to the entitled party. Withdrawing the full
+    ///         value exits the position entirely.
     function withdraw(bytes4 id, uint256 amountInEth) external nonReentrant {
-        address payee = _entitled(id);
+        bytes4 ID = LibProquint.normalize(id);
+        uint256 tokenId = uint256(uint32(ID));
+        address payee = _entitled(tokenId);
         require(msg.sender == payee, NotOwner());
-        uint256 tokenId = uint256(uint32(id));
         uint256 held = sharesOf[tokenId];
         uint256 value = stETH.getPooledEthByShares(held);
         require(amountInEth != 0 && amountInEth <= value, AmountTooLarge());
+
         uint256 sharesOut;
         if (amountInEth >= value) {
-            // Withdrawing the full value exits the position entirely (no dust left behind).
             sharesOut = held;
         } else {
             sharesOut = stETH.getSharesByPooledEth(amountInEth);
@@ -96,80 +109,123 @@ contract StakeVault is ReentrancyGuardTransient {
         }
         unchecked {
             sharesOf[tokenId] = uint128(held - sharesOut);
+            totalSharesHeld -= sharesOut;
         }
-        lastOwner[uint256(uint32(id))] = payee;
+        lastOwner[tokenId] = payee;
+        if (sharesOf[tokenId] == 0) pendingPayee[tokenId] = address(0);
         stETH.transferShares(payee, sharesOut);
-        emit Withdrawn(id, payee, sharesOut);
+        emit Withdrawn(ID, payee, sharesOut);
     }
 
     /* ─────────────────────────────── Core hooks ──────────────────────────── */
 
     /// @notice Draw up to `maxStEthIn` (ETH terms) of `id`'s stake to the treasury.
-    /// @return paidEth The ETH value actually moved (rounds down; shares round up).
-    function payRenewal(bytes4 id, uint256 maxStEthIn) external onlyProquint returns (uint256 paidEth) {
-        uint256 tokenId = uint256(uint32(id));
+    /// @dev Returns the ETH value actually moved (`getPooledEthByShares(sharesOut)`), so the core
+    ///      credits exactly what left the vault. A pending release blocks draws.
+    function payRenewal(bytes4 id, uint256 maxStEthIn)
+        external
+        onlyProquint
+        nonReentrant
+        returns (uint256 paidEth)
+    {
+        bytes4 ID = LibProquint.normalize(id);
+        uint256 tokenId = uint256(uint32(ID));
         uint256 held = sharesOf[tokenId];
-        if (held == 0) return 0;
+        if (held == 0 || pendingPayee[tokenId] != address(0)) return 0;
 
         uint256 value = stETH.getPooledEthByShares(held);
-        paidEth = value < maxStEthIn ? value : maxStEthIn;
+        uint256 cap = value < maxStEthIn ? value : maxStEthIn;
+        if (cap == 0) return 0;
+
+        uint256 sharesOut = stETH.getSharesByPooledEth(cap);
+        if (sharesOut > held) sharesOut = held;
+        if (sharesOut == 0) return 0;
+        paidEth = stETH.getPooledEthByShares(sharesOut);
+        // Lido floors shares→ETH; take one extra share (bounded by the position) so a funded
+        // draw covers the quoted price instead of landing 1–2 wei short.
+        if (paidEth < cap && sharesOut < held) {
+            unchecked {
+                ++sharesOut;
+            }
+            paidEth = stETH.getPooledEthByShares(sharesOut);
+        }
         if (paidEth == 0) return 0;
 
-        uint256 sharesOut = stETH.getSharesByPooledEth(paidEth);
-        if (sharesOut > held) {
-            sharesOut = held;
-            paidEth = stETH.getPooledEthByShares(sharesOut);
-            if (paidEth == 0) return 0;
-        }
         unchecked {
             sharesOf[tokenId] = uint128(held - sharesOut);
+            totalSharesHeld -= sharesOut;
         }
-        lastOwner[tokenId] = _entitled(id);
         stETH.transferShares(treasury, sharesOut);
-        emit RenewalPaid(id, paidEth, sharesOut);
+        emit RenewalPaid(ID, paidEth, sharesOut);
     }
 
-    /// @notice Release the ID's whole stake to the entitled party.
-    /// @dev Called by the core before reclaiming/burning a record; permissionless to trigger.
+    /// @notice Release the ID's whole stake to the entitled party. Never reverts on a failed
+    ///         transfer: the beneficiary is recorded in `pendingPayee` instead, so a later
+    ///         registration can never inherit it.
     function claim(bytes4 id) external nonReentrant {
-        uint256 tokenId = uint256(uint32(id));
+        bytes4 ID = LibProquint.normalize(id);
+        uint256 tokenId = uint256(uint32(ID));
         uint256 held = sharesOf[tokenId];
-        if (held == 0) return;
-        address payee = _entitled(id);
+        if (held == 0) {
+            pendingPayee[tokenId] = address(0);
+            return;
+        }
+        address payee = _entitled(tokenId);
         if (payee == address(0)) return;
-        sharesOf[tokenId] = 0;
+
+        unchecked {
+            sharesOf[tokenId] = 0;
+            totalSharesHeld -= held;
+        }
         lastOwner[tokenId] = payee;
-        stETH.transferShares(payee, held);
-        emit Claimed(id, payee, held);
+        try stETH.transferShares(payee, held) {
+            pendingPayee[tokenId] = address(0);
+            emit Claimed(ID, payee, held);
+        } catch {
+            // Keep the position and pin the beneficiary; only `payee` can take it later.
+            sharesOf[tokenId] = uint128(held);
+            totalSharesHeld += held;
+            pendingPayee[tokenId] = payee;
+            emit ClaimPending(ID, payee, held);
+        }
     }
 
     /* ─────────────────────────────── Views ───────────────────────────────── */
 
     function valueOf(bytes4 id) external view returns (uint256) {
-        uint256 held = sharesOf[uint256(uint32(id))];
+        uint256 held = sharesOf[uint256(uint32(LibProquint.normalize(id)))];
         return held == 0 ? 0 : stETH.getPooledEthByShares(held);
     }
 
-    /// @notice Party entitled to the stake: the recorded owner while the record exists,
-    ///         otherwise the last owner that interacted with the stake.
+    /// @notice Party entitled to the stake: a pending release first, then the recorded owner,
+    ///         then the last owner that interacted with the stake.
     function entitledOf(bytes4 id) public view returns (address) {
-        return _entitled(id);
+        return _entitled(uint256(uint32(LibProquint.normalize(id))));
     }
 
     /* ─────────────────────────────── Internal ────────────────────────────── */
 
-    function _credit(bytes4 id, address owner_, uint256 sharesAmount) internal {
-        uint256 tokenId = uint256(uint32(id));
+    function _credit(bytes4 ID, address owner_, uint256 sharesAmount) internal {
+        uint256 tokenId = uint256(uint32(ID));
+        require(sharesAmount != 0, AmountTooLarge());
         uint256 held = sharesOf[tokenId];
         unchecked {
             sharesOf[tokenId] = uint128(held + sharesAmount);
+            totalSharesHeld += sharesAmount;
         }
         lastOwner[tokenId] = owner_;
-        emit Staked(id, owner_, sharesAmount);
+        emit Staked(ID, owner_, sharesAmount);
     }
 
-    function _entitled(bytes4 id) internal view returns (address) {
-        uint256 tokenId = uint256(uint32(id));
+    function _requireLiveOwner(bytes4 ID) internal view {
+        uint256 tokenId = uint256(uint32(ID));
+        require(proquint.expiry(tokenId) > block.timestamp, NameNotLive());
+        require(msg.sender == _entitled(tokenId), NotOwner());
+    }
+
+    function _entitled(uint256 tokenId) internal view returns (address) {
+        address pending = pendingPayee[tokenId];
+        if (pending != address(0)) return pending;
         try proquint.ownerOf(tokenId) returns (address owner_) {
             if (owner_ != address(0)) return owner_;
         } catch {}

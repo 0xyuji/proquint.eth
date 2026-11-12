@@ -16,14 +16,23 @@ src/Resolver.sol           — UniversalResolver: flat `node → key → bytes` 
 ```
 
 `Config` is the single shared core — every component reads and writes the same state, so each check
-exists exactly once, inline, and there is no cross-contract wiring (no `setRegistrar`, no external
-calls between components). `Proquint` is the only concrete contract and the only deployment.
+exists exactly once, inline, and there is no cross-contract wiring between core components (no
+`setRegistrar`). `Proquint` is the only concrete core contract and the only required deployment.
+The one optional external call is the stake helper below (`stakeVault == 0` disables it).
 
 **Supporting contracts:**
 - `utils/LibProquint.sol` — encode/decode/normalize/namehash (pure assembly, gas-optimized)
 - `IProquint.sol` — the full external interface for the deployment; `IRegistry.sol` — the minimal `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
 - `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
+
+**Optional stake module** (`src/stake/`, off by default):
+- `StakeVault.sol` — one shared contract holding stETH; per-ID shares give each name a
+  prepaid-renewal stake (`deposit`/`depositShares`/`withdraw`/`claim`). `valueOf(id)` is the
+  reputation/weight; `renew` draws from it when it covers the price. `payRenewal` is
+  Proquint-only; every core hook is opt-in and try/catch, so a broken module cannot block naming.
+- `IStakeVault.sol` — the frozen helper interface. Enabled with `setStakeVault(vault)`; see
+  `specs/stake.md` and `specs/stake-research.md`.
 
 **Bridge** (`src/bridge/`, L1 authoritative, L2 resolution mirror — see `src/bridge/README.md`):
 - `l1/BridgeManager.sol` — standalone routing table (`chainId → adapter/target/extra`), auth via `registry.ownerOfId(id)`

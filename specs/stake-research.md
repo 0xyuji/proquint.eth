@@ -169,7 +169,7 @@ lineage.
 ## D. To-do (ordered; each item closes with data + tests)
 
 1. Decide Option 1 vs 2 for Registrar (A.4) — **do not start module code before this**.
-2. Freeze `IStakeVault` (`deposit`/`depositShares`/`withdraw`/`payRenewal`/`valueOf`/`entitledOf`/`claim`) in `specs/stake.md`.
+2. Freeze `IStakeVault` (`deposit`/`depositStEth`/`withdraw`/`payRenewal`/`valueOf`/`entitledOf`/`claim`/`proquint`/`totalSharesHeld`) in `specs/stake.md`.
 3. Build helper against R1/R2 findings; run the unit + invariant suites.
 4. Add `Config.stakeVault` + hooks; prove the deletion test and gas delta (R2).
 5. Fork test + R3/R5 data capture; then confirm treasury destination (stETH, no swap) and the

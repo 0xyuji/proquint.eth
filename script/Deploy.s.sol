@@ -15,10 +15,12 @@ contract ProquintDeploy is Script {
         proquint.setDefaultResolver(address(resolver));
 
         // Optional stake module: set STETH_ADDRESS (and optionally STAKE_TREASURY) to enable.
-        // Left unset, the core runs with the feature off (`stakeVault == 0`).
-        address steth = vm.envOr("STETH_ADDRESS", address(0));
-        address treasury = vm.envOr("STAKE_TREASURY", msg.sender);
-        if (steth != address(0)) {
+        // Left unset/empty, the core runs with the feature off (`stakeVault == 0`).
+        string memory stethStr = vm.envOr("STETH_ADDRESS", string(""));
+        string memory treasuryStr = vm.envOr("STAKE_TREASURY", string(""));
+        if (bytes(stethStr).length != 0) {
+            address steth = vm.parseAddress(stethStr);
+            address treasury = bytes(treasuryStr).length == 0 ? msg.sender : vm.parseAddress(treasuryStr);
             StakeVault vault = new StakeVault(steth, address(proquint), treasury);
             proquint.setStakeVault(address(vault));
         }

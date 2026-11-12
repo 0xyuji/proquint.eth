@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Config} from "./Config.sol";
 import {LibProquint} from "./utils/LibProquint.sol";
+import {IStakeVault} from "./stake/IStakeVault.sol";
 
 /**
  * @title Registry
@@ -59,8 +60,17 @@ abstract contract Registry is Config {
     }
 
     /// @notice Enable or disable the optional stake module (`address(0)` disables every hook).
+    /// @dev A new vault must be bound to this deployment; the old vault must have no open
+    ///      positions, so rotation can never strand stake that a later owner could claim.
     function setStakeVault(address newVault) external onlyOwner {
-        emit StakeVaultSet(stakeVault, newVault);
+        address old = stakeVault;
+        if (old != address(0)) {
+            require(IStakeVault(old).totalSharesHeld() == 0, StakeOutstanding());
+        }
+        if (newVault != address(0)) {
+            require(IStakeVault(newVault).proquint() == address(this), InvalidStakeVault());
+        }
+        emit StakeVaultSet(old, newVault);
         stakeVault = newVault;
     }
 
