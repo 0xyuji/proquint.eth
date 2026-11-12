@@ -99,7 +99,8 @@ abstract contract ERC721 is Config {
             NotOwnerNorApproved()
         );
         require(_primary[from] != tokenId, PrimaryLocked());
-        require(_expiryOf[tokenId] > block.timestamp, Expired());
+        uint64 exp = _expiryOf[tokenId];
+        require(exp > block.timestamp, Expired());
 
         // A self-transfer moves nothing — no fee, no balance churn.
         if (from == to) {
@@ -112,12 +113,12 @@ abstract contract ERC721 is Config {
         uint256 count = _balanceOf[to] + 1;
         require(count <= MAX_IDS, TooManyIds());
         // forge-lint: disable-next-line(unsafe-typecast)
-        _expiryOf[tokenId] -= count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days);
+        _expiryOf[tokenId] = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
 
         delete _approvals[tokenId];
         unchecked {
             --_balanceOf[from];
-            ++_balanceOf[to];
+            _balanceOf[to] = count;
         }
         _ownerOf[tokenId] = to;
         emit Transfer(from, to, tokenId);

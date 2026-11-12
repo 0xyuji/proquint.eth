@@ -142,11 +142,12 @@ per-module specs in `specs/`.
   inbox force-accept, broad `noBatching`, single-sig instant admin, `MAX_YEARS = 50`).
   Backlog: R1–R8 data questions (stETH behavior, gas deltas, yield stability, Lido/rETH/Aave risk,
   migration rehearsal, dapp indexing) and the unit/invariant/fork/gas test scope.
-  **Core gas golfing backlog:** [`specs/gas-golfing.md`](specs/gas-golfing.md) — Tier-1 safe wins
-  (`_idsByNode` write only on fresh mint ~5k/reclaim; cached `_primary` ~2.2k/register;
-  renew `_ownerOf` drop ~2.1k; transfer caches; `safeTransferAllETH`; TokenURI/Resolver micro),
-  Tier-2 decisions (`_resolverOf` skip on burns, bridge packing, Blockies), Tier-3 packing
-  refactors, and the stake-hook gas shape (hook inside `prev_ != 0`; mutable vs immutable vault).
+  **Core gas golfing backlog:** [`specs/gas-golfing.md`](specs/gas-golfing.md) — **Tier-1 applied**
+  (`_idsByNode` only on fresh mint ~5k/reclaim; cached `_primary` ~2.2k/register; cached balances;
+  transfer expiry/balance caches; `safeTransferAllETH`; `unchecked` refund; TokenURI/Resolver
+  micros — suite 240 green, register median ~198.1k vs ~200.6k). Tier-2 pending decisions
+  (`_resolverOf` skip on burns, bridge packing, Blockies), Tier-3 packing refactors, and the
+  stake-hook gas shape (hook inside `prev_ != 0`; mutable vs immutable vault).
 
 ---
 

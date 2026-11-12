@@ -231,13 +231,12 @@ contract UniversalResolver {
                 if (c.length <= 35) continue;
 
                 bytes32 node = LibBytes.load(c, 4);
-                bytes32 key = EfficientHashLib.hash(c);
 
                 address delegate = _activeDelegate(node);
                 if (delegate != address(0)) {
                     results[i] = _delegateResolve(delegate, c);
                 } else {
-                    results[i] = _getLocal(node, key);
+                    results[i] = _getLocal(node, EfficientHashLib.hash(c));
                 }
             }
         }

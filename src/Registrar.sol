@@ -67,12 +67,13 @@ abstract contract Registrar is Config {
         _consumeCommitment(ID, secret, msg.sender);
 
         // The caller's primary must be free: a pointer to a fully-lapsed name clears itself,
-        // anything else is a conflict. `_expiryOf[0]` is the tombstone max, so an empty pointer
-        // fails the dead check and falls through to the require.
-        if (block.timestamp >= uint256(_expiryOf[_primary[msg.sender]]) + PREMIUM_END) {
+        // anything else is a conflict. A zero pointer skips the tombstone read entirely.
+        uint256 p = _primary[msg.sender];
+        if (p != 0 && block.timestamp >= uint256(_expiryOf[p]) + PREMIUM_END) {
             delete _primary[msg.sender];
+            p = 0;
         }
-        require(_primary[msg.sender] == 0, HasPrimary());
+        require(p == 0, HasPrimary());
 
         address prev_ = _ownerOf[tokenId];
         if (prev_ != address(0)) {
@@ -89,17 +90,19 @@ abstract contract Registrar is Config {
             unchecked {
                 ++_totalSupply;
             }
+            // `node` is deterministic and never deleted, so a reclaim already has this entry.
+            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         }
         // After the reclaim above so re-registering your own dead name at the balance cap works.
-        require(_balanceOf[msg.sender] < MAX_IDS, TooManyIds());
+        uint256 bal = _balanceOf[msg.sender];
+        require(bal < MAX_IDS, TooManyIds());
         unchecked {
-            ++_balanceOf[msg.sender];
+            _balanceOf[msg.sender] = bal + 1;
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         _expiryOf[tokenId] = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         _ownerOf[tokenId] = msg.sender;
         _resolverOf[tokenId] = defaultResolver;
-        _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         emit Transfer(address(0), msg.sender, tokenId);
         _primary[msg.sender] = tokenId;
         emit PrimarySet(msg.sender, tokenId);
@@ -140,16 +143,18 @@ abstract contract Registrar is Config {
             unchecked {
                 ++_totalSupply;
             }
+            // `node` is deterministic and never deleted, so a reclaim already has this entry.
+            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         }
-        require(_balanceOf[to] < MAX_IDS, TooManyIds());
+        uint256 bal = _balanceOf[to];
+        require(bal < MAX_IDS, TooManyIds());
         unchecked {
-            ++_balanceOf[to];
+            _balanceOf[to] = bal + 1;
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         _expiryOf[tokenId] = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         _ownerOf[tokenId] = to;
         _resolverOf[tokenId] = defaultResolver;
-        _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         emit Transfer(address(0), to, tokenId);
 
         _refundExcess(msg.value, price);
@@ -188,10 +193,11 @@ abstract contract Registrar is Config {
         // `to`'s primary must be free: a pointer to this same id (self re-registration) or a
         // fully-lapsed name clears itself, anything else is a conflict.
         uint256 p = _primary[to];
-        if (p == tokenId || block.timestamp >= uint256(_expiryOf[p]) + PREMIUM_END) {
+        if (p != 0 && (p == tokenId || block.timestamp >= uint256(_expiryOf[p]) + PREMIUM_END)) {
             delete _primary[to];
+            p = 0;
         }
-        require(_primary[to] == 0, HasPrimary());
+        require(p == 0, HasPrimary());
 
         delete _approvals[tokenId];
         if (_primary[prev_] == tokenId) {
@@ -203,9 +209,10 @@ abstract contract Registrar is Config {
         }
         emit Transfer(prev_, address(0), tokenId);
 
-        require(_balanceOf[to] < MAX_IDS, TooManyIds());
+        uint256 bal = _balanceOf[to];
+        require(bal < MAX_IDS, TooManyIds());
         unchecked {
-            ++_balanceOf[to];
+            _balanceOf[to] = bal + 1;
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         _expiryOf[tokenId] = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
@@ -301,7 +308,7 @@ abstract contract Registrar is Config {
 
     /// @notice Withdraw collected registration fees.
     function withdraw() external onlyOwner {
-        SafeTransferLib.safeTransferETH(_owner, address(this).balance);
+        SafeTransferLib.safeTransferAllETH(msg.sender);
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
@@ -354,7 +361,10 @@ abstract contract Registrar is Config {
     }
 
     function _refundExcess(uint256 paid, uint256 requiredAmount) internal {
-        uint256 excess = paid - requiredAmount;
-        if (excess > 0) SafeTransferLib.safeTransferETH(msg.sender, excess);
+        // Callers require `paid >= requiredAmount`, so the subtraction cannot underflow.
+        unchecked {
+            uint256 excess = paid - requiredAmount;
+            if (excess > 0) SafeTransferLib.safeTransferETH(msg.sender, excess);
+        }
     }
 }

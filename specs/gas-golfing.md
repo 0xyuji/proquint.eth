@@ -1,10 +1,10 @@
 # Core gas golfing & simplification — reviewed backlog
 
-**Status: proposal, nothing implemented.** Sources: full read of `src/Config.sol`,
-`Registrar.sol`, `Registry.sol`, `ERC721.sol`, `Proquint.sol`, `LibProquint.sol`,
-`TokenURI.sol`, plus `Resolver.sol`/bridge skim. Baselines (median, `forge test --gas-report`):
-register ≈200.6k, registerPremium ≈27.2k, renew ≈31.3k, transferFrom ≈32.8k,
-cleanReserve ≈29.0k, ownerOfId ≈5.3k, tokenURI ≈118k.
+**Status: Tier-1 items applied (marked ✅ below); Tier-2/3 remain proposals.** Sources: full read
+of `src/Config.sol`, `Registrar.sol`, `Registry.sol`, `ERC721.sol`, `Proquint.sol`,
+`LibProquint.sol`, `TokenURI.sol`, plus `Resolver.sol`/bridge skim. Baselines (median,
+`forge test --gas-report`): register ≈200.6k, registerPremium ≈27.2k, renew ≈31.3k,
+transferFrom ≈32.8k, cleanReserve ≈29.0k, ownerOfId ≈5.3k, tokenURI ≈118k.
 
 Assumptions: cold SLOAD 2,100 / warm 100; SSTORE 0→nonzero 20,000, nonzero→nonzero 2,900, clear
 2,900 with 4,800 refund; refund cap gasUsed/5. Estimates exclude intrinsic gas.
@@ -14,21 +14,22 @@ approval clearing on burn/reclaim, keep the `noBatching` placement, keep commit-
 
 ---
 
-## Tier 1 — apply now (safe, drop-in)
+## Tier 1 — applied
 
 | # | Site | Change | ~Saved |
 | --- | --- | --- | --- |
-| 1 | `Registrar.sol:102,152` | Write `_idsByNode[hash]` only in the **fresh** (`prev_ == 0`) branch; on reclaim the key already maps to `tokenId` (never deleted; `namehash4` is deterministic). Update spec wording "write once each". | **5,000 / reclaim** |
-| 2 | `Registrar.sol:72-75` | Cache `p = _primary[msg.sender]`; guard `if (p != 0 && …)`; `require(p == 0)`. Avoids a cold `_expiryOf[0]` tombstone read and a re-read. | 2,200 / register |
-| 3 | `Registrar.sol:190-194` | Same shape in `registerPremium` (`p` already cached; add `p != 0` guard, reuse `p` in require). | 2,200 / premium |
-| 4 | `ERC721.sol:102,112,115,120` | Cache `exp = _expiryOf[tokenId]` and `count = _balanceOf[to] + 1`; reuse for the fee and the write. | ~200 / transfer |
-| 5 | `Registrar.sol:94-97,144-147,206-209` | Cache balance before `require(bal < MAX_IDS); _balanceOf[x] = bal + 1`. | ~100 each |
-| 6 | `Registrar.sol:303-305` | `SafeTransferLib.safeTransferAllETH(msg.sender)` (onlyOwner ⇒ `msg.sender == _owner`): drops `_owner` SLOAD and uses `SELFBALANCE`. | ~195 / withdraw |
-| 7 | `Registrar.sol:356-359` | `unchecked { excess = paid - required; }` — every caller already requires `paid >= required`. | ~30 / paid call |
-| 8 | `TokenURI.sol:28` | `LibString.toHexString(uint256(uint32(ID)), 4)` instead of `toHexString(abi.encodePacked(ID))`. | ~100–200 / tokenURI |
-| 9 | `Resolver.sol:233-241` | Move `EfficientHashLib.hash(c)` into the non-delegate `else` (unused on delegated reads). | ~40–100 / delegated batch entry |
+| 1 ✅ | `Registrar.sol` register/registerReserve | Write `_idsByNode[hash]` only in the **fresh** (`prev_ == 0`) branch; on reclaim the key already maps to `tokenId` (never deleted; `namehash4` is deterministic). Regression tests: `test_rejectReserve_thenReregister_keepsNodeIndex`, `test_reclaim_keepsNodeIndex`. | **5,000 / reclaim** |
+| 2 ✅ | `Registrar.sol` register | Cache `p = _primary[msg.sender]`; guard `if (p != 0 && …)`; require the cached value. Avoids a cold `_expiryOf[0]` tombstone read and a re-read. | 2,200 / register |
+| 3 ✅ | `Registrar.sol` registerPremium | Same shape (`p` cached, `p != 0` guard, reuse `p` in the require). | 2,200 / premium |
+| 4 ✅ | `ERC721.sol` transferFrom | Cache `exp = _expiryOf[tokenId]` and `count = _balanceOf[to] + 1`; reuse for the fee and the write. | ~200 / transfer |
+| 5 ✅ | `Registrar.sol` register paths | Cache balance before `require(bal < MAX_IDS); _balanceOf[x] = bal + 1`. | ~100 each |
+| 6 ✅ | `Registrar.sol` withdraw | `SafeTransferLib.safeTransferAllETH(msg.sender)`: drops `_owner` SLOAD, uses `SELFBALANCE`. | ~195 / withdraw |
+| 7 ✅ | `Registrar.sol` `_refundExcess` | `unchecked` subtraction — callers already require `paid >= required`. | ~30 / paid call |
+| 8 ✅ | `TokenURI.sol` | `LibString.toHexString(uint256(uint32(ID)), 4)` instead of `toHexString(abi.encodePacked(ID))`. | ~100–200 / tokenURI |
+| 9 ✅ | `Resolver.sol` `_batchRead` | Move `EfficientHashLib.hash(c)` into the non-delegate `else`. | ~40–100 / delegated batch entry |
 
-Acceptance: existing suite green, gas snapshot improved, no ABI/event changes.
+Acceptance met: full suite green (240 tests incl. the 2 new regression tests), no ABI/event changes,
+spec wording for "write once each" retained (the write still happens exactly once per ID: fresh mint).
 
 ## Tier 2 — decide, then apply (documented invariants or semantics change)
 

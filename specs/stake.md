@@ -33,10 +33,29 @@ Proquint (immutable: names, ownership, expiry, resolver)
 ```
 
 - **Registrar sees only `IStakeVault`** — the canonical surface (frozen before code):
-  `deposit(id) payable`, `withdraw(id, amountInEth)`, `payRenewal(id, maxStEthIn) → (paidEth)`,
-  `valueOf(id) view`, `lastOwner(id) view`, `claim(id)`. It never touches stETH.
-  `claim(id)` is the one release primitive: it pays the recorded last owner and is permissionless
-  to trigger; register hooks call it, they do not have a separate "release".
+
+```solidity
+interface IStakeVault {
+    /// @notice Deposit msg.value into `id`'s stake. Only the live name owner (or approved).
+    function deposit(bytes4 id) external payable;
+    /// @notice Withdraw stETH worth `amountInEth` to the caller (owner/last owner only).
+    function withdraw(bytes4 id, uint256 amountInEth) external;
+    /// @notice Draw up to `maxStEthIn` from `id`'s stake towards a renewal; returns ETH paid.
+    ///         Converts at Lido's share rate (shares rounded up), transfers stETH to treasury.
+    function payRenewal(bytes4 id, uint256 maxStEthIn) external returns (uint256 paidEth);
+    /// @notice ETH value of the stake (Lido `getPooledEthByShares`, rounds down).
+    function valueOf(bytes4 id) external view returns (uint256);
+    /// @notice Address entitled to `id`'s remaining stake (live owner, else last recorded).
+    function lastOwner(bytes4 id) external view returns (address);
+    /// @notice Release leftover stake to `lastOwner` — the only release primitive,
+    ///         permissionless to trigger; used by the reclaim hooks.
+    function claim(bytes4 id) external;
+}
+```
+
+`claim(id)` is the one release primitive; register hooks call it and there is no separate
+"release". It never touches stETH in the core. Rounding: deposits credit submit's returned
+shares; `valueOf` rounds down; draws round shares up (protocol-favourable).
 - **Registrar policy layer is the design intent**, but the current deployment is one immutable
   `Proquint`; extraction cost is measured in [`stake-research.md`](stake-research.md) §A and the
   alpha decision is recorded there. The helper boundary is the first modular seam and does not

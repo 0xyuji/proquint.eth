@@ -25,7 +25,7 @@ contract TokenURI {
         // forge-lint: disable-next-line(unsafe-typecast)
         bytes4 proquintId = bytes4(uint32(tokenId));
         bytes4 ID = LibProquint.normalize(proquintId);
-        string memory hexId = LibString.toHexString(abi.encodePacked(ID));
+        string memory hexId = LibString.toHexString(uint256(uint32(ID)), 4);
         // forge-lint: disable-next-line(unsafe-typecast)
         bytes5 p1Bytes = LibProquint.encode1(bytes2(uint16(uint32(ID) >> 16)));
         // forge-lint: disable-next-line(unsafe-typecast)

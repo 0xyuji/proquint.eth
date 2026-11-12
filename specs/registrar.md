@@ -45,7 +45,9 @@ submit the reveal for that recipient.
 
 Shared structure: decode → compute price → require payment → **availability gate**
 (`now >= _expiryOf[tokenId] + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_expiryOf`/`_ownerOf`/`_resolverOf`/`_idsByNode` once each →
+lapsed record in place → write `_expiryOf`/`_ownerOf`/`_resolverOf` once each and
+`_idsByNode` only on a fresh mint (the node is deterministic and never deleted, so a reclaim
+already has it) →
 refund excess. The gate precedes the commitment consumption, so a doomed reveal (too early, or on
 a name that is still taken) reverts without burning the commitment.
 The commitment recipient is `msg.sender` for `register` and `to` for `registerReserve` /

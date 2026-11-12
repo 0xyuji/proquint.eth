@@ -773,6 +773,36 @@ contract ProquintTest is Test {
         assertEq(bob.balance, balBefore, "no refund");
     }
 
+    function test_rejectReserve_thenReregister_keepsNodeIndex() public {
+        // `_idsByNode` is written only on the fresh-mint branch; a burn leaves it set, so a
+        // later re-registration (also fresh) must still resolve the node to the new owner.
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 node = LibProquint.namehash4(ID);
+        vm.prank(bob);
+        registrar.rejectReserve(ID);
+        assertEq(registry.ownerOfNode(node), address(0), "burned record is not live");
+
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        assertEq(registry.ownerOfNode(node), alice, "node resolves after re-register");
+        assertEq(registry.getNode(ID), node);
+        assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_reclaim_keepsNodeIndex() public {
+        // Reclaim path takes over a lapsed record; the node entry already exists and is not
+        // rewritten. Reading it through the node view must still resolve to the new owner.
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 node = LibProquint.namehash4(ID);
+        uint64 exp = registry.expiry(tokenId);
+        vm.warp(exp + GRACE_PERIOD + PREMIUM_PERIOD);
+
+        _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
+        assertEq(registry.ownerOfNode(node), bob, "node resolves after reclaim");
+        assertEq(registry.getNode(ID), node);
+    }
+
     function test_rejectReserve_revert_primaryLocked() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
