@@ -119,7 +119,8 @@ contract UniversalResolver {
 
     function write(bytes32 node, bytes32 key, bytes calldata data) external {
         require(_authorized(node), Unauthorized());
-        _store(node, key, data);
+        records[node][key] = data;
+        emit RecordUpdated(node, key);
     }
 
     function writeBatch(bytes32 node, bytes32[] calldata keys, bytes[] calldata datas) external {
@@ -127,67 +128,51 @@ contract UniversalResolver {
         require(keys.length == datas.length, LengthMismatch());
         unchecked {
             for (uint256 i; i < keys.length; ++i) {
-                _store(node, keys[i], datas[i]);
+                records[node][keys[i]] = datas[i];
+                emit RecordUpdated(node, keys[i]);
             }
         }
     }
 
     function deleteRecord(bytes32 node, bytes32 key) external {
         require(_authorized(node), Unauthorized());
-        _erase(node, key);
+        delete records[node][key];
+        emit RecordUpdated(node, key);
     }
 
     function deleteBatch(bytes32 node, bytes32[] calldata keys) external {
         require(_authorized(node), Unauthorized());
         unchecked {
             for (uint256 i; i < keys.length; ++i) {
-                _erase(node, keys[i]);
+                delete records[node][keys[i]];
+                emit RecordUpdated(node, keys[i]);
             }
         }
-    }
-
-    /// @dev Single write primitive shared by the single and batch paths.
-    function _store(bytes32 node, bytes32 key, bytes calldata data) internal {
-        records[node][key] = data;
-        emit RecordUpdated(node, key);
-    }
-
-    /// @dev Single delete primitive shared by the single and batch paths.
-    function _erase(bytes32 node, bytes32 key) internal {
-        delete records[node][key];
-        emit RecordUpdated(node, key);
     }
 
     /// @dev Batch delegation uses the custom wire format `resolve("", abi.encode(node, keys))`
     ///      returning `bytes[]`. This differs from single delegation, which forwards the original
     ///      ENSIP-10 getter calldata. A delegate must implement both to serve both paths.
     function readBatch(bytes32 node, bytes32[] calldata keys) external view returns (bytes[] memory datas) {
-        (bool handled, bytes[] memory delegated) = _tryDelegateRead(node, keys);
-        if (handled) return delegated;
+        address delegate = _activeDelegate(node);
+        if (delegate != address(0)) {
+            try IResolver(delegate).resolve("", abi.encode(node, keys)) returns (bytes memory result) {
+                if (result.length >= 64) {
+                    // Decode via an external self-call so a malformed payload is caught rather than
+                    // reverting the whole batch, and only accept a length that matches the request.
+                    try this.decodeBatch(result) returns (bytes[] memory decoded) {
+                        if (decoded.length == keys.length) return decoded;
+                    } catch {}
+                }
+            } catch {}
+            return new bytes[](keys.length);
+        }
         unchecked {
             datas = new bytes[](keys.length);
             for (uint256 i; i < keys.length; ++i) {
                 datas[i] = _getLocal(node, keys[i]);
             }
         }
-    }
-
-    /// @dev Try the active delegate for a batch read. Malformed/short answers are treated as
-    ///      "not handled" so the local store answers instead of reverting the whole batch.
-    function _tryDelegateRead(bytes32 node, bytes32[] calldata keys)
-        internal
-        view
-        returns (bool handled, bytes[] memory decoded)
-    {
-        address delegate = _activeDelegate(node);
-        if (delegate == address(0)) return (false, decoded);
-        try IResolver(delegate).resolve("", abi.encode(node, keys)) returns (bytes memory result) {
-            if (result.length < 64) return (false, decoded);
-            try this.decodeBatch(result) returns (bytes[] memory out) {
-                if (out.length == keys.length) return (true, out);
-            } catch {}
-        } catch {}
-        return (false, decoded);
     }
 
     /// @notice ABI-decode a delegate's batch answer (`bytes[]`). External so callers can catch a
@@ -198,7 +183,13 @@ contract UniversalResolver {
 
     fallback(bytes calldata request) external returns (bytes memory) {
         require(request.length > 35, InvalidRequest());
-        return _route(bytes32(request[4:36]), request);
+        bytes32 node = bytes32(request[4:36]);
+        address delegate = _activeDelegate(node);
+        if (delegate != address(0)) return _delegateResolve(delegate, request);
+        bytes memory local = _getLocal(node, EfficientHashLib.hashCalldata(request));
+        assembly ("memory-safe") {
+            return(add(local, 0x20), mload(local))
+        }
     }
 
     function resolve(bytes calldata name, bytes calldata request) external view returns (bytes memory) {
@@ -207,11 +198,7 @@ contract UniversalResolver {
             return abi.encode(_batchRead(data));
         }
         require(request.length > 35, InvalidRequest());
-        return _route(bytes32(request[4:36]), request);
-    }
-
-    /// @dev Route one request: an active delegate answers, otherwise local flat storage.
-    function _route(bytes32 node, bytes calldata request) internal view returns (bytes memory) {
+        bytes32 node = bytes32(request[4:36]);
         address delegate = _activeDelegate(node);
         if (delegate != address(0)) return _delegateResolve(delegate, request);
         return _getLocal(node, EfficientHashLib.hashCalldata(request));

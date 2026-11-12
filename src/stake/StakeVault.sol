@@ -71,9 +71,19 @@ contract StakeVault is ReentrancyGuardTransient {
     function deposit(bytes4 id) external payable nonReentrant {
         require(msg.value != 0, AmountTooLarge());
         bytes4 ID = LibProquint.normalize(id);
-        _requireLiveOwner(ID);
+        uint256 tokenId = uint256(uint32(ID));
+        require(proquint.expiry(tokenId) > block.timestamp, NameNotLive());
+        require(msg.sender == _entitled(tokenId), NotOwner());
         uint256 shares = stETH.submit{value: msg.value}(address(0));
-        _credit(ID, msg.sender, shares);
+        require(shares != 0, AmountTooLarge());
+        uint256 held = sharesOf[tokenId];
+        require(held + shares <= type(uint128).max, AmountTooLarge());
+        unchecked {
+            sharesOf[tokenId] = uint128(held + shares);
+            totalSharesHeld += shares;
+        }
+        lastOwner[tokenId] = msg.sender;
+        emit Staked(ID, msg.sender, shares);
     }
 
     /// @notice Deposit existing stETH for `id` (rate-limit fallback). `amountInEth` is the
@@ -81,11 +91,20 @@ contract StakeVault is ReentrancyGuardTransient {
     function depositStEth(bytes4 id, uint256 amountInEth) external nonReentrant {
         require(amountInEth != 0, AmountTooLarge());
         bytes4 ID = LibProquint.normalize(id);
-        _requireLiveOwner(ID);
+        uint256 tokenId = uint256(uint32(ID));
+        require(proquint.expiry(tokenId) > block.timestamp, NameNotLive());
+        require(msg.sender == _entitled(tokenId), NotOwner());
         uint256 shares = stETH.getSharesByPooledEth(amountInEth);
         require(shares != 0, AmountTooLarge());
         stETH.transferSharesFrom(msg.sender, address(this), shares);
-        _credit(ID, msg.sender, shares);
+        uint256 held = sharesOf[tokenId];
+        require(held + shares <= type(uint128).max, AmountTooLarge());
+        unchecked {
+            sharesOf[tokenId] = uint128(held + shares);
+            totalSharesHeld += shares;
+        }
+        lastOwner[tokenId] = msg.sender;
+        emit Staked(ID, msg.sender, shares);
     }
 
     /* ─────────────────────────────── Owner ops ───────────────────────────── */
@@ -102,7 +121,8 @@ contract StakeVault is ReentrancyGuardTransient {
         uint256 value = stETH.getPooledEthByShares(held);
         require(amountInEth != 0 && amountInEth <= value, AmountTooLarge());
 
-        uint256 sharesOut = _sharesToWithdraw(held, value, amountInEth);
+        uint256 sharesOut = amountInEth >= value ? held : stETH.getSharesByPooledEth(amountInEth);
+        if (sharesOut > held) sharesOut = held;
         unchecked {
             sharesOf[tokenId] = uint128(held - sharesOut);
             totalSharesHeld -= sharesOut;
@@ -133,8 +153,18 @@ contract StakeVault is ReentrancyGuardTransient {
         uint256 cap = value < maxStEthIn ? value : maxStEthIn;
         if (cap == 0) return 0;
 
-        uint256 sharesOut;
-        (sharesOut, paidEth) = _quoteDraw(held, cap);
+        uint256 sharesOut = stETH.getSharesByPooledEth(cap);
+        if (sharesOut > held) sharesOut = held;
+        if (sharesOut == 0) return 0;
+        paidEth = stETH.getPooledEthByShares(sharesOut);
+        // Lido floors shares→ETH; take one extra share (bounded by the position) so a funded
+        // draw covers the quoted price instead of landing 1–2 wei short.
+        if (paidEth < cap && sharesOut < held) {
+            unchecked {
+                ++sharesOut;
+            }
+            paidEth = stETH.getPooledEthByShares(sharesOut);
+        }
         if (paidEth == 0) return 0;
 
         unchecked {
@@ -190,54 +220,6 @@ contract StakeVault is ReentrancyGuardTransient {
     }
 
     /* ─────────────────────────────── Internal ────────────────────────────── */
-
-    /// @dev Shares to move for a withdrawal: the full position when the requested ETH covers
-    ///      its whole value, otherwise the floored share conversion clamped to the position.
-    function _sharesToWithdraw(uint256 held, uint256 value, uint256 amountInEth)
-        internal
-        view
-        returns (uint256 sharesOut)
-    {
-        if (amountInEth >= value) return held;
-        sharesOut = stETH.getSharesByPooledEth(amountInEth);
-        if (sharesOut > held) sharesOut = held;
-    }
-
-    /// @dev Quote a renewal draw: shares bounded by the position, value floored, plus one extra
-    ///      share (when available) so a funded draw covers `cap` instead of landing a few wei
-    ///      short. Returns `(0, 0)` when nothing can be moved.
-    function _quoteDraw(uint256 held, uint256 cap) internal view returns (uint256 sharesOut, uint256 paidEth) {
-        sharesOut = stETH.getSharesByPooledEth(cap);
-        if (sharesOut > held) sharesOut = held;
-        if (sharesOut == 0) return (0, 0);
-        paidEth = stETH.getPooledEthByShares(sharesOut);
-        if (paidEth < cap && sharesOut < held) {
-            unchecked {
-                ++sharesOut;
-            }
-            paidEth = stETH.getPooledEthByShares(sharesOut);
-        }
-    }
-
-    function _credit(bytes4 ID, address owner_, uint256 sharesAmount) internal {
-        uint256 tokenId = uint256(uint32(ID));
-        require(sharesAmount != 0, AmountTooLarge());
-        uint256 held = sharesOf[tokenId];
-        // Lido caps total shares below 2^128; enforce the same bound per position.
-        require(held + sharesAmount <= type(uint128).max, AmountTooLarge());
-        unchecked {
-            sharesOf[tokenId] = uint128(held + sharesAmount);
-            totalSharesHeld += sharesAmount;
-        }
-        lastOwner[tokenId] = owner_;
-        emit Staked(ID, owner_, sharesAmount);
-    }
-
-    function _requireLiveOwner(bytes4 ID) internal view {
-        uint256 tokenId = uint256(uint32(ID));
-        require(proquint.expiry(tokenId) > block.timestamp, NameNotLive());
-        require(msg.sender == _entitled(tokenId), NotOwner());
-    }
 
     function _entitled(uint256 tokenId) internal view returns (address) {
         address pending = pendingPayee[tokenId];

@@ -66,27 +66,27 @@ abstract contract Registry is Config {
     // forge-lint: disable-next-line(missing-zero-check)
     function setStakeVault(address newVault) external onlyOwner {
         address old = stakeVault;
-        _requireVaultRotatable(old, newVault);
-        emit StakeVaultSet(old, newVault);
-        stakeVault = newVault;
-    }
-
-    /// @dev A rotation is only safe when the old vault has no open positions (nothing can be
-    ///      stranded) and the new one is bound to this deployment (entitlement checks align).
-    function _requireVaultRotatable(address old, address newVault) internal view {
         if (old != address(0)) require(IStakeVault(old).totalSharesHeld() == 0, StakeOutstanding());
         if (newVault != address(0)) require(IStakeVault(newVault).proquint() == address(this), InvalidStakeVault());
+        emit StakeVaultSet(old, newVault);
+        stakeVault = newVault;
     }
 
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
     ///         the same expiry gate as `ownerOfId`/`ownerOfNode`, so a stale owner can't repoint
     ///         resolution during grace/premium.
     function setResolverForId(bytes4 id, address newResolver) external {
-        _setResolver(uint256(uint32(LibProquint.normalize(id))), newResolver);
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
+        require(_token[tokenId].owner == msg.sender, Unauthorized());
+        require(_token[tokenId].expiry > block.timestamp, Expired());
+        _resolverOf[tokenId] = newResolver;
     }
 
     function setResolverForNode(bytes32 node, address newResolver) external {
-        _setResolver(_idsByNode[node], newResolver);
+        uint256 tokenId = _idsByNode[node];
+        require(_token[tokenId].owner == msg.sender, Unauthorized());
+        require(_token[tokenId].expiry > block.timestamp, Expired());
+        _resolverOf[tokenId] = newResolver;
     }
 
     /* ──────────────────────────────── Views ───────────────────────────────── */
@@ -96,30 +96,42 @@ abstract contract Registry is Config {
     ///         deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no
     ///         dead second where neither the premium nor the free path applies.
     function expiry(bytes4 id) external view returns (uint64) {
-        uint64 exp = _rawExpiry(_tokenIdOf(id));
+        bytes4 ID = LibProquint.normalize(id);
+        uint64 exp = _token[uint256(uint32(ID))].expiry;
         // `exp == 0` reads 0 anyway; `max` tombstones can never satisfy the bound.
         if (block.timestamp >= uint256(exp) + PREMIUM_END) return 0;
         return exp;
     }
 
     function resolverOfId(bytes4 id) external view returns (address) {
-        return _resolve(uint256(uint32(LibProquint.normalize(id))));
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
+        if (_token[tokenId].owner == address(0)) return address(0);
+        address r = _resolverOf[tokenId];
+        return r == address(0) ? defaultResolver : r;
     }
 
     function resolverOfNode(bytes32 node) external view returns (address) {
-        return _resolve(_idsByNode[node]);
+        uint256 tokenId = _idsByNode[node];
+        if (_token[tokenId].owner == address(0)) return address(0);
+        address r = _resolverOf[tokenId];
+        return r == address(0) ? defaultResolver : r;
     }
 
     function ownerOfId(bytes4 id) external view returns (address) {
-        return _ownerOfLive(uint256(uint32(LibProquint.normalize(id))));
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
+        if (_token[tokenId].expiry <= block.timestamp) return address(0);
+        return _token[tokenId].owner;
     }
 
     function ownerOfNode(bytes32 node) external view returns (address) {
-        return _ownerOfLive(_idsByNode[node]);
+        uint256 tokenId = _idsByNode[node];
+        if (_token[tokenId].expiry <= block.timestamp) return address(0);
+        return _token[tokenId].owner;
     }
 
     function recordExists(bytes4 id) external view returns (bool) {
-        return _ownerOfLive(uint256(uint32(LibProquint.normalize(id)))) != address(0);
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
+        return _token[tokenId].expiry > block.timestamp && _token[tokenId].owner != address(0);
     }
 
     /// @notice Lifecycle phase of a name.
@@ -138,15 +150,19 @@ abstract contract Registry is Config {
     ///      half-open `(expiry + GRACE, expiry + GRACE + PREMIUM)`, and free is at or past
     ///      `expiry + PREMIUM_END`.
     function phase(bytes4 id) external view returns (Phase) {
-        return _phaseOf(_rawExpiry(_tokenIdOf(id)));
+        uint256 exp = _token[uint256(uint32(LibProquint.normalize(id)))].expiry;
+        if (exp == type(uint64).max) return Phase.Reserved;
+        if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
+        if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
+        if (block.timestamp >= exp) return Phase.Grace;
+        return Phase.Active;
     }
 
     /// @notice Whether `id` can be registered right now — the same `expiry + PREMIUM_END` gate as
     ///         the `register*` paths, so tombstones read `false`.
     function available(bytes4 id) external view returns (bool) {
-        // Direct gate (not `_phaseOf == Free`): this view is hot and the single comparison is
-        // ~240 gas cheaper than walking the full phase ladder.
-        return block.timestamp >= uint256(_rawExpiry(_tokenIdOf(id))) + PREMIUM_END;
+        bytes4 ID = LibProquint.normalize(id);
+        return block.timestamp >= uint256(_token[uint256(uint32(ID))].expiry) + PREMIUM_END;
     }
 
     function getNode(bytes4 id) external pure returns (bytes32) {
@@ -156,44 +172,6 @@ abstract contract Registry is Config {
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
 
-    /// @dev Normalized `bytes4` id → token id.
-    function _tokenIdOf(bytes4 id) internal pure returns (uint256) {
-        return uint256(uint32(LibProquint.normalize(id)));
-    }
-
-    /// @dev The stored (raw) deadline at `tokenId`, without lifecycle conversion.
-    function _rawExpiry(uint256 tokenId) internal view returns (uint64) {
-        return _token[tokenId].expiry;
-    }
-
-    /// @dev Phase for a raw deadline; the single source of truth for `phase`/`available`.
-    function _phaseOf(uint256 exp) internal view returns (Phase) {
-        if (exp == type(uint64).max) return Phase.Reserved;
-        if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
-        if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
-        if (block.timestamp >= exp) return Phase.Grace;
-        return Phase.Active;
-    }
-
     /// @dev The name's owner while the record is live; `0` once `expiry <= now` (grace onward).
     ///      Same `expiry > now` convention as `transferFrom`/`setPrimary`/`rejectReserve`.
-    function _ownerOfLive(uint256 tokenId) internal view returns (address) {
-        if (_token[tokenId].expiry <= block.timestamp) return address(0);
-        return _token[tokenId].owner;
-    }
-
-    /// @dev The name's stored resolver (pinned to `defaultResolver` at registration); `0` for
-    ///      unminted names.
-    function _resolve(uint256 tokenId) internal view returns (address) {
-        if (_token[tokenId].owner == address(0)) return address(0);
-        address resolver_ = _resolverOf[tokenId];
-        // `0` means "use the current default" — registration does not write the default pointer.
-        return resolver_ == address(0) ? defaultResolver : resolver_;
-    }
-
-    function _setResolver(uint256 tokenId, address newResolver) internal {
-        require(_token[tokenId].owner == msg.sender, Unauthorized());
-        require(_token[tokenId].expiry > block.timestamp, Expired());
-        _resolverOf[tokenId] = newResolver;
-    }
 }

@@ -2,7 +2,7 @@
 
 Abstract business end: commit-reveal registration, exponential pricing, premium re-registration,
 renewals, reserve burns, and fee custody. Inherits `Config` and writes the shared state directly —
-registration is a thin set of per-path gates over shared tail helpers (`_clearRecord`/`_addOwned`/`_writeRecord`; no `_register` kernel, no separate registrar contract). The `noBatching`
+registration is fully inline per path (no `_register`/`_clearRecord` kernel, no separate registrar contract). The `noBatching`
 tstore guard on `commit`/`register*` stops a bundled tx from skipping the commit-reveal delay.
 
 ## Commit-reveal

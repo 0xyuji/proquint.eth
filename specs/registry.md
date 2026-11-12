@@ -49,9 +49,9 @@ burned token.
 | `expiry(bytes4 id) → uint64` | **effective** deadline: `0` once `now >= _token[tokenId].expiry + PREMIUM_END` (never registered, burned, or FREE); otherwise the raw deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no dead second |
 | `resolverOfId(bytes4 id) → address` | `_resolve(tokenId)` — `0` if unminted, else stored resolver or `defaultResolver` when unset |
 | `resolverOfNode(bytes32 node) → address` | `_resolve(_idsByNode[node])` |
-| `ownerOfId(bytes4 id) → address` | `_ownerOfLive(tokenId)` — owner while live, `0` once `expiry <= now` (grace onward) |
-| `ownerOfNode(bytes32 node) → address` | `_ownerOfLive(_idsByNode[node])` |
-| `recordExists(bytes4 id) → bool` | `_ownerOfLive(tokenId) != 0` |
+| `ownerOfId(bytes4 id) → address` | owner while live, `0` once `expiry <= now` (grace onward); read inline |
+| `ownerOfNode(bytes32 node) → address` | owner while live via `_idsByNode[node]`; read inline |
+| `recordExists(bytes4 id) → bool` | live-owner check inline |
 | `phase(bytes4 id) → Phase` | lifecycle phase (see below) |
 | `available(bytes4 id) → bool` | the `register*` gate: `now >= _token[tokenId].expiry + PREMIUM_END` (tombstones read `false`) |
 | `getNode(bytes4 id) → bytes32` | `LibProquint.namehash4(normalize(id))` |
@@ -82,8 +82,6 @@ see `tasks.md`.
 
 ## Internal
 
-- `_ownerOfLive(tokenId)` — `_token[tokenId].expiry <= now ? 0 : _token[tokenId].owner`.
-- `_resolve(tokenId)` — `_token[tokenId].owner == 0 ? 0 : (_resolverOf[tokenId] || defaultResolver)`.
 - `_setResolver(tokenId, newResolver)` — owner + liveness gate.
 
 ## Integration
