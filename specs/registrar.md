@@ -45,22 +45,21 @@ submit the reveal for that recipient.
 
 Shared structure: decode → compute price → require payment → **availability gate**
 (`now >= _token[tokenId].expiry + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_token[].expiry`/`.owner`/`_resolverOf` once each and
-`_idsByNode` only on a fresh mint (the node is deterministic and never deleted, so a reclaim
-already has it) →
-refund excess. The gate precedes the commitment consumption, so a doomed reveal (too early, or on
-a name that is still taken) reverts without burning the commitment.
+lapsed record in place → write `_token[].expiry`/`.owner`/`_resolverOf` once each →
+refund excess. No namehash index is written: the core is bytes4/tokenId-keyed, and node lookups are
+cached on demand in the optional `NodeIndex` adapter. The gate precedes the commitment consumption,
+so a doomed reveal (too early, or on a name that is still taken) reverts without burning the commitment.
 The commitment recipient is `msg.sender` for `register` and `to` for `registerReserve` /
 `registerPremium`, so a commitment made for one recipient cannot be revealed to another.
 `registerPremium` has no free-slot gate — its premium-window check (`NameNotAvailable` +
-`NotInPremiumPeriod`) plays the same role, also before the commitment is consumed — and skips the
-`_idsByNode` write (see below).
+`NotInPremiumPeriod`) plays the same role, also before the commitment is consumed — and is
+otherwise identical (the reclaim is unconditional).
 
 | Path | Extra behaviour |
 | --- | --- |
 | `register(bytes32)` `payable noBatching` | caller's primary must be free (a pointer to a fully-lapsed name self-clears; `_token[0].expiry` is `max`, so an empty pointer falls through); require `_account[msg.sender].balance < MAX_IDS` after reclaim; set `_account[msg.sender].primary`; emit `PrimarySet` |
 | `registerReserve(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _account[to].accepts` (`UnsolicitedReserve`); no primary set; require `_account[to].balance < MAX_IDS` |
-| `registerPremium(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _account[to].accepts` (`UnsolicitedReserve`), same as `registerReserve` (this path also writes `to`'s primary); no free-slot gate — requires `_token[tokenId].owner != 0 && _token[tokenId].expiry <= now` (`NameNotAvailable`) and `now ∈ (expiry+GRACE, expiry+GRACE+PREMIUM)` (`NotInPremiumPeriod`) — the window is half-open, so exactly `expiry+GRACE` is still grace and only `renew` is accepted; adds the decaying premium; `to`'s primary must be free (self-id or a fully-lapsed pointer self-clears); unconditional reclaim; **no `_idsByNode` write** — the node is deterministic (`namehash4(ID)`) and already set by the prior registration |
+| `registerPremium(bytes32, address to)` `payable noBatching` | `to != 0` (`ZeroAddress`); **consent gate** — `to == msg.sender \|\| _account[to].accepts` (`UnsolicitedReserve`), same as `registerReserve` (this path also writes `to`'s primary); no free-slot gate — requires `_token[tokenId].owner != 0 && _token[tokenId].expiry <= now` (`NameNotAvailable`) and `now ∈ (expiry+GRACE, expiry+GRACE+PREMIUM)` (`NotInPremiumPeriod`) — the window is half-open, so exactly `expiry+GRACE` is still grace and only `renew` is accepted; adds the decaying premium; `to`'s primary must be free (self-id or a fully-lapsed pointer self-clears); unconditional reclaim. |
 
 **Premium surcharge:** `PREMIUM_START × (premiumStart + PREMIUM_PERIOD − now) / PREMIUM_PERIOD`,
 decaying `65 ETH → 0`. The full premium accrues to the contract (no split).
@@ -88,7 +87,7 @@ Anyone may pay; ownership is unchanged. The cap is checked on raw seconds.
 `rejectReserve(bytes4 id)` — require `_token[tokenId].owner == msg.sender` (`NotOwner`), not the
 caller's primary (`PrimaryLocked`), and the name is **active or fully FREE**
 (`exp > now || now >= exp + PREMIUM_END`, `Expired`). Clears approval/`expiry` (the resolver pointer intentionally survives the burn),
-decrements balances and `_totalSupply`, deletes `_ownerOf`, emits `Transfer(msg.sender, 0, id)`.
+decrements balances and `_totalSupply`, clears `_token[].owner/expiry`, emits `Transfer(msg.sender, 0, id)`.
 No refund. A grace/premium burn is blocked so the owner cannot skip the premium window and
 re-register at base price.
 
@@ -115,7 +114,7 @@ holder acting.
 
 ## Integration
 
-- `ERC721.transferFrom` / `Registry.setPrimary` / `Registry.setResolverForId/Node` operate on the same state.
+- `ERC721.transferFrom` / `Registry.setPrimary` / `Registry.setResolverForId` operate on the same state.
 - `BridgeManager` reads `ownerOfId` for authorization.
 - Stake/reputation is an external sidecar (`src/stake/ReputationStake.sol`) that calls the
   already-permissionless `registerReserve`/`renew`; the Registrar has no stake hooks.

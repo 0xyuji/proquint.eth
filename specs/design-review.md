@@ -9,15 +9,16 @@ Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (me
 
 | Claim | Evidence |
 | --- | --- |
-| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants, 64 runs × 2,560 handler calls, 0 reverts: supply == Σ balances; primaries point at existing tokens; node index == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
+| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants, 64 runs × 2,560 handler calls, 0 reverts: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
 | Pricing formulas are pure and monotone; renewal path-independence at year boundaries | `test/Registrar.t.sol` fuzz (`priceWei`, `renewPriceWei`) |
 | Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Proquint.t.sol`, `test/Registrar.t.sol` |
+| Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 4 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
 | Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 8 tests: depositor-bound deposit/withdraw, staked registration (opt-in + insufficient-credit cases), permissionless keeper renewal, auto-pay stops after sale, unregistered ID, fuzz round-trip |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md` |
 
-The core suite (240 unit tests) plus 9 fork tests run green: **249 tests**.
+The core suite (244 unit tests) plus 9 fork tests run green: **253 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -67,7 +68,9 @@ The core suite (240 unit tests) plus 9 fork tests run green: **249 tests**.
 6. **Resolver record lifecycle (A6)** — deliberate persistence is documented but not justified against ENS expectations.
 7. **Core invariant suite covers one deployment shape** — missing: re-registration after burn + premium-reclaim scenarios in the random walk (covered by unit tests, not fuzz), multi-actor transfers, tombstone interactions.
 8. **Bridge mirror lifecycle (Q7)** — no fork test for lapse/reclaim/burn while relaying.
-9. **ENS node-API removal untested** — the `NodeIndex` adapter in [`core-boundary.md`](core-boundary.md) is a proposal with no equivalence tests yet.
+9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node
+   **writes** are id-based only, so an integration that can only call node setters would need a
+   delegated-auth adapter path (re-couples the core). No such integration is currently known.
 
 ## 6. Gates before freezing
 
@@ -75,7 +78,7 @@ The core suite (240 unit tests) plus 9 fork tests run green: **249 tests**.
 - **G2 (security)**: external audit of core + stake sidecar + bridge; admin-surface decision (timelock vs renounce).
 - **G3 (operations)**: migration rehearsal (Q4) and deployment runbook (roles, treasury).
 - **G4 (compat)**: resolver record-lifecycle decision (A6) and ENSIP-10 integration check.
-- **G5 (evidence)**: extend the core invariant suite to re-registration/premium/multi-actor paths and the bridge lifecycle (Q7); add adapter equivalence tests if the node APIs are removed.
+- **G5 (evidence)**: extend the core invariant suite to re-registration/premium/multi-actor paths and the bridge lifecycle (Q7); adapter equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`).
 
 ## 7. Non-goals for the alpha
 

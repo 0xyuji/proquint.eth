@@ -1,29 +1,27 @@
 # Core boundary — bytes4-land core + optional sidecars
 
-**Status: sidecar extraction implemented; node-index removal still a proposal for the next
-redeploy.** The core is **closed, minimal, and bytes4-keyed** and has zero add-on coupling. The
-reputation/stake layer is already extracted (`src/stake/ReputationStake.sol`, see
-[`stake.md`](stake.md)); dropping ENS node APIs from the core is the remaining proposal. Design
-map: [`design.md`](design.md); scope tiers: [`scope-options.md`](scope-options.md); gas:
-[`gas.md`](gas.md).
+**Status: implemented.** The core is **closed, minimal, and bytes4-keyed** and has zero add-on
+coupling. Both extractions shipped: the reputation/stake layer as an external sidecar
+(`src/stake/ReputationStake.sol`, see [`stake.md`](stake.md)) and ENS node lookups as
+`src/NodeIndex.sol`. Design map: [`design.md`](design.md); scope tiers:
+[`scope-options.md`](scope-options.md); gas: [`gas.md`](gas.md).
 
-## 1. Problem with the current shape
+## 1. What changed and why
 
-- Internal keys are `tokenId` (`uint256(uint32(ID))`) everywhere, but the core also maintains a
-  `bytes32 node → tokenId` mapping (`_idsByNode`) purely for ENS-style lookups. That costs a cold
-  SSTORE on **every** registration (~22.1k) even though most names never use node APIs.
-- Node-based entry points (`ownerOfNode`, `resolverOfNode`, `setResolverForNode`) pull the
-  UniversalResolver's auth path into the core and keep node semantics in the name contract.
-- ~~Stake hooks are attached to the Registrar (5 sites)~~ — **resolved**: the stake layer is now a
-  fully external sidecar. The core reads no `stakeVault`, calls no helper, and pays no
-  disabled-feature gas.
+- Internal keys are `tokenId` (`uint256(uint32(ID))`) everywhere. The core no longer maintains a
+  `bytes32 node → tokenId` mapping (`_idsByNode`), which used to cost a cold SSTORE on **every**
+  registration (~22.1k) even though most names never use node APIs.
+- Node-based entry points (`ownerOfNode`, `resolverOfNode`, `setResolverForNode`) pulled the
+  UniversalResolver's auth path into the core and kept node semantics in the name contract. They
+  are now an adapter concern.
+- The stake layer was extracted earlier (no `stakeVault`, no hooks, no disabled-feature gas).
 
 Principle: **store what the asset needs in bytes4 land; anything addressable by hash is a cache
 belonging to an optional adapter.**
 
-## 2. Proposed closed core
+## 2. The closed core
 
-Storage (per name = **2 cold slots** instead of 3):
+Storage (per name = **2 cold slots**, was 3):
 
 | Slot | Content |
 | --- | --- |
@@ -36,46 +34,45 @@ Storage (per name = **2 cold slots** instead of 3):
 External surface: everything keyed by **`bytes4` ID** — ERC-721, `register*`, `renew`,
 `rejectReserve`, `cleanReserve`, `setPrimary`/`clearPrimary`, `ownerOfId`, `resolverOfId`,
 `setResolverForId`, `expiry`, `phase`, `available`, pricing quotes (`priceWei` public,
-`renewPriceWei` public), `makeCommitment`/`commit`, admin.
+`renewPriceWei` public), `makeCommitment`/`commit`, admin, plus `getNode(bytes4)` as a **pure**
+convenience (`namehash4(id)`, no storage, no node state).
 
-**Proposed for removal from core:** `_idsByNode`, `ownerOfNode`, `resolverOfNode`,
-`setResolverForNode`, `getNode`. No node reads or writes, no namehash in the hot path.
+**Removed from core:** `_idsByNode`, `ownerOfNode`, `resolverOfNode`, `setResolverForNode`. No node
+reads or writes, no namehash in the hot path.
 
-Measured saving (computed from the current per-call numbers): `register` 113,156 → **~91k**
-(−22.1k SSTORE, −~200 hashing); storage floor 66.3k → **44.2k**. Reclaim/premium/burn paths save
-the node-related work too.
+Measured: `register` **90,313** per call (was 113,156; −22.1k SSTORE, −~200 hashing); storage floor
+**2 slots ≈ 44.2k** (was 66.3k). Reclaim/premium/burn paths save the node write too.
 
-## 3. Sidecar A — ENS node adapter (proposal)
+Changed ABI (documented break, not silent): node **setters** are gone — integrators use
+`setResolverForId`; node **reads** move to the adapter below.
 
-A tiny contract that turns hashes into ids:
+## 3. Sidecar A — ENS node adapter: implemented
+
+`src/NodeIndex.sol` turns hashes into ids:
 
 ```solidity
-contract NodeIndex is IRegistry {            // IRegistry = ownerOfNode + isApprovedForAll
-    IProquintId public immutable core;
+contract NodeIndex {
+    IIdRegistry public immutable core;               // ownerOfId + resolverOfId + isApprovedForAll
     mapping(bytes32 node => uint32 id) public idOf;
 
-    function index(bytes4 id) external {     // permissionless, write-once cache
-        idOf[LibProquint.namehash4(id)] = uint32(id);
-    }
-    function ownerOfNode(bytes32 node) external view returns (address) {
-        uint32 id = idOf[node];
-        return id == 0 ? address(0) : core.ownerOfId(bytes4(id));
-    }
-    function resolverOfNode(bytes32 node) external view returns (address) { /* same id view */ }
-    function isApprovedForAll(address o, address op) external view returns (bool) {
-        return core.isApprovedForAll(o, op);
-    }
+    function index(bytes4 id) external;              // permissionless, write-once cache
+    function indexBatch(bytes4[] calldata ids) external; // indexers / registrars
+    function getNode(bytes4 id) external pure returns (bytes32); // namehash4, no storage
+    function ownerOfNode(bytes32 node) external view returns (address);
+    function resolverOfNode(bytes32 node) external view returns (address);
+    function isApprovedForAll(address owner, address operator) external view returns (bool);
 }
 ```
 
-- `index` is safe without auth: `id → node` is deterministic, the entry never needs invalidation
-  (owner/expiry are read live from the core), and indexing a name you do not own grants nothing.
-- Cost: ~22.1k once per ENS-enabled name, paid only by users who want node lookups (or a batched
-  indexer). The core pays nothing.
-- `UniversalResolver` is deployed against the adapter (it implements `IRegistry`); node-based
-  **writes** are id-based in the core (`setResolverForId`), so `setResolverForNode` is dropped —
-  a documented compatibility break, not a silent one.
-- `getNode` remains available as a **pure** helper on the adapter (`namehash4(id)`), no storage.
+- `index`/`indexBatch` are safe without auth: `id → node` is deterministic, the entry never needs
+  invalidation (owner/expiry are read live from the core), and indexing a name you do not own grants
+  nothing.
+- Cost: one-time ~22.1k index write per ENS-enabled name, **opt-in and permissionless** — paid only
+  by users/indexers who want node lookups. The core pays nothing.
+- `UniversalResolver` is deployed against the adapter (it satisfies `IRegistry`); `script/Deploy.s.sol`
+  wires it: `Proquint → NodeIndex → UniversalResolver`, then `setDefaultResolver`.
+- Node **writes** are id-based in the core (`setResolverForId`); `setResolverForNode` is dropped.
+  Integrators that only call node setters must migrate (see §7).
 
 ## 4. Sidecar B — reputation + auto-pay (stake): implemented
 
@@ -114,14 +111,14 @@ They already share `Config` storage with zero cross-contract cost. Splitting the
 **net-negative** (full split +30–70k gas/register; delegatecall facet +3–5% and a frozen layout),
 so keep them merged and improve the **boundary**, not the deployment:
 
-1. **Narrow the ABI** — id-based only (remove node APIs); the merged contract's external surface
-   becomes small enough to audit as one unit.
+1. **Narrow the ABI** — id-based only; done. The merged contract's external surface is small enough
+   to audit as one unit.
 2. **Freeze the storage layout** — publish a layout contract/version; additions go to new
    sidecars, never to the core mapping set.
 3. **Pure quotes instead of policy discovery** — `priceWei`/`renewPriceWei` public (already);
    clients never need to replicate pricing.
-4. **No optional feature pointers in core** — satisfied: there is no `stakeVault` field; sidecars
-   are discovered off-chain or configured in the adapter/client, not stored in the name contract.
+4. **No optional feature pointers in core** — satisfied: there is no `stakeVault` field and no
+   adapter pointer; sidecars are discovered off-chain or configured in the adapter/client.
 5. **Events as the integration surface** — indexers derive node mappings, history, and stake
    state from logs rather than requiring extra storage in the core.
 6. **One upgrade-free story** — alpha redeploys + record copy; if ever extracted, the Registrar
@@ -129,21 +126,24 @@ so keep them merged and improve the **boundary**, not the deployment:
 
 ## 6. Migration and tests
 
-- Breaking change (node APIs) is alpha-acceptable: redeploy core + adapter; copy records
+- Breaking change (node APIs) is alpha-acceptable: deploy core + adapter + resolver; copy records
   (`id → owner, expiry, resolver`), drop commitments, redeploy bridge.
-- Already satisfied: sidecar auto-pay/withdraw/entitlement tests
-  (`test/ReputationStake.t.sol`, 8 tests) and the core state-machine invariant suite
-  (`test/CoreInvariant.t.sol`).
-- Still required for the node proposal: a bytes4-only invariant (no node mapping in core), adapter
-  equivalence (`ownerOfNode(node) == ownerOfId(id)` after `index`), and a gas snapshot proving
-  `register` ≈ 91k.
+- Evidence shipped: `test/NodeIndex.t.sol` (4 tests — permissionless indexing grants nothing,
+  node views track lifecycle, unindexed reads zero, batch + approvals); the core invariant suite's
+  node check now goes through the adapter (`invariant_nodeIndexConsistent` calls
+  `index.getNode`/`index.ownerOfNode` and compares with `ownerOfId`); sidecar tests
+  `test/ReputationStake.t.sol` (8 tests). Full suite: **253 tests (244 unit + 9 fork)**.
+- Gas evidence: per-call `register` median **90,313**; 2-slot storage floor. The adapter's one-time
+  ~22k index write is opt-in and never on the core path.
 
-## 7. Open questions
+## 7. Open questions / follow-ups
 
-- ENS compatibility: integrators calling node setters must migrate to id setters; is that
-  acceptable for the alpha? (Reads via the adapter are preserved.)
+- ENS node-write migration: integrators calling node setters must move to id setters; needs a
+  written migration note for the dapp/any supported integration. Reads via the adapter are preserved.
 - Does any supported integration require node writes on-chain (e.g. a resolver that only accepts
   node-based calls)? If so, the adapter needs a delegated-auth path, which re-couples the core.
+- Adapter `index` is permissionless; confirm whether a batched indexer is run as an operator service
+  or left entirely to users.
 - Sidecar discovery: operator-configured address vs on-chain registry of sidecars (keep off the
   core to avoid pollution).
 - Resolved: credit entitlement is depositor-bound (implemented); no hooks.

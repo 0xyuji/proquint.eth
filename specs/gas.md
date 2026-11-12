@@ -19,7 +19,7 @@ git stash pop -q
 
 | Change | Effect |
 | --- | --- |
-| Tier-1: `_idsByNode` written only on fresh mint; cached `_primary`/balance/expiry; transfer caches; `safeTransferAllETH`; `unchecked` refund; TokenURI/Resolver micros | register −2.5k; reclaim −5k; micros |
+| Tier-1: cached `_primary`/balance/expiry; transfer caches; `safeTransferAllETH`; `unchecked` refund; TokenURI/Resolver micros | register −2.5k; reclaim −5k; micros |
 | Tier-2: `renew` guard on `exp` (no owner SLOAD); `_resolverOf` survives burns; bridge `Chain`/`l1ChainId` packing; Blockies `unchecked` | renew −2.1k; burns −2.3k; L2 −2.1k |
 | Tier-3: packed `Token{owner,expiry}` and `Account{balance,primary,accepts}` slots; `_totalSupply(uint32)`+`_owner` slot | **register −60.6k** (198.1k → 137.6k pre-refactor median); transferFrom −6.5k; ownerOfId −1.9k |
 | Lazy default resolver: fresh mints skip `_resolverOf`; `_resolve` falls back to `defaultResolver` on `0` (raw `resolver(uint256)` still reads stored) | `test_register` **240,191 → 218,066 (−22,125)** |
@@ -27,17 +27,19 @@ git stash pop -q
 | Cross-check pass: `available` direct gate | −205 |
 | Resolver store/erase/route inlined; L2 `_idsByNode` skip | L2 repeat updates −2.9k |
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; resolver ~±0 |
+| **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 
-Test coverage: `forge test` = 249 tests (9 fork tests skip without RPC; stake sidecar in
-`ReputationStake.t.sol`).
+Test coverage: `forge test` = 253 tests (244 unit incl. `NodeIndex.t.sol` + `CoreInvariant.t.sol`; 9 fork tests skip without RPC; stake sidecar in `ReputationStake.t.sol`).
 
-Post-pass medians (scoped): `register` **113,156** · `commit` 47,080 · `renew` ~30.7k per-call
+Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call
 (30,713 in the renew test) · `transferFrom` ~34.3k per-call · `available` 2,845 · `ownerOfId` 3,411.
 
 ## 3. Core vs add-on map
 
-Core storage floor per name = **3 cold SSTOREs ≈ 66.3k** (`_token`, `_account`, `_idsByNode`).
-Core never calls an add-on on a fresh mint; add-ons read the core through narrow interfaces.
+Core storage floor per name = **2 cold SSTOREs ≈ 44.2k** (`_token` + `_account`). The core is
+bytes4/tokenId-keyed and stores no namehash index; node caching is the optional `NodeIndex`
+adapter's own storage. Core never calls an add-on on a fresh mint; add-ons read the core through
+narrow interfaces.
 
 | Layer | Location | Core tax |
 | --- | --- | --- |
@@ -45,7 +47,7 @@ Core never calls an add-on on a fresh mint; add-ons read the core through narrow
 | Prepaid stake | `src/stake/ReputationStake.sol` sidecar | none — fully external; zero core tax |
 | Metadata / Records / Bridge | `TokenURI` (view), `UniversalResolver`, `src/bridge/**` | none |
 
-Per-op reference: `register` 115,430 (66.3k storage) · `commit` 47,080 · `renew` ~30.7k ·
+Per-op reference: `register` 90,313 (44.2k storage) · `commit` 47,080 · `renew` ~30.7k ·
 `transferFrom` ~34.3k · burns 44.2k/27.1k · views ~3k (one cold SLOAD + dispatch). Sidecar
 operation costs are out of core scope (see [`stake.md`](stake.md)).
 
@@ -55,7 +57,8 @@ operation costs are out of core scope (see [`stake.md`](stake.md)).
 - Packed `Token`/`Account` slots; `_totalSupply(uint32)`+`_owner` slot.
 - Lazy default resolver (semantic change: `setResolverForId(id, 0)` now means "use default"; no opt-out).
 - `_resolverOf` survives burns (inert; overwritten on re-registration).
-- `_idsByNode` written only on fresh mints.
+- Namehash index removed from the core (`_idsByNode` drop); node lookups are the optional
+  `NodeIndex` adapter, and `Registry.getNode` stays pure. This is the 113,156 → 90,313 register win.
 - **Hot paths fully inline** (register/burn/renew/transfer/Registry views/Resolver store-route).
   Only context-free primitives stay shared: `_commitmentOf` (single source of the
   domain-separated digest), `_decodeInput`, `priceWei`, `_refundExcess`. `priceWei` and
@@ -80,4 +83,5 @@ operation costs are out of core scope (see [`stake.md`](stake.md)).
 
 - No add-on runs on a fresh mint. The core has zero add-on coupling; the external stake sidecar
   calls only the permissionless `registerReserve`/`renew`, so a broken sidecar cannot block naming.
-- Storage layout: `Token` and `Account` one slot each; `_totalSupply`+`_owner` one slot.
+- Storage layout: `Token` and `Account` one slot each; `_totalSupply`+`_owner` one slot; no
+  namehash mapping in the core (2 cold slots per fresh name).

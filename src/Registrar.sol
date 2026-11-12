@@ -93,7 +93,6 @@ abstract contract Registrar is Config {
             unchecked {
                 ++_totalSupply;
             }
-            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         } else {
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
@@ -158,7 +157,6 @@ abstract contract Registrar is Config {
             unchecked {
                 ++_totalSupply;
             }
-            _idsByNode[LibProquint.namehash4(ID)] = tokenId;
         } else {
             delete _approvals[tokenId];
             if (_account[prev_].primary == tokenId) {
@@ -261,7 +259,6 @@ abstract contract Registrar is Config {
             address resolver_ = defaultResolver;
             if (_resolverOf[tokenId] != resolver_) _resolverOf[tokenId] = resolver_;
         }
-        // `_idsByNode` is already set: this path requires a prior registration of the same id.
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
         _account[to].primary = uint32(tokenId);

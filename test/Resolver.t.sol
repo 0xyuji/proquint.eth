@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
 import {Proquint} from "src/Proquint.sol";
+import {NodeIndex} from "src/NodeIndex.sol";
 import {Registrar} from "src/Registrar.sol";
 import {UniversalResolver} from "src/Resolver.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
@@ -26,6 +27,7 @@ contract UniversalResolverTest is Test {
     Proquint public registry;
     Registrar public registrar;
     UniversalResolver public resolver;
+    NodeIndex public index;
 
     address public deployer = makeAddr("deployer");
     address public alice = makeAddr("alice");
@@ -44,14 +46,15 @@ contract UniversalResolverTest is Test {
     bytes32 public node;
 
     function _ownerByNode(bytes32 node_) internal view returns (address) {
-        return registry.ownerOfNode(node_);
+        return index.ownerOfNode(node_);
     }
 
     function setUp() public {
         vm.warp(1_700_000_000);
         registry = new Proquint(deployer);
         registrar = Registrar(address(registry));
-        resolver = new UniversalResolver(address(registry));
+        index = new NodeIndex(address(registry));
+        resolver = new UniversalResolver(address(index));
         vm.prank(deployer);
         registry.setDefaultResolver(address(resolver));
         vm.deal(alice, 100 ether);
@@ -64,6 +67,7 @@ contract UniversalResolverTest is Test {
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         registrar.register{value: 1 ether}(input);
+        index.index(ID);
         node = registry.getNode(TEST_ID);
     }
 

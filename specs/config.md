@@ -41,12 +41,14 @@ each occupy one slot; `_totalSupply` (uint32) and `_owner` share one slot.
 | `_account` | `mapping(address => Account{uint16 balance; uint32 primary; bool accepts})` | balance (primary + reserve), primary tokenId, reserve opt-in, one slot |
 | `_approvals` | `mapping(uint256 => address)` | per-token approval |
 | `_operatorApprovals` | `mapping(address => mapping(address => bool))` | operator approvals |
-| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver override; `0` means "use `defaultResolver`" (registration does not write it); may remain set after a burn (inert) |
+| `_resolverOf` | `mapping(uint256 => address)` | per-token resolver override; `0` means "use `defaultResolver`" (fresh mints skip the write; a reclaim only resets a differing custom pointer); may remain set after a burn (inert) |
 | `_totalSupply` | `uint32` | live token count (packed with `_owner`) |
 | `_owner` | `address` | ERC-173 contract owner |
 | `defaultResolver` | `address` | read-time fallback for tokens whose `_resolverOf` is `0` |
-| `_idsByNode` | `mapping(bytes32 => uint256)` | namehash → tokenId index (written on fresh mint; never deleted) |
 | `commitments` | `mapping(bytes32 => uint256)` | commitment → commit timestamp |
+
+The core stores **no namehash index**: it is bytes4/tokenId-keyed, and ENS node lookups live in the
+optional `NodeIndex` adapter (`src/NodeIndex.sol`, its own storage).
 
 ## Errors
 
@@ -85,4 +87,5 @@ and installs the two max-expiry tombstones (`NULL_ID`, `CONTROL_ID`).
 
 - `ERC721` / `Registry` / `Registrar` — all `is Config`; they share this storage directly.
 - `Proquint` — `is Registry, Registrar, ERC721`, constructor calls `Config(owner_)`.
+- `NodeIndex` — separate optional adapter; caches `namehash4(id) -> id` in its own storage and reads the core via `ownerOfId`/`resolverOfId`/`isApprovedForAll`.
 - Tests reference `Config.<Error>` for all revert assertions.

@@ -1,8 +1,9 @@
 # Scope options — minimal core vs external stake sidecar
 
 **Status: decided and implemented.** The core is minimal and has **zero** add-on coupling; the
-stake/reputation layer is an external plain-ETH sidecar (`src/stake/ReputationStake.sol`). This
-document records what shipped and what stayed out, with measured costs where they exist. Design map:
+stake/reputation layer is an external plain-ETH sidecar (`src/stake/ReputationStake.sol`) and ENS node
+lookups live in the optional `src/NodeIndex.sol` adapter. This document records what shipped and what
+stayed out, with measured costs where they exist. Design map:
 [`design.md`](design.md); research gates: [`design-review.md`](design-review.md); gas:
 [`gas.md`](gas.md); sidecar spec: [`stake.md`](stake.md).
 
@@ -14,7 +15,7 @@ document records what shipped and what stayed out, with measured costs where the
 | Enforced coupling | none | **none** — sidecar calls the already-permissionless `registerReserve` / `renew`; core stores no pointer, executes no hook | more core knowledge of yield/backends |
 | Disabled-feature cost | 0 | 0 in the core (not deployed together) | grows with each backend |
 | Attack surface | core + bridge | core + bridge + sidecar state (depositor-bound credit); no external asset, no oracle | + oracle/backend/strategy surface |
-| Gas evidence | `register` 113,156; `renew` ~30.7k; `transferFrom` ~34.3k | deposit ≈ 1 SSTORE + event (~25–45k est.), auto-pay ≈ `renew` + 1 SSTORE (~30–35k est.); no A/B measurement recorded | untested |
+| Gas evidence | `register` 90,313 (2-slot storage floor ≈ 44.2k); `renew` ~30.7k; `transferFrom` ~34.3k | deposit ≈ 1 SSTORE + event (~25–45k est.), auto-pay ≈ `renew` + 1 SSTORE (~30–35k est.); no A/B measurement recorded | untested |
 | Ops | deploy core (+bridge) | + deploy the sidecar (no wiring, no whitelist); dapp reads its events/views | + backend whitelists, keepers, monitoring |
 
 Verdict: **A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
@@ -36,10 +37,12 @@ yield whose coverage was unproven (Q2).
 
 ## 2b. Where the node index and reputation live
 
-See [`core-boundary.md`](core-boundary.md): drop `_idsByNode`/node APIs from the core (bytes4 land),
-move ENS node lookups to a permissionless `NodeIndex` adapter (**proposal**), and run
-reputation/auto-pay as the external `ReputationStake` sidecar (**implemented**). Removing the node
-mapping is what remains of the ~22.1k/register saving (`register` ≈ 91k).
+See [`core-boundary.md`](core-boundary.md): the core is bytes4-only (`_idsByNode`/node APIs removed),
+ENS node lookups run through the permissionless `NodeIndex` adapter (**implemented**,
+`src/NodeIndex.sol`, wired into `UniversalResolver` by the deploy script), and
+reputation/auto-pay runs as the external `ReputationStake` sidecar (**implemented**). The node removal
+is what produced the measured `register` saving: **90,313** (was 113,156) at a **2-slot** storage
+floor. The adapter's one-time ~22k `index` write is opt-in and permissionless.
 
 ## 3. Recommendation (as shipped)
 
@@ -72,6 +75,8 @@ mapping is what remains of the ~22.1k/register saving (`register` ≈ 91k).
 - **Bridge lifecycle fork test** — lapse/reclaim/burn while relaying (Q7).
 - **Resolver record policy** — clear or persist across re-registration (explicit decision).
 - **Core invariant extension** — re-registration/premium/multi-actor paths in the random walk.
+- **ENS node-write migration note** — node reads go through `NodeIndex`; integrators using node
+  setters must move to the id setters.
 - **Research data** — Q1 pricing simulation, Q2 stake longevity (now: "does prepaid credit get
   topped up / does a yield variant ever pay?"), Q3 commit-reveal MEV — the blockers before the
   "research phase" is complete.
@@ -81,6 +86,7 @@ mapping is what remains of the ~22.1k/register saving (`register` ≈ 91k).
 | Decision | Choice | Gate |
 | --- | --- | --- |
 | Core scope | A (minimal) | shipped |
+| Node/ENS surface | bytes4-only core + permissionless `NodeIndex` adapter (reads); id-based writes | shipped |
 | Stake inclusion | B, external P4 sidecar (plain ETH) | shipped; yield variant gated on Q2 |
 | Heavy add-ons | out | evidence + a user for each |
 | Admin model | timelock or renounce | G2 (security) |

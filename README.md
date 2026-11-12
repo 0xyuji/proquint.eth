@@ -10,8 +10,9 @@ A **proquint** encodes 4 bytes (`bytes4`) into an 11-character label like `babab
 src/Proquint.sol           — the deployment: `Proquint is Registry, Registrar, ERC721` (+ name/symbol/tokenURI)
 src/Config.sol             — abstract core: all constants, errors, events, state mappings, owner
 src/ERC721.sol             — abstract: EIP-721 transfer surface + approvals + expiry fee + primary lock
-src/Registry.sol           — abstract: primary (reverse registrar), resolver pointers, namehash views
+src/Registry.sol           — abstract: primary (reverse registrar), resolver pointers, bytes4-keyed views
 src/Registrar.sol          — abstract: business end — commit-reveal, exponential pricing, renewals, burns
+src/NodeIndex.sol          — optional adapter: caches `namehash4(id) -> id`, exposes `ownerOfNode`/`resolverOfNode`
 src/Resolver.sol           — UniversalResolver: flat `node → key → bytes` storage for any namehash-based system (ENS/.eth, Proquint, .wei, .gwei, etc.), delegation support, ENSIP-10/ENSIP-23 compatibility
 ```
 
@@ -23,7 +24,8 @@ permissionless entry points.
 
 **Supporting contracts:**
 - `utils/LibProquint.sol` — encode/decode/normalize/namehash (pure assembly, gas-optimized)
-- `IProquint.sol` — the full external interface for the deployment; `IRegistry.sol` — the minimal `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver
+- `NodeIndex.sol` — optional node adapter: `index`/`indexBatch` cache `namehash4(id) -> id`; `ownerOfNode`/`resolverOfNode`/`isApprovedForAll` pass through to the core; `getNode` is pure
+- `IProquint.sol` — the full external interface for the deployment; `IRegistry.sol` — the minimal `ownerOfNode` + `isApprovedForAll` read surface consumed by the resolver (implemented by `NodeIndex`)
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
 - `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
 
@@ -109,7 +111,7 @@ Registration ──────── Expiry ──── Grace (300d) ───
      │  & transfer       │  only        │  re-registration │  register      │
 ```
 
-- **Grace period** (300 days): owner can still renew, and stored resolver records still read; `ownerOfId/ownerOfNode` returns `0` and resolver writes are blocked (`Expired`).
+- **Grace period** (300 days): owner can still renew, and stored resolver records still read; `ownerOfId` (and `NodeIndex.ownerOfNode`) returns `0` and resolver writes are blocked (`Expired`).
 - **Premium period** (65 days): anyone can re-register with a decaying surcharge. The window is airtight — an expired name can't be burned or transferred, so the owner can't skip the premium to reclaim it at base price.
 - **After 365 days**: fully available, no premium.
 
@@ -133,11 +135,11 @@ The resolver is **universal** — it works with any bytes32 namehash (ENS/.eth, 
 - **Read API**: `readBatch` (decompresses LibZip-prefixed values), direct `records` accessor for raw data
 - **Delete API**: `deleteRecord`, `deleteBatch` — removes keys entirely
 - **Delegation**: `setDelegate` — set external resolvers for cross-TLD resolution (e.g., .wei, .gwei fixed resolvers)
-- **Authorization**: node owner, per-node operator approvals via `approve`, Registry `isApprovedForAll`, and EIP-173 contract owner fallback
+- **Authorization**: node owner (via `NodeIndex.ownerOfNode`), per-node operator approvals via `approve`, `isApprovedForAll` passthrough, and EIP-173 contract owner fallback
 - **ENS compatibility**: `resolve(bytes calldata, bytes calldata request)` for ENSIP-10, `multicall(bytes[])` for ENSIP-23, and `fallback` for any ENS getter-style call
 - **Compression**: LibZip `cdCompress`/`flzCompress` with automatic decompression on reads (prefixed with selector `bytes4(keccak256("cdDecompress(bytes)"))` or `bytes4(keccak256("flzDecompress(bytes)"))`)
 
-The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. During registration, the system stores the ENS-compatible namehash via `LibProquint.namehash4(id)`, but the resolver itself works with any namehash-based naming system.
+The resolver accepts **any bytes32 namehash** — it's not specific to Proquint. Nodes are derived on demand via `LibProquint.namehash4(id)` (`Registry.getNode` is pure, no storage), and the optional `NodeIndex` adapter caches `namehash4(id) -> id` so ENS-style node lookups work without the core storing node data.
 
 ## Build & Test
 

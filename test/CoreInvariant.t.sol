@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import {Proquint} from "src/Proquint.sol";
 import {Registrar} from "src/Registrar.sol";
 import {UniversalResolver} from "src/Resolver.sol";
+import {NodeIndex} from "src/NodeIndex.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 
 /// @notice Randomly drives the name lifecycle: commit/register, renew, transfer, primary changes,
@@ -131,6 +132,7 @@ contract CoreInvariantTest is Test {
 
     Proquint internal p;
     UniversalResolver internal resolver;
+    NodeIndex internal index;
     CoreHandler internal handler;
 
     address internal alice = makeAddr("alice");
@@ -140,7 +142,8 @@ contract CoreInvariantTest is Test {
     function setUp() public {
         vm.warp(1_700_000_000);
         p = new Proquint(address(this));
-        resolver = new UniversalResolver(address(p));
+        index = new NodeIndex(address(p));
+        resolver = new UniversalResolver(address(index));
         p.setDefaultResolver(address(resolver));
 
         ids.push(uint256(uint32(LibProquint.normalize(bytes4(0x00010002)))));
@@ -160,6 +163,10 @@ contract CoreInvariantTest is Test {
             t += 26;
             vm.warp(t);
             p.registerReserve{value: 1 ether}(input, alice);
+        }
+
+        for (uint256 i; i < ids.length; ++i) {
+            index.index(bytes4(uint32(ids[i])));
         }
 
         handler = new CoreHandler(p, alice, bob, ids);
@@ -195,8 +202,8 @@ contract CoreInvariantTest is Test {
     /// @dev Node index never contradicts live ownership.
     function invariant_nodeIndexConsistent() public view {
         for (uint256 i; i < ids.length; ++i) {
-            bytes32 node = p.getNode(bytes4(uint32(ids[i])));
-            assertEq(p.ownerOfNode(node), p.ownerOfId(bytes4(uint32(ids[i]))), "node == id view");
+            bytes32 node = index.getNode(bytes4(uint32(ids[i])));
+            assertEq(index.ownerOfNode(node), p.ownerOfId(bytes4(uint32(ids[i]))), "node == id view");
         }
     }
 

@@ -1,8 +1,10 @@
 # Spec — `Registry` (`src/Registry.sol`)
 
-Abstract name domain: the primary (reverse-registrar) pointer, resolver pointers, ENS-style
-namehash views, and the `defaultResolver` admin. Inherits `Config`; reads/writes shared state
-directly. Registration/renewal business lives in `Registrar`; transfers in `ERC721`.
+Abstract name domain: the primary (reverse-registrar) pointer, resolver pointers, bytes4-keyed
+views, the pure `getNode` convenience, and the `defaultResolver` admin. Inherits `Config`;
+reads/writes shared state directly. Registration/renewal business lives in `Registrar`; transfers
+in `ERC721`. ENS node lookups (`ownerOfNode`/`resolverOfNode`) live in the optional `NodeIndex`
+adapter, not here.
 
 ## Primary (reverse registrar)
 
@@ -35,9 +37,8 @@ behalf. Minting to yourself never needs consent.
 | --- | --- |
 | `setDefaultResolver(address)` | `onlyOwner`; non-zero; emit `DefaultResolverUpdated` |
 | `setResolverForId(bytes4 id, address)` | normalize → require owner + live → write `_resolverOf` |
-| `setResolverForNode(bytes32 node, address)` | `_idsByNode[node]` → same inline gate |
 
-Both setters inline the gate: `_token[tokenId].owner == msg.sender` (`Unauthorized`) **and**
+The setter inlines the gate: `_token[tokenId].owner == msg.sender` (`Unauthorized`) **and**
 `_token[tokenId].expiry > now` (`Expired`) — a stale owner cannot repoint resolution during
 grace/premium. The resolver pointer defaults to `defaultResolver` (registration leaves it unset); `0` on a
 burned token.
@@ -47,14 +48,12 @@ burned token.
 | Function | Behaviour |
 | --- | --- |
 | `expiry(bytes4 id) → uint64` | **effective** deadline: `0` once `now >= _token[tokenId].expiry + PREMIUM_END` (never registered, burned, or FREE); otherwise the raw deadline. `>=` matches `registerPremium`'s strict `<` upper bound so there is no dead second |
-| `resolverOfId(bytes4 id) → address` | `_resolve(tokenId)` — `0` if unminted, else stored resolver or `defaultResolver` when unset |
-| `resolverOfNode(bytes32 node) → address` | `_resolve(_idsByNode[node])` |
+| `resolverOfId(bytes4 id) → address` | `0` if unminted, else stored `_resolverOf[tokenId]` or `defaultResolver` when unset |
 | `ownerOfId(bytes4 id) → address` | owner while live, `0` once `expiry <= now` (grace onward); read inline |
-| `ownerOfNode(bytes32 node) → address` | owner while live via `_idsByNode[node]`; read inline |
 | `recordExists(bytes4 id) → bool` | live-owner check inline |
 | `phase(bytes4 id) → Phase` | lifecycle phase (see below) |
 | `available(bytes4 id) → bool` | the `register*` gate: `now >= _token[tokenId].expiry + PREMIUM_END` (tombstones read `false`) |
-| `getNode(bytes4 id) → bytes32` | `LibProquint.namehash4(normalize(id))` |
+| `getNode(bytes4 id) → bytes32` | `LibProquint.namehash4(id)` (pure; `namehash4` normalizes internally) |
 
 ### `Phase` (quote view)
 
@@ -73,17 +72,33 @@ lifecycle state from timestamps.
 
 ### Liveness convention
 
-"Live" is uniformly `_token[tokenId].expiry > block.timestamp`. `owner`/`recordExists` return `0`/false
-as soon as a name expires (grace onward), matching resolver-write authorization (`setResolverForId`, `setResolverForNode`,
-`transferFrom`, `setPrimary`, `rejectReserve`). `resolverOfId/resolverOfNode` intentionally gates only
+"Live" is uniformly `_token[tokenId].expiry > block.timestamp`. `ownerOfId`/`recordExists` return `0`/false
+as soon as a name expires (grace onward), matching resolver-write authorization (`setResolverForId`,
+`transferFrom`, `setPrimary`, `rejectReserve`). `resolverOfId` intentionally gates only
 on `_token[].owner != 0`, so a lapsed-but-unburned name still reports its stored resolver (reads keep
 working through grace; writes are blocked). This asymmetry is a documented read-surface choice —
 see `tasks.md`.
+
+## Node lookups (adapter)
+
+The core exposes **no** node-keyed state or views. `getNode(bytes4)` is pure convenience;
+everything else is the optional `NodeIndex` adapter:
+
+| Function | Behaviour |
+| --- | --- |
+| `index(bytes4)` / `indexBatch(bytes4[])` | permissionless; cache `namehash4(id) -> id` in the adapter's own mapping (idempotent) |
+| `ownerOfNode(bytes32)` | adapter `idOf[node]` → core `ownerOfId` (live check unchanged) |
+| `resolverOfNode(bytes32)` | adapter `idOf[node]` → core `resolverOfId` |
+| `isApprovedForAll(address,address)` | passthrough to the core |
+
+Deploy: `UniversalResolver(address(new NodeIndex(address(proquint))))`. Indexing a name you do not
+own grants nothing — ownership and expiry are always read live from the core, and the deterministic
+`id -> node` mapping is never invalidated.
 
 ## Internal
 
 ## Integration
 
-- `UniversalResolver` calls `ownerOfNode` and `isApprovedForAll` for write authorization.
+- `UniversalResolver` consumes the `IRegistry` shape (`ownerOfNode`, `isApprovedForAll`) from `NodeIndex`.
 - `BridgeManager` calls `ownerOfId` for bridge authorization.
-- `Registrar` reads/writes `_primary`, `_resolverOf`, `_idsByNode`, `defaultResolver` directly.
+- `Registrar` reads/writes `_account[].primary`, `_resolverOf`, `defaultResolver` directly (no node index).

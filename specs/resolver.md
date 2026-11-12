@@ -9,7 +9,7 @@ Proquint, .wei, .gwei, …). Flat storage: `node → key → bytes`, where keys 
 
 | Slot | Type | Meaning |
 | --- | --- | --- |
-| `registry` | `IRegistry` (immutable) | registry queried for `ownerOfNode` / `isApprovedForAll` |
+| `registry` | `IRegistry` (immutable) | the injected NodeIndex adapter (or any contract exposing `ownerOfNode` / `isApprovedForAll`); node lookups are not on the core |
 | `records` | `mapping(bytes32 => mapping(bytes32 => bytes))` | `node → key → value` |
 | `approval` | `mapping(address => mapping(bytes32 => mapping(address => bool)))` | owner-scoped per-node operator approvals |
 | `delegates` | `mapping(bytes32 => address)` | per-node delegate resolver |

@@ -10,6 +10,7 @@ import {Registrar} from "src/Registrar.sol";
 import {UniversalResolver} from "src/Resolver.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 import {TokenURI} from "src/utils/TokenURI.sol";
+import {NodeIndex} from "src/NodeIndex.sol";
 
 /// @dev ERC721 receiver that accepts tokens.
 contract ERC721Acceptor is IERC721Receiver {
@@ -50,6 +51,7 @@ contract ProquintTest is Test {
     Proquint public registry;
     Registrar public registrar;
     UniversalResolver public resolver;
+    NodeIndex public index;
 
     address public deployer = makeAddr("deployer");
     address public alice = makeAddr("alice");
@@ -77,7 +79,8 @@ contract ProquintTest is Test {
         registry = new Proquint(deployer);
         // Registrar is an abstract component of Proquint — the registrar IS the same contract.
         registrar = Registrar(address(registry));
-        resolver = new UniversalResolver(address(registry));
+        index = new NodeIndex(address(registry));
+        resolver = new UniversalResolver(address(index));
         vm.prank(deployer);
         registry.setDefaultResolver(address(resolver));
         vm.deal(alice, 100 ether);
@@ -101,6 +104,7 @@ contract ProquintTest is Test {
         uint256 fee = _estimateFee(yrs, ID);
         vm.prank(user);
         registrar.register{value: fee + 0.1 ether}(input);
+        index.index(ID);
         tokenId = uint256(uint32(ID));
     }
 
@@ -116,6 +120,7 @@ contract ProquintTest is Test {
         _acceptReserves(receiver);
         vm.prank(sender);
         registrar.registerReserve{value: fee + 0.1 ether}(input, receiver);
+        index.index(ID);
     }
 
     /// @dev Opt an address in to reserve/premium mints from someone else
@@ -132,7 +137,7 @@ contract ProquintTest is Test {
     }
 
     function _ownerByNode(bytes32 node) internal view returns (address) {
-        return registry.ownerOfNode(node);
+        return index.ownerOfNode(node);
     }
 
     function _ownerById(bytes4 id) internal view returns (address) {
@@ -140,7 +145,7 @@ contract ProquintTest is Test {
     }
 
     function _resolverByNode(bytes32 node) internal view returns (address) {
-        return registry.resolverOfNode(node);
+        return index.resolverOfNode(node);
     }
 
     function _resolverById(bytes4 id) internal view returns (address) {
@@ -781,10 +786,10 @@ contract ProquintTest is Test {
         bytes32 node = LibProquint.namehash4(ID);
         vm.prank(bob);
         registrar.rejectReserve(ID);
-        assertEq(registry.ownerOfNode(node), address(0), "burned record is not live");
+        assertEq(_ownerByNode(node), address(0), "burned record is not live");
 
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        assertEq(registry.ownerOfNode(node), alice, "node resolves after re-register");
+        assertEq(_ownerByNode(node), alice, "node resolves after re-register");
         assertEq(registry.getNode(ID), node);
         assertEq(registry.ownerOf(tokenId), alice);
     }
@@ -799,7 +804,7 @@ contract ProquintTest is Test {
         vm.warp(exp + GRACE_PERIOD + PREMIUM_PERIOD);
 
         _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
-        assertEq(registry.ownerOfNode(node), bob, "node resolves after reclaim");
+        assertEq(_ownerByNode(node), bob, "node resolves after reclaim");
         assertEq(registry.getNode(ID), node);
     }
 
@@ -1097,14 +1102,10 @@ contract ProquintTest is Test {
     function test_setResolver_revert_expired() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 node = registry.getNode(ID);
         vm.warp(block.timestamp + uint256(REGISTRATION_PERIOD) + 1);
         vm.prank(alice);
         vm.expectRevert(Config.Expired.selector);
         registry.setResolverForId(ID, address(0xBEEF));
-        vm.prank(alice);
-        vm.expectRevert(Config.Expired.selector);
-        registry.setResolverForNode(node, address(0xBEEF));
     }
 
     function test_tokenURI() public {

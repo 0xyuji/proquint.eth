@@ -116,7 +116,6 @@ abstract contract Config {
     uint32 internal _totalSupply;
     address internal _owner;
     address public defaultResolver;
-    mapping(bytes32 node => uint256 tokenId) internal _idsByNode;
     // Registrar
     mapping(bytes32 commitment => uint256 committedAt) public commitments;
 

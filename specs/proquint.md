@@ -39,7 +39,8 @@ defaults to a freshly deployed `TokenURI`.
 ```solidity
 Proquint proquint = new Proquint(msg.sender);
 // no setRegistrar — the registrar logic is compiled in
-UniversalResolver resolver = new UniversalResolver(address(proquint));
+NodeIndex index = new NodeIndex(address(proquint));
+UniversalResolver resolver = new UniversalResolver(address(index));
 proquint.setDefaultResolver(address(resolver));
 ```
 
@@ -47,6 +48,6 @@ Local dev: `./script/anvil.sh`.
 
 ## Integration
 
-- `UniversalResolver(proquint)` — reads `ownerOfNode` / `isApprovedForAll`.
+- `UniversalResolver(NodeIndex(proquint))` — reads `ownerOfNode` / `isApprovedForAll` from the adapter.
 - `BridgeManager(proquint)` — reads `ownerOfId`.
 - Tests deploy `Proquint` (and `RegistrarHarness is Registrar` for pricing internals).

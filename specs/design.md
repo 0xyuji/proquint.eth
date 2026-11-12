@@ -9,10 +9,11 @@ specs; gas specifics in [`gas.md`](gas.md).
 ```
 Proquint (immutable core, one deployment, zero external calls)
   = ERC721 (ownership, transfer fee, primary lock)
-  + Registry (primary/reserve, resolver pointer, namehash index, lifecycle views)
+  + Registry (primary/reserve, resolver pointer, bytes4 views, lifecycle; getNode pure)
   + Registrar (pricing, commit-reveal, premium, renew, burns — the policy layer)
 optional (separate deployments, no core pointer):
-  UniversalResolver (records + delegation + ENSIP-10/23)
+  NodeIndex (namehash4(id) → id cache; ENS reads for UniversalResolver)
+  UniversalResolver (records + delegation + ENSIP-10/23; reads NodeIndex)
   src/bridge/** (one-way L1 → L2 ownership mirror)
   src/stake/ReputationStake (plain-ETH credit per ID; calls registerReserve/renew)
 ```
@@ -31,7 +32,7 @@ operator-configured.
 - **Primary is transfer-locked**; a transfer charges the receiver a time fee (7d, then 1d/ID,
   capped 255d < grace).
 - **Storage** is packed: `Token{owner, expiry}` and `Account{balance, primary, accepts}` one slot
-  each; `_totalSupply(uint32)` + `_owner` share a slot; `_idsByNode` written only on fresh mints;
+  each; `_totalSupply(uint32)` + `_owner` share a slot; **2 cold slots per name** (no node mapping);
   `_resolverOf` is lazy (`0` = use `defaultResolver`).
 
 ## 3. Layers and their boundaries
@@ -39,8 +40,9 @@ operator-configured.
 | Layer | Boundary rule |
 | --- | --- |
 | Registrar (policy) | owns pricing/commit-reveal/premium/burns; public `priceWei`/`renewPriceWei` quotes; never calls out |
+| NodeIndex (adapter) | caches `namehash4(id) → id`; permissionless `index`/`indexBatch`; reads owner/resolver live from core; writes never touch core |
 | ReputationStake (sidecar) | owns its credit state; calls `registerReserve`/`renew` with ETH; never writes core state, never receives a core call |
-| Resolver (separate) | records + delegation; reads `registry.ownerOfId`; data and logic separated |
+| Resolver (separate) | records + delegation; reads `ownerOfNode` from the adapter (id views on the core); data and logic separated |
 | Bridge (separate) | mirrors `ownerOfId` only; no stake state |
 | Dapp | reads events + views; operator-configured addresses |
 
@@ -51,7 +53,12 @@ operator-configured.
   internal helpers are limited to context-free primitives (`_commitmentOf`, `_decodeInput`,
   `priceWei`, `_refundExcess`); `renewPriceWei` is a public quote, not a hidden one-off. Measured:
   shared tails cost ~2.2–2.4k gas per register/transfer/renew/burn vs inlining.
-- Packed storage slots; lazy default resolver; `_idsByNode` fresh-only; `_resolverOf` survives burns.
+- Packed storage slots; lazy default resolver; `_resolverOf` survives burns.
+- **Bytes4-only core + `NodeIndex` adapter** (`src/NodeIndex.sol`): `_idsByNode`/`ownerOfNode`/
+  `resolverOfNode`/`setResolverForNode` removed from `Config`/`Registry`; `getNode` stays as a pure
+  convenience. Node reads go through the permissionless adapter (one-time ~22.1k index write, opt-in);
+  node writes are id-based. Measured: `register` **90,313** (was 113,156), storage floor **2 cold
+  slots ≈ 44.2k** (was 3). ABI break: node setters are gone — integrators use `setResolverForId`.
 - Renewals marginal (yearly renewals cost ~365 szabo/yr); premium half-open window; permissionless
   renewal; receiver-side transfer fee. Permissionless renewal is what makes the external sidecar
   possible at all.
@@ -84,8 +91,8 @@ operator-configured.
 - Premium compensation to the lapsed owner (deferred; leftover credit remains withdrawable).
 - `autoRenew` as a protocol feature (not built; any keeper can call `renewWithStake` today).
 - Batched register reveals (~21k intrinsic per extra name; needs security review).
-- ENS node APIs removal from the core (proposal: bytes4-only core + `NodeIndex` adapter —
-  [`core-boundary.md`](core-boundary.md); ~22.1k/register).
+- ENS node-write migration note for the dapp/integrators (`setResolverForNode` → `setResolverForId`);
+  node reads are covered by `NodeIndex`.
 - Registrar extraction (Option 2) if pricing must iterate within a release cycle.
 - Q1–Q3 research data (pricing demand, stake longevity, commit-reveal MEV); Q4 migration rehearsal.
 

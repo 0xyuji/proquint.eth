@@ -27,6 +27,8 @@ One deployment: `Proquint is Registry, Registrar, ERC721`, all on the shared `Co
 `Config` holds every constant, error, event, and state mapping, plus the shared ERC-173 owner, so
 the three components read and write the same storage and there are **no cross-contract calls**
 between core components and **no virtuals/overrides** — each function is defined exactly once.
+The core is **bytes4/tokenId-keyed and stores no namehash data**; `getNode(bytes4)` is pure, and
+ENS node lookups live in the optional `NodeIndex` adapter (`src/NodeIndex.sol`).
 The core has zero add-on coupling: the stake/reputation layer is an external sidecar
 (`src/stake/ReputationStake.sol`) that calls the already-permissionless `registerReserve`/`renew`.
 
@@ -38,14 +40,14 @@ Full design map and decision log: [`design.md`](design.md).
                     ┌──────────────────────── Proquint (deployed) ────────────────────────┐
                     │  Registry            Registrar              ERC721                  │
                     │  primary/resolver    commit-reveal          transferFrom/safe…      │
-                    │  namehash views      pricing/premium/renew  approvals               │
+                    │  bytes4 views        pricing/premium/renew  approvals               │
                     └───────────────────────────────┬────────────────────────────────────┘
                                                     │ shared
                                               ┌─────┴─────┐
                                               │  Config   │  constants · errors · events · state · owner
                                               └───────────┘
 
-  UniversalResolver (separate)  ← resolver pointer per token / defaultResolver
+  UniversalResolver (separate)  ← reads node owner via NodeIndex → core (getNode stays pure)
   BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
   ReputationStake (external sidecar, src/stake) → calls registerReserve / renew
 ```
@@ -56,8 +58,9 @@ Full design map and decision log: [`design.md`](design.md).
 2. A token is its owner's **primary** iff `_account[owner].primary == tokenId`; a primary is transfer-locked.
 3. A name is **available** iff `expiry(bytes4) == 0` (never registered, burned, or at/past
    `expiry + PREMIUM_END`).
-4. `_idsByNode[namehash4(ID)] == tokenId` is deterministic, written only on fresh mints, and never
-   deleted; reads validate against `_token[].owner`/`_token[].expiry`.
+4. Node views live in the adapter: the core stores no namehash index. `NodeIndex.idOf[namehash4(ID)]`
+   caches the `id` (permissionless, idempotent, never invalidated) while `ownerOfNode`/`resolverOfNode`
+   always read owner/expiry live from the core.
 5. `NULL_ID` (`0x00000000`) and `CONTROL_ID` (`0xffffffff`) are max-expiry tombstones: never
    tokens, never registerable.
 6. A mint to a non-self recipient — `registerReserve` or `registerPremium` — requires that

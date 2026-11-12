@@ -7,8 +7,8 @@ pragma solidity ^0.8.30;
  *         (primary/reverse-registrar, reserve acceptance, namehash, resolvers) + registrar
  *         business (commit-reveal, register, renew, burns).
  * @dev One deployment — `Proquint is Registry, Registrar, ERC721` over a shared `Config`.
- *      Lookups are named by the key they take (`ownerOfId`/`ownerOfNode`,
- *      `resolverOfId`/`resolverOfNode`, `setResolverForId`/`setResolverForNode`) so no
+ *      Lookups are named by the key they take (`ownerOfId`,
+ *      `resolverOfId`, `setResolverForId`) so no
  *      overloaded selector is ambiguous to a client. `expiry(bytes4)` is the effective
  *      deadline (`0` once free); `expiry(uint256)` is the raw stored deadline.
  */
@@ -94,12 +94,9 @@ interface IProquint {
     function getNode(bytes4 id) external pure returns (bytes32);
     function recordExists(bytes4 id) external view returns (bool);
     function ownerOfId(bytes4 id) external view returns (address);
-    function ownerOfNode(bytes32 node) external view returns (address);
     function expiry(bytes4 id) external view returns (uint64);
     function resolverOfId(bytes4 id) external view returns (address);
-    function resolverOfNode(bytes32 node) external view returns (address);
     function setResolverForId(bytes4 id, address newResolver) external;
-    function setResolverForNode(bytes32 node, address newResolver) external;
     function phase(bytes4 id) external view returns (Phase);
     function available(bytes4 id) external view returns (bool);
 

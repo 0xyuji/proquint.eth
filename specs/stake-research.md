@@ -10,8 +10,10 @@ yield-stake design that once filled this file is **archived** — see §E for wh
 
 ### A.0 The coupling, measured
 
-Today `Proquint is Registry, Registrar, ERC721`, one immutable deployment over `Config` storage.
-Registrar references **10 shared state variables, 75 times**:
+**Historical snapshot** (pre-inline, pre-bytes4): `Proquint is Registry, Registrar, ERC721` over one
+immutable `Config`. `_idsByNode` has since been removed from the core (see `core-boundary.md`);
+the coupling argument stands, only the counts shrank. Registrar references the remaining shared
+state variables 71 times:
 
 | State | Registrar refs | Registry | ERC721 |
 | --- | --- | --- | --- |
@@ -21,11 +23,10 @@ Registrar references **10 shared state variables, 75 times**:
 | `_ownerOf` | 11 | 4 | 5 |
 | `_resolverOf` | 6 | 2 | 1 |
 | `_approvals` | 5 | — | 5 |
-| `_idsByNode` | 4 | 3 | — |
 | `_totalSupply` | 4 | — | 1 |
 | `_acceptsReserves` | 2 | 2 | — |
 | `_owner` (admin) | 1 | — | — |
-| **total** | **75** | **20** | **20** |
+| **total** | **71** | **17** | **20** |
 
 All ten must move or be exposed — that is the whole cost. (Counts are word-boundary occurrences in
 each file; column sums equal the totals.)

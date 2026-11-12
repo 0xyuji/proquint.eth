@@ -60,7 +60,7 @@ abstract contract Registry is Config {
 
 
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
-    ///         the same expiry gate as `ownerOfId`/`ownerOfNode`, so a stale owner can't repoint
+    ///         the same expiry gate as `ownerOfId`, so a stale owner can't repoint
     ///         resolution during grace/premium.
     function setResolverForId(bytes4 id, address newResolver) external {
         uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
@@ -69,12 +69,6 @@ abstract contract Registry is Config {
         _resolverOf[tokenId] = newResolver;
     }
 
-    function setResolverForNode(bytes32 node, address newResolver) external {
-        uint256 tokenId = _idsByNode[node];
-        require(_token[tokenId].owner == msg.sender, Unauthorized());
-        require(_token[tokenId].expiry > block.timestamp, Expired());
-        _resolverOf[tokenId] = newResolver;
-    }
 
     /* ──────────────────────────────── Views ───────────────────────────────── */
 
@@ -97,12 +91,6 @@ abstract contract Registry is Config {
         return r == address(0) ? defaultResolver : r;
     }
 
-    function resolverOfNode(bytes32 node) external view returns (address) {
-        uint256 tokenId = _idsByNode[node];
-        if (_token[tokenId].owner == address(0)) return address(0);
-        address r = _resolverOf[tokenId];
-        return r == address(0) ? defaultResolver : r;
-    }
 
     function ownerOfId(bytes4 id) external view returns (address) {
         uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
@@ -110,11 +98,6 @@ abstract contract Registry is Config {
         return _token[tokenId].owner;
     }
 
-    function ownerOfNode(bytes32 node) external view returns (address) {
-        uint256 tokenId = _idsByNode[node];
-        if (_token[tokenId].expiry <= block.timestamp) return address(0);
-        return _token[tokenId].owner;
-    }
 
     function recordExists(bytes4 id) external view returns (bool) {
         uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
