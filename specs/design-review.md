@@ -18,7 +18,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (268 unit tests) plus 9 fork tests run green: **277 tests**.
+The core suite (269 unit tests) plus 9 fork tests run green: **278 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -42,7 +42,7 @@ The core suite (268 unit tests) plus 9 fork tests run green: **277 tests**.
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
 | Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
 | Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
-| Q6 | Can reserves be griefed within `MAX_IDS`? | adversarial simulation of unsolicited transfers + `cleanReserve` | cheap permanent cap exhaustion |
+| Q6 | Can reserves be griefed within `MAX_IDS`? | unit test proves slots self-heal via permissionless `cleanReserve`; full economic simulation open | cheap permanent cap exhaustion |
 | Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork test: lapse → re-register → bridge → relayed frame updates the mirror (done) | mirror diverges from L1 on a supported path |
 | Q8 | Does the staked-registration flow work end to end, and what does the sidecar cost? | fork/integration run: commit → `registerWithStake` → keeper `renewWithStake` → sale (auto-pay stops); `forge snapshot` for `deposit`/`registerWithStake`/`renewWithStake`/`withdraw` | any step unreachable, credit stranded, or unused-sidecar deployments change core gas |
 | Q9 | Do users keep credit topped up? | indexer sampling of `Deposited`/`StakedRenew` over a pilot | credit distribution collapses; stake pays for a negligible share of renewals |

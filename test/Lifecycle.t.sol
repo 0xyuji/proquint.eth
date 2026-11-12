@@ -245,4 +245,37 @@ contract LifecycleTest is ProquintBaseTest {
         vm.expectRevert(Config.InvalidYears.selector);
         registrar.renew{value: 1 ether}(renewInput);
     }
+
+    function test_balanceSlots_selfHealAfterUnsolicitedReserves() public {
+        // Bob receives reserves he did not ask for (a sender pays the transfer fee); once they are
+        // fully free, anyone can clean them and Bob's MAX_IDS slot is usable again.
+        bytes4[3] memory ids = [bytes4(0x00020003), bytes4(0x00020004), bytes4(0x00030004)];
+        address sender = carol;
+        vm.deal(sender, 10 ether);
+        _acceptReserves(bob);
+        // Track time in a local: via_ir hoists `block.timestamp` out of loops.
+        uint256 t = block.timestamp;
+        for (uint256 i; i < 3; ++i) {
+            bytes4 ID = LibProquint.normalize(ids[i]);
+            vm.prank(sender);
+            registrar.commit{value: COMMIT_FEE}(registrar.makeCommitment(ID, TEST_SECRET, bob));
+            t += MIN_COMMITMENT_AGE + 1;
+            vm.warp(t);
+            vm.prank(sender);
+            registrar.registerReserve{value: 1 ether}(_makeInput(1, ID, TEST_SECRET), bob);
+        }
+        assertEq(registry.balanceOf(bob), 3);
+
+        t += uint256(REGISTRATION_PERIOD) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1;
+        vm.warp(t);
+
+        for (uint256 i; i < 3; ++i) {
+            registrar.cleanReserve(LibProquint.normalize(ids[i])); // permissionless
+        }
+        assertEq(registry.balanceOf(bob), 0, "balance slots recovered");
+
+        // A freed slot can be re-registered normally.
+        _commitAndRegister(bob, ids[0], 1, TEST_SECRET);
+        assertEq(registry.ownerOfId(LibProquint.normalize(ids[0])), bob);
+    }
 }

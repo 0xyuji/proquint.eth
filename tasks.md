@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 277 tests green (268 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 278 tests green (269 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -116,7 +116,9 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **G5** extend core invariants — done: multi-actor transfers/primaries (3 actors);
       re-registration after burn already exercised. Remaining: premium-reclaim in the random walk
       (commit+reveal cannot run inside one handler tx because of `noBatching`; covered by unit tests).
-- [ ] **Admin surface** — timelock vs renounce for `setDefaultResolver` / `withdraw`.
+- [ ] **Admin surface** — recommendation: keep the single owner for the alpha, move
+      `setDefaultResolver`/`withdraw` behind a timelock (or renounce) before freeze; record the
+      decision and tests in `specs/design-review.md` G2.
 
 ### Core / adapter (follow-ups)
 - [x] **ENS node-write migration note** — documented in `specs/registry.md`: writes are id-based;
@@ -134,7 +136,8 @@ before freezing. Full design map: `specs/design.md`.
       window, lifecycle seams, renew cap, node adapter, credit conservation), plus the existing
       fee/premium boundary units.
 - [ ] **Batched register reveals** — allow multicall `register` (keep `noBatching` on `commit`);
-      saves ~21k intrinsic per extra name. Needs a short security review (`specs/gas.md` §4).
+      saves ~21k intrinsic per extra name. Security review must cover commitment consumption order,
+      mempool ordering and griefing; see `specs/gas.md` §4.
 - [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
       no clearing write/hook added. Documented in `specs/resolver.md`.
 
@@ -166,6 +169,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 277 tests (268 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 278 tests (269 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```
