@@ -150,7 +150,8 @@ abstract contract Registry is Config {
     }
 
     function getNode(bytes4 id) external pure returns (bytes32) {
-        return LibProquint.namehash4(LibProquint.normalize(id));
+        // `namehash4` encodes via the normalized halves, so an explicit normalize is redundant.
+        return LibProquint.namehash4(id);
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
