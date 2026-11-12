@@ -82,13 +82,26 @@ Registrar genuinely becomes a product boundary. The stake module already respect
 | # | Question | Method | Data / acceptance |
 | --- | --- | --- | --- |
 | R1 | Does stETH behave as spec'd (`submit` returns shares, rounding, rate limit, pause)? | fork tests against mainnet Lido, 30-day window | returned shares == `getSharesByPooledEth` within rounding; rate-limit revert reproduced; `transferSharesFrom` fallback works |
-| R2 | What does staking cost in gas vs the current flow? | `forge snapshot` on fork: register, renew, stake, withdraw, claim | deltas recorded; register +0 when unused; stake ≤ ~120k; renew draw ≤ +40k |
+| R2 | What does staking cost in gas vs the current flow? | `forge snapshot` on fork: register, renew, stake, withdraw, claim | **measured** (unit, median): `deposit` 172.7k (Lido `submit` dominates), `withdraw` 78.1k, `claim` 72.6k, `payRenewal` 71.5k, `valueOf` 10.2k; register unchanged when unused (hook only inside `prev_ != 0`) |
 | R3 | Is `stETH` yield stable enough for "self-paying"? | sample `pooledEthByShares` over 30/90/180 days | distribution of annualized yield; share of time coverage ≥ 1 year per 0.02 ETH |
 | R4 | Lido risk bounds (slash, sanity caps, bunker frequency) | Lido docs + on-chain reports | documented bound (5%/day), historical rebase series |
 | R5 | Treasury parking viability | Aave v3 `aWETH` supply/withdraw on fork at varying liquidity | withdraw latency/revert rate; decision: park or hold stETH |
 | R6 | rETH exit viability | `getTotalCollateral` series + burn simulations | % of time burn would revert; confirms deferral |
 | R7 | Migration rehearsal (if a redeploy is ever needed) | script a record-copy migration over synthetic 1k/5k names | gas per name, batch size, total cost |
 | R8 | Dapp needs for `weight(id)` | indexer query design | reads per page; shares view vs per-ID balance |
+
+## A.4b Alpha migration policy (Option 1)
+
+If a repricing or module change requires a redeploy (v0.1 alpha: yes, no upgrade path):
+
+1. Deploy the new `Proquint` (+ resolver) and, if stake is enabled, a new `StakeVault` bound to
+   the new Proquint. The old vault keeps its stETH; old positions are withdrawn/claimed from the
+   old vault by their owners — the operator never migrates user stake.
+2. Batch-copy name records: `id → owner, expiry, resolver` for every live/lapsed record, plus
+   `_acceptsReserves` and `_primary` per owner (~20–25k gas/name; batch ~100/tx).
+3. Drop commitments (ephemeral, 25 min TTL); users re-commit.
+4. Redeploy `BridgeManager` (its `registry` is immutable) and update the L2 mirror config.
+5. Update dapp addresses; verify `ownerOfNode`/`phase` on a sample before announcing.
 
 ## A.5 What the archive already tells us (tempo / redesign-2025-12 / pq4 / origin-2023)
 

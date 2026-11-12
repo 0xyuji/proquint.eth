@@ -247,6 +247,39 @@ contract StakeTest is Test {
         assertGt(proquint.expiry(tokenId), exp, "full payment path still works");
     }
 
+    /* ── Fuzz ──────────────────────────────────────────────────────── */
+
+    function testFuzz_depositWithdraw_roundTrip(uint96 amount) public {
+        amount = uint96(bound(amount, 1, 5 ether));
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: amount}(TEST_ID);
+
+        uint256 value = vault.valueOf(TEST_ID);
+        uint256 before = steth.balanceOf(alice);
+        vm.prank(alice);
+        vault.withdraw(TEST_ID, value);
+
+        assertEq(vault.valueOf(TEST_ID), 0, "no dust");
+        assertApproxEqAbs(steth.balanceOf(alice) - before, amount, 2, "round trip");
+    }
+
+    function testFuzz_payRenewal_neverExceedsCap(uint96 stakeAmount, uint96 cap) public {
+        stakeAmount = uint96(bound(stakeAmount, 1, 5 ether));
+        _register(alice, TEST_ID, TEST_SECRET);
+        vm.prank(alice);
+        vault.deposit{value: stakeAmount}(TEST_ID);
+
+        uint256 value = vault.valueOf(TEST_ID);
+        uint256 effectiveCap = bound(cap, 0, value);
+        vm.prank(address(proquint));
+        uint256 paid = vault.payRenewal(TEST_ID, effectiveCap);
+
+        assertLe(paid, effectiveCap, "never above cap");
+        assertLe(paid, value, "never above stake value");
+        assertLe(vault.valueOf(TEST_ID), value - paid + 2, "stake drawn by what was paid");
+    }
+
     /* ── Claim paths ───────────────────────────────────────────────── */
 
     function test_claim_returnsStakeOnBurn() public {
