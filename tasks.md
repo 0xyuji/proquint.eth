@@ -83,6 +83,9 @@ for what is proven vs assumed and the gates before freezing.. Full design map: `
 ---
 
 ## Open decisions
+- **Scope** — core = minimal (A); stake optional (B). Decision pending: keep attached P1 hooks vs
+  move to a fully external plain-ETH credit wrapper (P4, zero core hooks) per
+  [`specs/scope-options.md`](specs/scope-options.md).
 - **Registrar extraction** — v0.1 alpha stays monolithic (Option 1; reprice = redeploy + record
   copy, ~20–25k gas/name). Option 2 (delegatecall facet) only if pricing iterates within a
   release cycle. Measured coupling: Registrar → 10 `Config` vars, 75 refs (Registry 20, ERC721 20).
