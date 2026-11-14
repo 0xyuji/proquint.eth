@@ -40,7 +40,7 @@ The core suite (271 unit tests) plus 9 fork tests run green: **281 tests**.
 | Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation run: `specs/research/q1-pricing-sim.py` (5yr horizon, 3 seeds) — exponential vs flat rent | long-term holders dominate and secondary market stays thin |
 | Q2 | Is the yield-variant stake worth a dependency? | Monte Carlo run: `specs/research/q2-yield-mc.py` (N=200k, 3 principals x 3 horizons, depeg + exploit shocks) | yield clears overhead only at >=0.1 ETH balances while the exploit tail wipes credit |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
-| Q4 | Does the migration plan actually work? | rehearsal: `test/Migration.t.sol` — redeploy + record copy with batched reserve reveals; runbook constraints found (primary personal, reserve opt-in on new core, prefunded operator) | migration loses state or bricks users |
+| Q4 | Does the migration plan actually work? | five-name manual re-registration in `test/Migration.t.sol`; no state import or batch reveals | migration loses state or bricks users |
 | Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
 | Q6 | Can reserves be griefed within `MAX_IDS`? | unit test proves slots self-heal via permissionless `cleanReserve`; full economic simulation open | cheap permanent cap exhaustion |
 | Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork test: lapse → re-register → bridge → relayed frame updates the mirror (done) | mirror diverges from L1 on a supported path |
@@ -84,10 +84,17 @@ necessary; see §6.
 1. Deploy the new `Proquint` (+ resolver, + bridge manager). A new `ReputationStake` can be deployed
    against the new core at any time; the old sidecar keeps its ETH and its owners withdraw from it —
    the operator never migrates user credit.
-2. Batch-copy records: `id → owner, expiry, resolver` for every live/lapsed name, plus
-   `acceptsReserves` and `primary` per owner (~20–25k gas/name, ~100 names/tx; 5k names ≈ 0.1–0.13 B
-   gas).
-3. Drop commitments (ephemeral, 25 min TTL); users re-commit.
+2. **No state-copy API exists.** Existing records, expiry, resolver settings, approvals, and
+   `acceptsReserves` cannot be imported. Owners must pay and re-register each name on the new
+   deployment; expiry is rounded up to whole years (at most one extra year), and each owner must
+   reveal their own primary. An operator may reveal reserves only after owners opt in
+   on the **new** core. Every commit and every reveal needs its own transaction; each commitment
+   must be revealed between 25 seconds and 25 minutes later. The operator pays each quoted price.
+   The five-name `test/Migration.t.sol` rehearses this voluntary flow, **not** preservation of all
+   on-chain state or 1k/5k throughput. Contested names have no priority on the new deployment.
+3. Old commitments are deployment-bound and cannot be reused; users commit on the new core.
+   Old resolver records and sidecar credit are not copied; users must configure the new deployment
+   and withdraw credit from the old sidecar themselves.
 4. Redeploy `BridgeManager` (its `registry` is immutable) and update the L2 mirror config.
 5. Update dapp addresses; verify `ownerOfId`/`phase` on a sample before announcing.
 
@@ -129,10 +136,10 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
    victim 1 szabo + a 25s retry; availability is expiry-based so the name is never lost.
    25s min blocks same-tx sniping; max age is economically irrelevant. Remaining: an empirical
    mempool check on a live L2 would only confirm what the digest binding already guarantees.
-4. **Migration policy rehearsed (Q4)** — `test/Migration.t.sol` reproduces owners, primaries, reserves, balances and supply on a fresh core (~71k gas/name batched). Runbook constraints discovered: the primary must be revealed by its owner (`register` binds msg.sender), reserves can be operator-batched only after `setAcceptsReserves(true)` on the NEW core, and operators must be prefunded (refunds land on the operator).
+4. **Migration policy partially rehearsed (Q4)** — `test/Migration.t.sol` reproduces owners, one primary, reserves, balances, approximate expiries and supply for five cooperative names, each with a separate commit and reveal. The old policy's privileged state-copy estimate was impossible: the new core has no import API. Full-scale 1k/5k throughput, contested names, resolver and sidecar configuration remain unproven.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).
-7. **Core invariant suite** — complete (G5 closed): multi-actor transfers/primaries, re-registration after burn, and premium-reclaim driven by the `premiumReclaim` handler action (window-targeted warp + commit + aged reveal).
+7. **Core invariant suite** — multi-actor transfers/primaries and re-registration after burn run in the random walk. Premium reclaim uses separate `premiumCommit` / `premiumReveal` actions; a deterministic test proves a successful aged reveal, but random-walk success is not guaranteed.
 8. **Bridge mirror lifecycle (Q7)** — covered by `test_fork_lifecycle_reclaim_mirrorsNewOwner`; burn-without-reclaim still unit-only.
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Sidecar test floor** — credit-owner-only funding, grace renewal and keeper limits are now covered; still missing: fork end-to-end (Q8), reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing (G6).

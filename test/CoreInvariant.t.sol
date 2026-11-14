@@ -20,6 +20,8 @@ contract CoreHandler is Test {
     mapping(uint256 => bool) public hasCommitment;
 
     uint256 public premiumReclaims; // ghost counter: proves the reclaim path lands
+    uint256 public pendingPremiumId;
+    uint8 public pendingPremiumYears;
 
     bytes27 internal constant SECRET = bytes27(uint216(7));
 
@@ -120,10 +122,8 @@ contract CoreHandler is Test {
         try p.cleanReserve(ID) {} catch {}
     }
 
-    /// @dev Premium reclaim: warp into the 65d premium window of a candidate id, commit, age past
-    ///      MIN_COMMITMENT_AGE, then `registerPremium`. Picks the first tracked id whose window is
-    ///      still ahead so the walk reliably exercises the path; any failed precondition is a no-op.
-    function premiumReclaim(uint256 seed, uint8 yrs) external {
+    /// @dev Commit in a separate transaction; the tstore guard forbids a same-tx reveal.
+    function premiumCommit(uint256 seed, uint8 yrs) external {
         yrs = uint8(bound(yrs, 1, 12));
         uint256 n = ids.length;
         for (uint256 k; k < n; ++k) {
@@ -141,15 +141,23 @@ contract CoreHandler is Test {
             vm.deal(a, a.balance + 200 ether); // the prank caller pays the reclaim
             bytes32 c = p.makeCommitment(ID, SECRET, a);
             try p.commit{value: 1e12}(c) {
-                vm.warp(t + 26);
-                bytes32 input = bytes32(abi.encodePacked(yrs, ID, SECRET));
-                vm.prank(a);
-                try p.registerPremium{value: 100 ether}(input, a) {
-                    premiumReclaims++;
-                } catch {}
+                pendingPremiumId = id;
+                pendingPremiumYears = yrs;
             } catch {}
             return;
         }
+    }
+
+    function premiumReveal() external {
+        uint256 id = pendingPremiumId;
+        if (id == 0) return;
+        pendingPremiumId = 0;
+        bytes4 ID = bytes4(uint32(id));
+        bytes32 input = bytes32(abi.encodePacked(pendingPremiumYears, ID, SECRET));
+        vm.prank(a);
+        try p.registerPremium{value: 100 ether}(input, a) {
+            premiumReclaims++;
+        } catch {}
     }
 
     function warp(uint256 delta) external {
@@ -162,14 +170,6 @@ contract CoreHandler is Test {
             return o;
         } catch {
             return address(0);
-        }
-    }
-
-    function _rawRecord(uint256 id) internal view returns (uint64, address) {
-        try p.expiry(uint256(uint32(id))) returns (uint64 e) {
-            return (e, p.ownerOfId(bytes4(uint32(id))));
-        } catch {
-            return (0, address(0));
         }
     }
 
@@ -273,12 +273,12 @@ contract CoreInvariantTest is Test {
         }
     }
 
-    /// @dev The premium-reclaim path succeeds deterministically when driven directly (late-run
-    ///      burns tombstone the tracked ids, so a per-run invariant assertion would be flaky).
+    /// @dev Two separate handler transactions are required: the registration-side guard
+    ///      rejects commit and reveal in one transaction.
     function test_premiumReclaim_walkExercisesPath() public {
-        for (uint256 i; i < 4; ++i) {
-            handler.premiumReclaim(i * 97 + 3, 3);
-        }
+        handler.premiumCommit(3, 3);
+        vm.warp(block.timestamp + 26);
+        handler.premiumReveal();
         assertGt(handler.premiumReclaims(), 0, "no registerPremium succeeded in the walk");
     }
 

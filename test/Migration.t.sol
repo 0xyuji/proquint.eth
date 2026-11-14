@@ -2,42 +2,20 @@
 pragma solidity ^0.8.30;
 
 import "forge-std/Test.sol";
-import {Config} from "src/Config.sol";
 import {Proquint} from "src/Proquint.sol";
-import {Registrar} from "src/Registrar.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 
-/// @dev Batches an arbitrary number of reveals (register / registerReserve) into one tx.
-///      `register*` is batchable because the commit age check alone blocks same-tx reveals.
-contract MigrationBatcher {
-    receive() external payable {}
-
-    // NOTE: only reveals batch — `commit` carries the noBatching tstore guard.
-    function revealAll(Proquint newCore, bytes32[] calldata inputs, address to)
-        external
-        payable
-    {
-        for (uint256 i; i < inputs.length; ++i) {
-            newCore.registerReserve{value: msg.value}(inputs[i], to);
-        }
-    }
-}
-
-/// @notice Q4 migration rehearsal (specs/design-review.md §A.4b / §5.1): the migration policy is
-///         "redeploy + record copy" — users re-register their names on the fresh core with the
-///         remaining term. Rehearsal: snapshot the old state, deploy a fresh core, commit +
-///         BATCH-reveal every name in one tx per owner, and assert the new core reproduces
-///         owners, primary/reserve roles, term lengths, balances and supply.
+/// @notice Q4 manual re-registration rehearsal, NOT a privileged state-copy mechanism.
+///         A new core has no import API: owners must commit/reveal and pay rent again.
+///         This small sample checks owner, primary, balance, supply and approximate term only.
 /// @dev Migration shape: `register` (primary) binds msg.sender, so the owner reveals their
-///      primary personally; `registerReserve` binds `to`, so an operator contract can batch all
-///      reserves for a consenting owner (`setAcceptsReserves(true)`) in one tx.
+///      primary personally; `registerReserve` binds `to`, so an operator can reveal reserves
+///      for a consenting owner (`setAcceptsReserves(true)`), one registration per transaction.
 /// @dev Gotcha (AGENTS.md): fees must be precomputed BEFORE `vm.prank` — an external view call
 ///      inside the value expression (`core.priceWei(...)`) consumes the prank.
 contract MigrationTest is Test {
     Proquint internal oldCore;
     Proquint internal newCore;
-    MigrationBatcher internal batcher;
-
     uint256 internal t;
 
     address internal alice = makeAddr("alice");
@@ -52,9 +30,6 @@ contract MigrationTest is Test {
         t = block.timestamp;
         oldCore = new Proquint(address(this));
         newCore = new Proquint(address(this));
-        batcher = new MigrationBatcher();
-        vm.deal(address(batcher), 100 ether); // operators are prefunded
-
         vm.deal(address(this), 1000 ether);
         vm.deal(alice, 1000 ether);
         vm.deal(bob, 1000 ether);
@@ -71,7 +46,7 @@ contract MigrationTest is Test {
         _oldRegister(alice, ids[4], 5, false);
         _oldRegister(bob, ids[1], 1, false);
         _oldRegister(bob, ids[3], 2, false);
-        // Migration opt-in: owners accept reserve mints so an operator can batch their reveals.
+        // Migration opt-in: owners accept reserve mints from an operator.
         vm.prank(alice);
         oldCore.setAcceptsReserves(true);
         vm.prank(bob);
@@ -107,18 +82,6 @@ contract MigrationTest is Test {
         return bytes32(abi.encodePacked(yrs, ID, SECRET));
     }
 
-    function _reserveTotal(bytes32[] memory inputs) internal view returns (uint256 total) {
-        for (uint256 i; i < inputs.length; ++i) {
-            (uint8 yrs, bytes4 ID,) = _decode(inputs[i]);
-            total += newCore.priceWei(yrs, LibProquint.isTwin(ID));
-        }
-    }
-
-    function _decode(bytes32 input) internal pure returns (uint8 yrs, bytes4 ID, bytes27) {
-        yrs = uint8(bytes1(input[0]));
-        ID = LibProquint.normalize(bytes4(input << 8));
-    }
-
     function _remainingYears(uint64 exp) internal view returns (uint8) {
         uint256 remaining = uint256(exp) - block.timestamp;
         return uint8(remaining / 365 days + 1);
@@ -136,23 +99,21 @@ contract MigrationTest is Test {
         uint256 oldSupply = oldCore.totalSupply();
         assertEq(oldSupply, 5);
 
-        // ── migrate: commit every name on the fresh core, then ONE batched reveal tx
-        //    per owner (batchable since `commit` is the only un-batchable path) ──
+        // ── migrate: one commit and one reveal transaction per name ──
         // Only live names migrate; an owner-of-0 slot is not a record.
         uint256 live;
         for (uint256 i; i < n; ++i) {
             if (owners[i] != address(0)) ++live;
         }
-        // Commits are one tx each (noBatching); reveals batch below. The primary's commitment
+        // Commits are one tx each (noBatching). The primary's commitment
         // is left to its owner (revealed personally), so skip it here.
         bytes4 primaryId = bytes4(uint32(oldCore.primaryOf(alice)));
-        bytes32[] memory commitments = new bytes32[](live);
-        uint256 j;
+        assertEq(live, oldSupply);
         for (uint256 i; i < n; ++i) {
             if (owners[i] == address(0) || ids[i] == primaryId) continue;
-            commitments[j++] = newCore.makeCommitment(ids[i], SECRET, owners[i]);
+            bytes32 commitment = newCore.makeCommitment(ids[i], SECRET, owners[i]);
             vm.prank(owners[i]);
-            newCore.commit{value: 1e12}(commitments[j - 1]);
+            newCore.commit{value: 1e12}(commitment);
             t += 26;
             vm.warp(t);
         }
@@ -167,31 +128,22 @@ contract MigrationTest is Test {
         vm.prank(alice);
         newCore.register{value: primaryFee}(_makeInput(uint8(primaryYrs), primaryId));
 
-        // Migration opt-in on the NEW core: reserve mints from the operator need consent here.
+        // Migration opt-in on the NEW core: reserve mints from an operator need consent here.
         vm.prank(alice);
         newCore.setAcceptsReserves(true);
         vm.prank(bob);
         newCore.setAcceptsReserves(true);
 
-        // An operator batch-reveals every reserve in one tx per owner
-        // (registerReserve binds `to`, alice/bob opted in).
-        bytes32[] memory aInputs = new bytes32[](2);
-        uint256 k;
+        // Operator reveals reserves in separate transactions; precompute quotes before prank.
+        address operator = makeAddr("operator");
+        vm.deal(operator, 10 ether);
         for (uint256 i; i < n; ++i) {
-            if (owners[i] != alice || ids[i] == primaryId) continue;
-            aInputs[k++] = _makeInput(_remainingYears(expiries[i]), ids[i]);
+            if (owners[i] == address(0) || ids[i] == primaryId) continue;
+            uint8 yrs = _remainingYears(expiries[i]);
+            uint256 fee = newCore.priceWei(yrs, LibProquint.isTwin(ids[i]));
+            vm.prank(operator);
+            newCore.registerReserve{value: fee}(_makeInput(yrs, ids[i]), owners[i]);
         }
-        bytes32[] memory bInputs = new bytes32[](2);
-        k = 0;
-        for (uint256 i; i < n; ++i) {
-            if (owners[i] != bob) continue;
-            bInputs[k++] = _makeInput(_remainingYears(expiries[i]), ids[i]);
-        }
-        uint256 aTotal = _reserveTotal(aInputs);
-        uint256 gasBefore = gasleft();
-        batcher.revealAll{value: aTotal}(newCore, aInputs, alice);
-        uint256 perName = (gasBefore - gasleft()) / 2;
-        batcher.revealAll{value: _reserveTotal(bInputs)}(newCore, bInputs, bob);
 
         // ── assert state equivalence ──
         assertEq(newCore.totalSupply(), oldSupply, "supply reproduced");
@@ -213,6 +165,5 @@ contract MigrationTest is Test {
         assertEq(newCore.balanceOf(carol), 0, "carol untouched");
         assertEq(newCore.balanceOf(address(this)), 0, "migrator holds nothing");
 
-        emit log_named_uint("gas per name in a batched 3-name reveal", perName);
     }
 }

@@ -76,10 +76,9 @@ operation costs are out of core scope (see [`stake.md`](stake.md)).
 - `SafeCastLib` on deliberately unchecked casts; `FixedPointMathLib` for the premium;
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250 gas, wire churn).
 
-**Applied**
-- Batched `register` reveals: `noBatching` is now only on `commit`; `register*` batches save
-  ~21k intrinsic per extra name. Same-tx commit+reveal is still impossible via the commit age
-  check (tested).
+**Rejected — protocol constraint**
+- Batched `register` reveals would save intrinsic gas, but violate the one-registration-call-per-
+  transaction rule used for Sybil resistance. `noBatching` remains on `commit` and `register*`.
 - Blockies pre-sized buffer / allocation-free `_seedrand` (~1–4k per `tokenURI`, view-only;
   requires an SVG snapshot test to prove byte-identical output).
 - `L2Registry.setOwner` repeat-write skip applied; `ownerOfNode` namehash re-derivation kept

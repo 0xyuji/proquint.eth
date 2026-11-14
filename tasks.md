@@ -105,17 +105,14 @@ before freezing. Full design map: `specs/design.md`.
 - [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
       commitments make reveal front-running valueless; consumption griefing is 1000x
       cost-asymmetric against the attacker and never loses the name. Not falsified. — is the 25s–25min window sufficient?
-- [x] **Q4 migration rehearsal** — `test/Migration.t.sol`: old-core snapshot → fresh deploy →
-      per-name commits → owner reveals their primary personally (`register` binds msg.sender) →
-      operator batch-reveals all reserves in one tx per owner (`registerReserve` binds `to`,
-      requires `setAcceptsReserves(true)` on the NEW core; operators prefunded). State equivalence
-      asserted (owners, primary, balances, supply, terms ±1yr); ~71k gas/name batched. The earlier
-      "harness anomaly" was the prank-consumption gotcha above, root-caused and documented.
-      hit a reproducible test-harness anomaly: an inline commit→warp(+26s)→`register` reverts
-      `CommitmentTooOld` in some standalone test files while the byte-identical flow passes via
-      `ProquintBaseTest._commitAndRegister` (280 green) — the contract logic itself is verified
-      (the inline path also consumed a commitment correctly in one probe, failing only
-      `HasPrimary` as expected). Parked: re-derive the rehearsal on the fixture helper path. — record copy over 1k/5k names.
+- [x] **Q4 small migration rehearsal** — `test/Migration.t.sol`: five cooperative names
+      re-registered on a fresh core; owner reveals primary, operator reveals reserves in separate
+      transactions after new-core opt-in, paying exact quotes. Checks owners, primary, balances, supply and terms
+      (within one year). The apparent `CommitmentTooOld` anomaly was a `vm.prank` consumed by
+      an external price quote in the call's value expression.
+- [ ] **Q4 large migration gate** — no privileged state-copy API exists. 1k/5k throughput,
+      competition for names, resolver reconfiguration and credit withdrawals need an operational
+      rehearsal or a separately approved migration design; do not call this a record copy.
 - [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
 - [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
 - [x] **Q7 bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
@@ -129,14 +126,12 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
 - [ ] **G4 (compat)** — resolver record policy (decided: persist) and ENSIP-10 check.
 - [ ] **G6 (sidecar)** — Q8 end-to-end + gas A/B; adoption data (Q9).
-- [x] **G5 core invariants** — multi-actor transfers/primaries (3 actors), re-registration after
-      burn, and premium-reclaim in the walk (`premiumReclaim` handler action warps into a
-      candidate's 65d premium window, commits, ages 25s, reveals; success counter asserted by
-      `test_premiumReclaim_walkExercisesPath` since late-run burns tombstone ids and make a
-      per-run invariant assertion flaky).
-- [ ] **Admin surface** — recommendation: keep the single owner for the alpha, move
-      `setDefaultResolver`/`withdraw` behind a timelock (or renounce) before freeze; record the
-      decision and tests in `specs/design-review.md` G2.
+- [x] **G5 core invariants** — multi-actor transfers/primaries (3 actors) and re-registration
+      after burn; premium reclaim uses separate `premiumCommit` and `premiumReveal` actions,
+      with a deterministic success test (random-walk success is not guaranteed).
+- [x] **Alpha admin posture** — retain the existing single owner as already recommended in
+      `specs/design-review.md` §5; `transferOwnership` can hand it to a timelock later without
+      modifying the immutable core. Timelock/renounce before freeze and external audit remain G2.
 
 ### Core / adapter (follow-ups)
 - [x] **ENS node-write migration note** — documented in `specs/registry.md`: writes are id-based;
@@ -153,10 +148,9 @@ before freezing. Full design map: `specs/design.md`.
 - [x] **Fuzzing** — `CoreInvariant` (state machine), `EdgeFuzz` (pricing/marginal identity, commit
       window, lifecycle seams, renew cap, node adapter, credit conservation), plus the existing
       fee/premium boundary units.
-- [x] **Batched register reveals** — `noBatching` now guards `commit` only; `register*` is
-      batchable. Same-tx commit+reveal still reverts (`CommitmentTooNew`), proven by test; a
-      two-reveal batch in one tx is covered by `test_register_batchedReveals_allowed` (~21k
-      intrinsic saved per extra name).
+- [x] **Registration batching rejected** — restored `noBatching` to `commit` and every
+      `register*` path; even pre-committed reveals require separate transactions. Tests assert
+      a second reveal in one transaction reverts atomically.
 - [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
       no clearing write/hook added. Documented in `specs/resolver.md`.
 

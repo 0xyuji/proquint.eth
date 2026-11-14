@@ -164,7 +164,7 @@ only yield whose coverage was unproven (Q2).
 - **rETH/Aave backends (exit liquidity / no shares view), GHO borrowing** — rejected.
 - **L2 stake mirroring, financialized stake positions, refundable/multi-ID credit** — deferred/rejected.
 - **Packed `isPrimary` bit, immutable stake pointer** — measured net-negative (see [`gas.md`](gas.md)).
-- **Batched `register` reveals** — proposal only (~21k intrinsic per extra name); needs a security review.
+- **Batched `register` reveals** — rejected: every registration needs its own transaction.
 
 ## 7. Decision log
 
@@ -195,14 +195,14 @@ only yield whose coverage was unproven (Q2).
 | Stake inclusion | B, external P4 sidecar (plain ETH) | shipped; yield variant gated on Q2 |
 | Heavy add-ons | out | evidence + a user for each |
 | Admin model | timelock or renounce (`setDefaultResolver` / `withdraw`) | G2 (security) |
-| Migration | redeploy + record copy | Q4 rehearsal |
+| Migration | redeploy + voluntary, paid re-registration (no import API) | Q4 small rehearsal; large-scale gate open |
 
 ### Open
 
 - **Premium compensation to the lapsed owner** — deferred (needs a split policy and payout path;
   leftover sidecar credit remains withdrawable).
 - **`autoRenew` as a protocol feature** — not built; any keeper can call `renewWithStake` today.
-- **Batched register reveals** — ~21k intrinsic per extra name; needs security review.
+- **Batched register reveals** — rejected to preserve the registration transaction constraint.
 - **Compatibility residual** — node writes are id-based. A new adapter path would be needed only
   if a supported integration could *exclusively* call node setters; none is known. (ENS migration
   note, indexer policy, L2 node reads, and resolver record persistence are closed — see `tasks.md`.)
