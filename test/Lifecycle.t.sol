@@ -4,7 +4,19 @@ pragma solidity ^0.8.30;
 import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
+import {Registrar} from "src/Registrar.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+
+/// @dev Test-only external caller: proves public renewals can be grouped without a core role.
+contract BatchRenewProbe {
+    function renewTwo(Registrar core, bytes5 first, bytes5 second, uint256 firstPrice, uint256 secondPrice)
+        external payable
+    {
+        require(msg.value == firstPrice + secondPrice, "incorrect payment");
+        core.renew{value: firstPrice}(first);
+        core.renew{value: secondPrice}(second);
+    }
+}
 
 contract LifecycleTest is ProquintBaseTest {
     // ── Reject reserve ──────────────────────────────────────────────
@@ -173,6 +185,28 @@ contract LifecycleTest is ProquintBaseTest {
         vm.prank(carol);
         registrar.renew{value: 1 ether}(renewInput);
         assertEq(registry.ownerOf(_tokenId(ID)), alice, "ownership unchanged");
+    }
+
+    function test_renew_externalBatchNeedsNoSpecialAccess() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 second = LibProquint.normalize(bytes4(0x00030004));
+        _registerToReserve(bob, bob, second, bytes27(uint216(44)));
+        bytes4 first = LibProquint.normalize(TEST_ID);
+        uint64 firstExpiry = registry.expiry(uint256(uint32(first)));
+        uint64 secondExpiry = registry.expiry(uint256(uint32(second)));
+        uint256 firstRemaining = firstExpiry - block.timestamp;
+        uint256 secondRemaining = secondExpiry - block.timestamp;
+        uint256 firstPrice = registrar.renewPriceWei(1, firstRemaining, LibProquint.isTwin(first));
+        uint256 secondPrice = registrar.renewPriceWei(1, secondRemaining, LibProquint.isTwin(second));
+        BatchRenewProbe caller = new BatchRenewProbe();
+        caller.renewTwo{value: firstPrice + secondPrice}(
+            registrar, bytes5(abi.encodePacked(uint8(1), first)),
+            bytes5(abi.encodePacked(uint8(1), second)), firstPrice, secondPrice
+        );
+        assertEq(registry.expiry(uint256(uint32(first))), firstExpiry + REGISTRATION_PERIOD);
+        assertEq(registry.expiry(uint256(uint32(second))), secondExpiry + REGISTRATION_PERIOD);
+        assertEq(registry.ownerOfId(first), alice);
+        assertEq(registry.ownerOfId(second), bob);
     }
 
     function test_renew_revert_notMinted() public {
