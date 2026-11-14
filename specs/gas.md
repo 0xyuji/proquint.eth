@@ -32,7 +32,7 @@ git stash pop -q
 Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
 (13 tests). Use `--check`/`--diff` for regressions.
 
-Test coverage: `forge test` = 282 tests (272 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
+Test coverage: `forge test` = 286 tests (276 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 10 fork tests skip without RPC).
 
 Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call

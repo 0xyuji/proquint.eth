@@ -115,8 +115,7 @@ They already share `Config` storage at zero cross-contract cost. Splitting is me
 **net-negative** (full split +30–70k gas/register; delegatecall facet +3–5% and a frozen layout), so
 keep them merged and improve the boundary: id-only ABI, frozen storage layout (new state goes to
 sidecars), pure public quotes, no optional-feature pointers, events as the integration surface, and
-one upgrade-free story (alpha = redeploy + record copy; a later extraction is a facet, not a second
-deployment).
+one immutable-core story (any rules change requires a new deployment; no state-copy API exists).
 
 ## 4. Scope tiers (A/B/C)
 
@@ -131,7 +130,7 @@ deployment).
 
 **Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
 out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
-**282 total = 272 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
+**286 total = 276 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
 
@@ -178,8 +177,10 @@ only yield whose coverage was unproven (Q2).
 - **Bytes4-only core + `NodeIndex` adapter** (`src/NodeIndex.sol`): node lookups are opt-in, node
   writes are id-based. Measured: `register` **90,313**, storage floor **2 cold slots ≈ 44.2k**.
   Breaking change is alpha-acceptable: node setters are gone, integrators use `setResolverForId`.
-- Renewals marginal (~365 szabo/yr); premium half-open window; permissionless renewal; receiver-side
-  transfer fee. Permissionless renewal is what makes the external sidecar possible at all.
+- Renewals use a floored-remaining-year marginal quote: a one-year extension costs P with
+  <1 year left, 2P at exactly 1 year, 4P at exactly 2 years (P = 365 szabo); the raw-seconds
+  cap is checked separately. Premium is half-open; permissionless paid renewal counts as
+  attendance, and the receiver-side transfer fee reduces expiry. See `attendance.md`.
 - Consent gate (`setAcceptsReserves`) instead of inbox/force-accept machinery.
 - **Stake extracted to an external sidecar** (`src/stake/ReputationStake.sol`): plain-ETH credit per
   ID, credit-owner-only funding, staked registration via `registerReserve` (recipient must have
@@ -192,7 +193,7 @@ only yield whose coverage was unproven (Q2).
 | --- | --- | --- |
 | Core scope | A (minimal) | shipped |
 | Node/ENS surface | bytes4-only core + permissionless `NodeIndex` reads; id-based writes | shipped |
-| Stake inclusion | B, external P4 sidecar (plain ETH) | shipped; yield variant gated on Q2 |
+| Stake inclusion | external P4 sidecar (plain ETH), research artifact | not part of core premise or deployment gate |
 | Heavy add-ons | out | evidence + a user for each |
 | Admin model | timelock or renounce (`setDefaultResolver` / `withdraw`) | G2 (security) |
 | Migration | redeploy + voluntary, paid re-registration (no import API) | Q4 small rehearsal; large-scale gate open |

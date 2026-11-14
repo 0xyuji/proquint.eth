@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 282 tests green (272 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 286 tests green (276 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -23,12 +23,15 @@ measurement against that behavior. Do not expand the stake sidecar, bridge, dapp
 migration operations, or speculative simulations as part of this core pass. Existing optional
 modules and historical notes remain in the tree but are **not** current work items.
 
-**Open core-design question:** [`specs/attendance.md`](specs/attendance.md) cross-checks the
-original stake-backed-permanence idea against the claimed yearly-attendance goal. Today `renew`
-is permissionless and unguarded by `noBatching`, and terms can last 12 years: payment activity
-does **not** prove annual owner intent. Decide what attendance means before changing core rules.
-External batch renewal is possible using only public `renew`/`renewPriceWei`; do not add special
-stake/bridge privileges or assume such a utility is needed.
+**Attendance is paid renewal by anyone**, not annual owner authentication. The base price makes
+it costly to sustain names; multi-year registration is exponentially priced. The exact 1-/2-year
+and remaining-time boundaries, including the 1-second price cliff at whole years, are checked in
+[`specs/attendance.md`](specs/attendance.md). External batch renewal needs only public
+`renew`/`renewPriceWei`; no special stake/bridge access. The immutable core is research-stage and
+pre-audit; old inbox and attached stake designs are footnotes, not a roadmap.
+Format-only ERC research: [`docs/ERC.md`](docs/ERC.md) (local draft, no ERC number).
+Privacy/stealth/ZK are scoped as external experiments in [`docs/privacy.md`](docs/privacy.md);
+they cannot hide the public ID or current ERC-721 owner.
 
 ---
 
@@ -199,6 +202,6 @@ stake/bridge privileges or assume such a utility is needed.
 ## Verification
 ```shell
 forge build
-forge test          # 282 tests (272 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 286 tests (276 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

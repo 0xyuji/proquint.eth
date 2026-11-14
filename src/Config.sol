@@ -110,8 +110,8 @@ abstract contract Config {
     mapping(address owner => Account account) internal _account;
     mapping(uint256 tokenId => address approved) internal _approvals;
     mapping(address owner => mapping(address operator => bool)) internal _operatorApprovals;
-    /// @dev Per-token resolver — pinned to `defaultResolver` at registration, override via
-    ///      `setResolver`. `0` on an unminted token; may remain set after a burn (inert).
+    /// @dev Per-token resolver override; `0` follows the current `defaultResolver`.
+    ///      Reclaims and burns clear custom settings.
     mapping(uint256 tokenId => address resolver) internal _resolverOf;
     // Supply and owner share a slot (supply ≤ 2^32 − 2).
     uint32 internal _totalSupply;

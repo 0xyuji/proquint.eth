@@ -93,6 +93,20 @@ contract RegistrarTest is Test {
         assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD, false), 2 * PRICE_PER_YEAR);
     }
 
+    function test_renewPriceWei_oneAndTwoYearBoundary() public view {
+        uint256 y = REGISTRATION_PERIOD;
+        // At the exact boundary, the old full year counts toward the price; one second
+        // later it does not. The raw-seconds cap is separate from the floored price.
+        assertEq(registrar.exposed_renewPriceWei(1, y - 1, false), PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, y, false), 2 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, 2 * y - 1, false), 2 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, 2 * y, false), 4 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, 0, false), 3 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, y - 1, false), 3 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, y, false), 6 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_priceWei(2, false), 3 * PRICE_PER_YEAR);
+    }
+
     function test_renewPriceWei_partialYearIgnored() public view {
         // 1.5 years remaining floors to 1 full year for pricing
         assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 3 / 2, false), 2 * PRICE_PER_YEAR);

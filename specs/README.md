@@ -18,6 +18,8 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
 | [`design.md`](design.md) | Whole-design map, bytes4 core boundary, scope tiers/placement, decision log | — |
 | [`design-review.md`](design-review.md) | Evidence, research questions, threat model, Registrar extraction cost, gates | — |
+| [`attendance.md`](attendance.md) | Paid-renewal premise, year-boundary math, immutable-core risk | — |
+| [`research/core-footnotes.md`](research/core-footnotes.md) | Removed and externalized designs (historical only) | — |
 
 ## System overview
 

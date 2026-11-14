@@ -2,6 +2,16 @@
 
 Human-readable, pronounceable 4-byte identifiers as ERC-721 NFTs with an on-chain registry.
 
+**R&D / pre-audit, not ready for deployment.** The core premise is one ID-as-NFT with
+**paid renewal as attendance**: anyone may pay the real renewal price; multi-year registration
+is exponentially priced. Registry, Registrar and ERC-721 share one immutable core; an external
+resolver can change record behavior but cannot patch the core's ownership, pricing or expiry.
+See [`specs/attendance.md`](specs/attendance.md) for checked 1-/2-year boundary math and
+[`specs/research/core-footnotes.md`](specs/research/core-footnotes.md) for removed approaches.
+The format-only local ERC draft is [`docs/ERC.md`](docs/ERC.md); possible external privacy
+experiments and limitations are in [`docs/privacy.md`](docs/privacy.md). Neither document
+specifies the core's pricing or an ENS protocol deployment.
+
 A **proquint** encodes 4 bytes (`bytes4`) into an 11-character label like `babab-dabab` using a consonant-vowel pattern (CVCVC-CVCVC). IDs are **normalized** so the smaller half always comes first — `dabab-babab` and `babab-dabab` resolve to the same token. Two IDs are reserved forever via max-expiry constructor tombstones: `0x00000000` is the unowned null/blank sentinel (never mintable), and `0xffffffff` is reserved (never mintable). Admin authority is the shared ERC-721 contract owner (`owner()`), outside the ERC-721 token namespace.
 
 ## Architecture
@@ -111,7 +121,7 @@ Registration ──────── Expiry ──── Grace (300d) ───
      │  & transfer       │  only        │  re-registration │  register      │
 ```
 
-- **Grace period** (300 days): owner can still renew, and stored resolver records still read; `ownerOfId` (and `NodeIndex.ownerOfNode`) returns `0` and resolver writes are blocked (`Expired`).
+- **Grace period** (300 days): anyone can still pay to renew; stored resolver records still read, while `ownerOfId` (and `NodeIndex.ownerOfNode`) returns `0` and resolver writes are blocked (`Expired`).
 - **Premium period** (65 days): anyone can re-register with a decaying surcharge. The window is airtight — an expired name can't be burned or transferred, so the owner can't skip the premium to reclaim it at base price.
 - **After 365 days**: fully available, no premium.
 

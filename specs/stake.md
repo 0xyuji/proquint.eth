@@ -2,8 +2,9 @@
 
 **Research caveat:** this implementation is historical exploration, not the agreed core goal.
 The motivating idea was a permanent-ish purchase backed by stake; the shipped credit/keeper
-mechanism instead pays finite renewals and can keep a name alive without annual owner action.
-See [`attendance.md`](attendance.md) before treating this as compatible with yearly attendance.
+mechanism instead pays finite renewals. Those payments **do** count as attendance under the
+core's payer-agnostic rule; they cannot guarantee perpetual ownership. See
+[`attendance.md`](attendance.md) before treating this experiment as a permanent-buy mechanism.
 
 **Status: implemented and external.** `src/stake/ReputationStake.sol` is a standalone contract that
 holds plain ETH credit per ID and calls the core's already-permissionless entry points. The core has

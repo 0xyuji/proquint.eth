@@ -1,9 +1,33 @@
 # Proquint Name System — Agent Notes
 
+## R&D scope and design invariants
+
+- This is **not deployable**. Focus on the immutable ID-as-NFT core: ownership, expiry, paid
+  renewal as attendance, registration, primary/reserve, transfer fee, resolver pointer, and
+  pricing seams. See `specs/attendance.md` for checked one-/two-year renewal arithmetic.
+- **Attendance means a paid renewal, whoever pays.** Do not turn it into an owner-signature rule.
+  A third party paying the real base cost counts. Multi-year registration is exponentially priced.
+- `commit` and all `register*` entry points must remain `noBatching`; public `renew` can be
+  batched by an external caller without core changes or privileged stake/bridge access.
+- Resolver implementation and optional adapter are external; **Registry + Registrar + ERC721
+  share immutable core state**. Changing their economic or lifecycle rules requires a new
+  deployment; no state-import facility exists. Do not claim audit/deployment readiness.
+- Old inbox and attached stake hooks are removed. Existing sidecar and bridge are research
+  artifacts, not core requirements. Do not implement migration, governance, yield, inbox, or
+  special renew access without an explicit scope decision.
+- Root `AGENTS.md` is the current agent guidance. Archived notes under `research/` and any
+  optional skill instructions are not architecture decisions for this repository; cross-check
+  live contracts and `specs/attendance.md` before editing core economics.
+- `docs/ERC.md` is a **local format-only draft**, grounded in `LibProquint`: reversible
+  canonical bytes4 → 11 ASCII bytes, optional single-label ERC-137 namehash. Pricing, stake,
+  lifecycle and registry deployment do not belong in the identifier draft. `docs/privacy.md`
+  explores external resolver/privacy schemes; public 32-bit IDs and ERC-721 owners are not
+  made private by a node hash or ZK branding.
+
 ## Commands
 
 - Build: `forge build`
-- Test: `forge test` (all suites must pass; 272 unit tests, plus 10 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 282 total)
+- Test: `forge test` (all suites must pass; 276 unit tests, plus 10 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 286 total)
 - Test (fast, Solar; never for production builds): `FOUNDRY_PROFILE=solar forge test`
 - Gas: `forge test --gas-report`
 - Deploy (local): `./script/anvil.sh` (anvil + `forge script script/Deploy.s.sol`)

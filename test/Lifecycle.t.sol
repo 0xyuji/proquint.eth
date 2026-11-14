@@ -187,6 +187,33 @@ contract LifecycleTest is ProquintBaseTest {
         assertEq(registry.ownerOf(_tokenId(ID)), alice, "ownership unchanged");
     }
 
+    function test_renew_twoYearRegistration_atOneYearRemaining() public {
+        _commitAndRegister(alice, TEST_ID, 2, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(uint256(uint32(id)));
+        assertEq(exp - block.timestamp, 2 * REGISTRATION_PERIOD);
+        vm.warp(uint256(exp) - REGISTRATION_PERIOD);
+        bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
+        uint256 quote = registrar.renewPriceWei(1, exp - block.timestamp, false);
+        assertEq(quote, 2 * PRICE_PER_YEAR, "exact one-year remaining costs 2P");
+        vm.prank(bob); // attendance is paid, not restricted to owner
+        registrar.renew{value: quote}(input);
+        assertEq(registry.expiry(uint256(uint32(id))), exp + REGISTRATION_PERIOD);
+    }
+
+    function test_renew_twoYearRegistration_justUnderOneYearRemaining() public {
+        _commitAndRegister(alice, TEST_ID, 2, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(uint256(uint32(id)));
+        vm.warp(uint256(exp) - REGISTRATION_PERIOD + 1);
+        bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
+        uint256 quote = registrar.renewPriceWei(1, exp - block.timestamp, false);
+        assertEq(quote, PRICE_PER_YEAR, "one second later costs P");
+        vm.prank(bob);
+        registrar.renew{value: quote}(input);
+        assertEq(registry.expiry(uint256(uint32(id))), exp + REGISTRATION_PERIOD);
+    }
+
     function test_renew_externalBatchNeedsNoSpecialAccess() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 second = LibProquint.normalize(bytes4(0x00030004));

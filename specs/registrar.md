@@ -41,6 +41,11 @@ submit the reveal for that recipient.
 > years at once is still priced by the exponential curve, and the discount can only be earned by
 > returning every year. Documented here so it is not mistaken for a rounding bug.
 
+**Boundary check:** exactly 365 days remaining makes a 1-year extension cost `2P`; one second
+less costs `P`. A fresh 2-year term costs `3P`; renewing it for 1 year at the 1-year mark costs
+another `2P`, versus `P` one second later. This is paid attendance by **any** payer, not proof
+of owner presence. See [`attendance.md`](attendance.md) for the table, cap and research risk.
+
 ## Registration paths
 
 Shared structure: decode → compute price → require payment → **availability gate**

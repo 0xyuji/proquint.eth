@@ -7,7 +7,9 @@ cache/
 broadcast/
 scratch/
 out/
-docs/
+docs/*
+!docs/ERC.md
+!docs/privacy.md
 node_modules
 *.log
 test/svg

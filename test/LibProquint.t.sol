@@ -84,6 +84,19 @@ contract LibProquintTest is Test {
         assertEq(mock.encode(bytes4(0x00000000)), bytes11("babab-babab"));
     }
 
+    function test_ercDraft_vectorAndSingleLabelNamehash() public view {
+        bytes4 canonical = bytes4(0x00010002);
+        bytes11 label = bytes11("dabab-fabab");
+        assertEq(mock.normalize(bytes4(0x00020001)), canonical);
+        assertEq(mock.encode(canonical), label);
+        assertEq(mock.encode(bytes4(0x00020001)), label);
+        assertEq(mock.decode(label), canonical);
+        // Independently compute ERC-137's one-label node, not an ENS registry lookup.
+        bytes32 expected = keccak256(abi.encodePacked(bytes32(0), keccak256(abi.encodePacked(label))));
+        assertEq(mock.namehash4(canonical), expected);
+        assertEq(mock.namehash4(bytes4(0x00020001)), expected);
+    }
+
     function test_encode_decode_roundtrip_basic() public view {
         bytes4 norm = mock.normalize(bytes4(0x12345678));
         bytes11 encoded = mock.encode(norm);

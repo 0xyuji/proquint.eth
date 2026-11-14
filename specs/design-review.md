@@ -5,6 +5,15 @@
 extraction). Companion: [`design.md`](design.md) (what the design is), [`gas.md`](gas.md) (measured
 costs), [`stake.md`](stake.md) (stake sidecar).
 
+**Security scope before deployment:** independent review must treat `Config` + `Registry` +
+`Registrar` + `ERC721` + `Proquint` as a single, immutable state machine, not separately
+upgradeable pieces. Validate paid renewals (including exact whole-year price cliffs, grace,
+raw-seconds 12-year cap), transfer-fee expiry changes, re-registration and primary-pointer
+clearing, commit transaction guard, refunds/reentrancy, and owner powers. Audit external
+resolver/adapter calls and failure modes **as integrations**, not as a way to patch core rules.
+Bridge and stake are separate research surfaces; their existence does not establish core safety.
+See [`attendance.md`](attendance.md) and [`research/core-footnotes.md`](research/core-footnotes.md).
+
 ## 1. What is actually proven (executable evidence)
 
 | Claim | Evidence |
@@ -18,7 +27,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (272 unit tests) plus 10 fork tests run green: **282 tests**.
+The test suite (276 unit tests) plus 10 fork tests runs green: **286 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -27,7 +36,7 @@ The core suite (272 unit tests) plus 10 fork tests run green: **282 tests**.
 | A1 | Exponential rent + premium curve produces sane demand/hoarding behaviour | wrong revenue/hoarding economics; no elasticity data |
 | A2 | Prepaid credit is a useful reputation signal and users keep topping it up | sidecar stays unused; weight is meaningless |
 | A3 | 25 s–25 min commit-reveal window actually prevents front-running | MEV still profitable via other channels |
-| A4 | Never upgrading is acceptable for v0.1; migration is a redeploy + record copy | painful migrations, stranded commitments |
+| A4 | Immutable core and no privileged state import are acceptable for R&D | a rules change requires a new deployment; records do not carry over |
 | A5 | Bridge trust anchor (messenger + adapter gate) is acceptable without fraud proofs | L2 mirror can be wrong/halted |
 | A6 | Resolver records persisting across re-registration is desired | stale records served to a new owner |
 | A7 | `MAX_IDS = 255` + consent gate makes reserve griefing uneconomic | cap exhaustion / spam edges |
@@ -70,7 +79,7 @@ Registrar currently touches **7 `Config` storage fields in ~78 word-boundary ref
 
 | Option | Engineering | Gas | Verdict |
 | --- | --- | --- | --- |
-| **1. Stay monolithic** (chosen) | ~0; no interface, trust boundary, or audit delta | 0 | Matches "no cross-contract calls". Cost of change is a redeploy + record copy (§5.1) |
+| **1. Stay monolithic** (chosen) | ~0; no interface, trust boundary, or audit delta | 0 | Matches "no cross-contract calls". Rule changes require a new deployment without state import (§5.1) |
 | **2. Delegatecall facet** (replaceable Registrar, one address) | ~1–2 days + 40–60 tests (routing, frozen storage layout, selector clashes, `msg.value`, `receive()`); audit +1 contract | +~2.6k/call delegatecall +~1–2k dispatch ≈ **3–5%** on a 100–200k register | Only if pricing iterates more than once per release; document the layout freeze and upgrade key first |
 | **3. Separate Registrar contract** | ~1–2 weeks + test rewrite; ~10 privileged mutators or a purpose-built interface | several external calls ≈ **+30–70k/register**, plus repeated auth | Only if the Registrar is a separate product surface; privileged mutators are the attack surface the monolith avoids |
 
