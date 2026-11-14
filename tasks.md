@@ -98,7 +98,9 @@ before freezing. Full design map: `specs/design.md`.
 - [x] **Q1 pricing/demand simulation** — `specs/research/q1-pricing-sim.py`: exponential rent
       shortens prepaid locks (2.7yr vs 5.1yr flat) and doubles renewals; squatting ≈ 0%, gini 0.30.
       Not falsified. Transfer fee shown non-binding at realistic balances (sim finding).
-- [ ] **Q2 yield-variant justification** — does a stETH/rETH/Aave stake ever beat plain-ETH credit?
+- [x] **Q2 yield-variant justification** — `specs/research/q2-yield-mc.py`: gross yield clears
+      swap overhead only at >=0.1 ETH balances; the exploit/depeg tail (12yr p5 = 0) exceeds the
+      whole benefit. Deferred stands; revisit at >=0.1 ETH typical balances (Q9).
       Decides whether the archived yield design is revived (also covers the sidecar yield item).
 - [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
       commitments make reveal front-running valueless; consumption griefing is 1000x

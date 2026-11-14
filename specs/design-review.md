@@ -38,7 +38,7 @@ The core suite (271 unit tests) plus 9 fork tests run green: **280 tests**.
 | # | Question | Experiment | Falsified if |
 | --- | --- | --- | --- |
 | Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation run: `specs/research/q1-pricing-sim.py` (5yr horizon, 3 seeds) — exponential vs flat rent | long-term holders dominate and secondary market stays thin |
-| Q2 | Is a yield-bearing stake variant ever justified (stETH/rETH/Aave)? | Monte Carlo over APY + exit/slippage cost vs plain-ETH prepaid credit, 1–10 y; track depletion vs top-ups | yield never covers median rent, or exit cost exceeds it — then the ETH sidecar stays the only version |
+| Q2 | Is the yield-variant stake worth a dependency? | Monte Carlo run: `specs/research/q2-yield-mc.py` (N=200k, 3 principals x 3 horizons, depeg + exploit shocks) | yield clears overhead only at >=0.1 ETH balances while the exploit tail wipes credit |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
 | Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
 | Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
