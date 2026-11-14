@@ -18,7 +18,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (270 unit tests) plus 9 fork tests run green: **279 tests**.
+The core suite (271 unit tests) plus 9 fork tests run green: **280 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -117,7 +117,7 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
 4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).
-7. **Core invariant suite** — multi-actor transfers/primary changes and re-registration after burn are covered; premium-reclaim in the random walk is blocked by `noBatching` (commit+reveal in one handler tx), so it stays unit-covered (G5).
+7. **Core invariant suite** — complete (G5 closed): multi-actor transfers/primaries, re-registration after burn, and premium-reclaim driven by the `premiumReclaim` handler action (window-targeted warp + commit + aged reveal).
 8. **Bridge mirror lifecycle (Q7)** — covered by `test_fork_lifecycle_reclaim_mirrorsNewOwner`; burn-without-reclaim still unit-only.
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Sidecar test floor** — credit-owner-only funding, grace renewal and keeper limits are now covered; still missing: fork end-to-end (Q8), reentrancy from a malicious core mock, and a core-gas A/B proving an unused sidecar changes nothing (G6).

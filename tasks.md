@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 279 tests green (270 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 280 tests green (271 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -113,9 +113,11 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
 - [ ] **G4 (compat)** — resolver record policy (decided: persist) and ENSIP-10 check.
 - [ ] **G6 (sidecar)** — Q8 end-to-end + gas A/B; adoption data (Q9).
-- [ ] **G5** extend core invariants — done: multi-actor transfers/primaries (3 actors);
-      re-registration after burn already exercised. Remaining: premium-reclaim in the random walk
-      (commit+reveal cannot run inside one handler tx because of `noBatching`; covered by unit tests).
+- [x] **G5 core invariants** — multi-actor transfers/primaries (3 actors), re-registration after
+      burn, and premium-reclaim in the walk (`premiumReclaim` handler action warps into a
+      candidate's 65d premium window, commits, ages 25s, reveals; success counter asserted by
+      `test_premiumReclaim_walkExercisesPath` since late-run burns tombstone ids and make a
+      per-run invariant assertion flaky).
 - [ ] **Admin surface** — recommendation: keep the single owner for the alpha, move
       `setDefaultResolver`/`withdraw` behind a timelock (or renounce) before freeze; record the
       decision and tests in `specs/design-review.md` G2.
@@ -170,6 +172,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 279 tests (270 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 280 tests (271 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

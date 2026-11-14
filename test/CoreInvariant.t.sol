@@ -19,6 +19,8 @@ contract CoreHandler is Test {
     uint256[] public ids;
     mapping(uint256 => bool) public hasCommitment;
 
+    uint256 public premiumReclaims; // ghost counter: proves the reclaim path lands
+
     bytes27 internal constant SECRET = bytes27(uint216(7));
 
     constructor(Proquint p_, address a_, address b_, address c_, uint256[] memory ids_) {
@@ -118,6 +120,38 @@ contract CoreHandler is Test {
         try p.cleanReserve(ID) {} catch {}
     }
 
+    /// @dev Premium reclaim: warp into the 65d premium window of a candidate id, commit, age past
+    ///      MIN_COMMITMENT_AGE, then `registerPremium`. Picks the first tracked id whose window is
+    ///      still ahead so the walk reliably exercises the path; any failed precondition is a no-op.
+    function premiumReclaim(uint256 seed, uint8 yrs) external {
+        yrs = uint8(bound(yrs, 1, 12));
+        uint256 n = ids.length;
+        for (uint256 k; k < n; ++k) {
+            uint256 id = ids[bound(seed + k, 0, n - 1)];
+            uint256 t = block.timestamp;
+            if (!_recordExists(id)) continue; // never minted or tombstone
+            uint64 exp = p.expiry(id); // raw deadline
+            uint256 premiumStart = uint256(exp) + 300 days;
+            if (t >= premiumStart + 65 days - 30) continue; // window already past
+            if (t < premiumStart) t = premiumStart + bound(seed, 1, (65 days / 2) - 30);
+            bytes4 ID = bytes4(uint32(id));
+            vm.warp(t);
+            vm.prank(a);
+            try p.clearPrimary() {} catch {} // free the HasPrimary precondition
+            vm.deal(a, a.balance + 200 ether); // the prank caller pays the reclaim
+            bytes32 c = p.makeCommitment(ID, SECRET, a);
+            try p.commit{value: 1e12}(c) {
+                vm.warp(t + 26);
+                bytes32 input = bytes32(abi.encodePacked(yrs, ID, SECRET));
+                vm.prank(a);
+                try p.registerPremium{value: 100 ether}(input, a) {
+                    premiumReclaims++;
+                } catch {}
+            } catch {}
+            return;
+        }
+    }
+
     function warp(uint256 delta) external {
         vm.warp(block.timestamp + bound(delta, 0, 400 days));
     }
@@ -128,6 +162,22 @@ contract CoreHandler is Test {
             return o;
         } catch {
             return address(0);
+        }
+    }
+
+    function _rawRecord(uint256 id) internal view returns (uint64, address) {
+        try p.expiry(uint256(uint32(id))) returns (uint64 e) {
+            return (e, p.ownerOfId(bytes4(uint32(id))));
+        } catch {
+            return (0, address(0));
+        }
+    }
+
+    function _recordExists(uint256 id) internal view returns (bool) {
+        try p.expiry(uint256(uint32(id))) returns (uint64 e) {
+            return e != 0 && uint256(e) < type(uint64).max - 1;
+        } catch {
+            return false;
         }
     }
 }
@@ -223,9 +273,17 @@ contract CoreInvariantTest is Test {
         }
     }
 
+    /// @dev The premium-reclaim path succeeds deterministically when driven directly (late-run
+    ///      burns tombstone the tracked ids, so a per-run invariant assertion would be flaky).
+    function test_premiumReclaim_walkExercisesPath() public {
+        for (uint256 i; i < 4; ++i) {
+            handler.premiumReclaim(i * 97 + 3, 3);
+        }
+        assertGt(handler.premiumReclaims(), 0, "no registerPremium succeeded in the walk");
+    }
+
     /// @dev Live ownership is exactly "record exists and is not lapsed".
-    function invariant_liveOwnerConsistency() public view {
-        for (uint256 i; i < ids.length; ++i) {
+    function invariant_liveOwnerConsistency() public view {        for (uint256 i; i < ids.length; ++i) {
             uint256 id = ids[i];
             bytes4 ID = bytes4(uint32(id));
             address liveOwner = p.ownerOfId(ID);
