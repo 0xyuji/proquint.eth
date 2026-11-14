@@ -100,7 +100,9 @@ before freezing. Full design map: `specs/design.md`.
       Not falsified. Transfer fee shown non-binding at realistic balances (sim finding).
 - [ ] **Q2 yield-variant justification** — does a stETH/rETH/Aave stake ever beat plain-ETH credit?
       Decides whether the archived yield design is revived (also covers the sidecar yield item).
-- [ ] **Q3 commit-reveal MEV simulation** — is the 25s–25min window sufficient?
+- [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
+      commitments make reveal front-running valueless; consumption griefing is 1000x
+      cost-asymmetric against the attacker and never loses the name. Not falsified. — is the 25s–25min window sufficient?
 - [ ] **Q4 migration rehearsal** — a first `test/Migration.t.sol` (redeploy + batched record-copy)
       hit a reproducible test-harness anomaly: an inline commit→warp(+26s)→`register` reverts
       `CommitmentTooOld` in some standalone test files while the byte-identical flow passes via

@@ -122,7 +122,13 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
    no third-party buyer market, term choice is utility-driven by assumption. Not falsified:
    holders do not dominate AND the market-thinness failure mode has no squatting to feed it.
 2. **No evidence the stake sidecar is used or useful (A2)** — the mechanism is tested, the demand is not; Q8–Q10 decide whether it is a product surface or an experiment, and Q2 whether a yield variant is ever worth the dependency.
-3. **Commit-reveal efficacy unmeasured (Q3)** — the window is a guess.
+3. **Commit-reveal efficacy (Q3) — modeled, not falsified.** `specs/research/q3-mev-sim.py`:
+   digests bind the recipient, so a front-run reveal mints to the victim — theft is structurally
+   impossible (redirect value 0 at every desirability tier). The only attack, commitment
+   consumption, costs the attacker a full reveal-shaped tx (1e-3 ETH @ 10 gwei) to cost the
+   victim 1 szabo + a 25s retry; availability is expiry-based so the name is never lost.
+   25s min blocks same-tx sniping; max age is economically irrelevant. Remaining: an empirical
+   mempool check on a live L2 would only confirm what the digest binding already guarantees.
 4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).
