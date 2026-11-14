@@ -37,7 +37,7 @@ The core suite (271 unit tests) plus 9 fork tests run green: **280 tests**.
 
 | # | Question | Experiment | Falsified if |
 | --- | --- | --- | --- |
-| Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation: rent curve, premium decay, renewal discount, transfer fee; measure Gini/hoarding vs flat rent | long-term holders dominate and secondary market stays thin |
+| Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation run: `specs/research/q1-pricing-sim.py` (5yr horizon, 3 seeds) — exponential vs flat rent | long-term holders dominate and secondary market stays thin |
 | Q2 | Is a yield-bearing stake variant ever justified (stETH/rETH/Aave)? | Monte Carlo over APY + exit/slippage cost vs plain-ETH prepaid credit, 1–10 y; track depletion vs top-ups | yield never covers median rent, or exit cost exceeds it — then the ETH sidecar stays the only version |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
 | Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
@@ -111,7 +111,16 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
 
 ## 7. Design gaps, ranked (what a reviewer should push on)
 
-1. **No pricing/demand research (Q1)** — the curve is a design choice, not an evidenced one. Blocking for "research phase", not for alpha.
+1. **Pricing/demand research (Q1) — run, not falsified.** `specs/research/q1-pricing-sim.py`
+   (agent sim, 5yr, 3 seeds; synthetic demand so treat as directional): the exponential curve
+   shortens prepaid locks (mean term 2.7yr vs 5.1yr flat) and roughly doubles renewal activity
+   (1044 vs 474), i.e. it behaves like rent rather than a sale. Desirable-name squatting ≈ 0%,
+   gini 0.30 (not domination), secondary share 3.8% (thin, but with no squatters and no
+   buy-out price discovery in the model). Two secondary findings: (a) the receiver-side transfer
+   fee is non-binding at realistic balances (7d fee ≪ price — scenario C == B); (b) flat rent
+   locks names ~2x longer, confirming the exponent is the anti-hoarding mechanism. Limitations:
+   no third-party buyer market, term choice is utility-driven by assumption. Not falsified:
+   holders do not dominate AND the market-thinness failure mode has no squatting to feed it.
 2. **No evidence the stake sidecar is used or useful (A2)** — the mechanism is tested, the demand is not; Q8–Q10 decide whether it is a product surface or an experiment, and Q2 whether a yield variant is ever worth the dependency.
 3. **Commit-reveal efficacy unmeasured (Q3)** — the window is a guess.
 4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.

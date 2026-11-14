@@ -95,7 +95,9 @@ before freezing. Full design map: `specs/design.md`.
 ## To do
 
 ### Research (gates before freeze — `specs/design-review.md`)
-- [ ] **Q1 pricing/demand simulation** — curve, premium decay, hoarding/secondary market.
+- [x] **Q1 pricing/demand simulation** — `specs/research/q1-pricing-sim.py`: exponential rent
+      shortens prepaid locks (2.7yr vs 5.1yr flat) and doubles renewals; squatting ≈ 0%, gini 0.30.
+      Not falsified. Transfer fee shown non-binding at realistic balances (sim finding).
 - [ ] **Q2 yield-variant justification** — does a stETH/rETH/Aave stake ever beat plain-ETH credit?
       Decides whether the archived yield design is revived (also covers the sidecar yield item).
 - [ ] **Q3 commit-reveal MEV simulation** — is the 25s–25min window sufficient?
