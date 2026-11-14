@@ -13,6 +13,16 @@ bytes4-only (no node state). 281 tests green (271 unit incl. a core state-machin
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
 before freezing. Full design map: `specs/design.md`.
 
+## Current focus — core only
+
+Research alpha, not a migration or product rollout. The thing under study is one `bytes4` ID as
+one ERC-721 token: commit/reveal registration, expiry/renewal/reclaim, primary and reserve ownership,
+transfer rules, and the minimal resolver pointer. Preserve one registration-side call per
+transaction. Next work should be a specific core invariant, failure case, simplification, or gas
+measurement against that behavior. Do not expand the stake sidecar, bridge, dapp, governance,
+migration operations, or speculative simulations as part of this core pass. Existing optional
+modules and historical notes remain in the tree but are **not** current work items.
+
 ---
 
 ## Done (summary)
@@ -166,8 +176,8 @@ before freezing. Full design map: `specs/design.md`.
 ## Open decisions
 - **Scope** — settled: core = minimal (A), stake = external plain-ETH sidecar (B/P4, zero core
   hooks); yield variant deferred. See [`specs/design.md`](specs/design.md) §4–§5.
-- **Registrar extraction** — v0.1 alpha stays monolithic (Option 1; reprice = redeploy + record
-  copy, ~20–25k gas/name). Option 2 (delegatecall facet) only if pricing iterates within a
+- **Registrar extraction** — v0.1 alpha stays monolithic (Option 1; changing the pricing in a
+  deployed immutable core requires a new deployment, with no state-copy API). Option 2 (delegatecall facet) only if pricing iterates within a
   release cycle. Measured coupling: Registrar → 7 `Config` storage fields, ~78 refs; options priced
   in [`specs/design-review.md`](specs/design-review.md) §5.
 - **Stake entitlement** — depositor-bound is implemented; name-bound (credit rides the token) would
