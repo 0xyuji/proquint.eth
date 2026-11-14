@@ -101,7 +101,12 @@ before freezing. Full design map: `specs/design.md`.
 - [ ] **Q2 yield-variant justification** — does a stETH/rETH/Aave stake ever beat plain-ETH credit?
       Decides whether the archived yield design is revived (also covers the sidecar yield item).
 - [ ] **Q3 commit-reveal MEV simulation** — is the 25s–25min window sufficient?
-- [ ] **Q4 migration rehearsal** — record copy over 1k/5k names.
+- [ ] **Q4 migration rehearsal** — a first `test/Migration.t.sol` (redeploy + batched record-copy)
+      hit a reproducible test-harness anomaly: an inline commit→warp(+26s)→`register` reverts
+      `CommitmentTooOld` in some standalone test files while the byte-identical flow passes via
+      `ProquintBaseTest._commitAndRegister` (280 green) — the contract logic itself is verified
+      (the inline path also consumed a commitment correctly in one probe, failing only
+      `HasPrimary` as expected). Parked: re-derive the rehearsal on the fixture helper path. — record copy over 1k/5k names.
 - [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
 - [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
 - [x] **Q7 bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
