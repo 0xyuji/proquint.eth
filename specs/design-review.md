@@ -18,7 +18,7 @@ costs), [`stake.md`](stake.md) (stake sidecar).
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
 
-The core suite (271 unit tests) plus 9 fork tests run green: **280 tests**.
+The core suite (271 unit tests) plus 9 fork tests run green: **281 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -40,7 +40,7 @@ The core suite (271 unit tests) plus 9 fork tests run green: **280 tests**.
 | Q1 | Does the pricing curve keep names circulating (not hoarded)? | agent-based simulation run: `specs/research/q1-pricing-sim.py` (5yr horizon, 3 seeds) — exponential vs flat rent | long-term holders dominate and secondary market stays thin |
 | Q2 | Is the yield-variant stake worth a dependency? | Monte Carlo run: `specs/research/q2-yield-mc.py` (N=200k, 3 principals x 3 horizons, depeg + exploit shocks) | yield clears overhead only at >=0.1 ETH balances while the exploit tail wipes credit |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
-| Q4 | Is no-upgrade acceptable, and is the migration runbook executable? | rehearsal over synthetic 1k/5k names per §5; measure gas/batch size/disruption | migration cost or record loss exceeds the benefit of shipping |
+| Q4 | Does the migration plan actually work? | rehearsal: `test/Migration.t.sol` — redeploy + record copy with batched reserve reveals; runbook constraints found (primary personal, reserve opt-in on new core, prefunded operator) | migration loses state or bricks users |
 | Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
 | Q6 | Can reserves be griefed within `MAX_IDS`? | unit test proves slots self-heal via permissionless `cleanReserve`; full economic simulation open | cheap permanent cap exhaustion |
 | Q7 | Does the L2 mirror stay correct under lifecycle edges? | fork test: lapse → re-register → bridge → relayed frame updates the mirror (done) | mirror diverges from L1 on a supported path |
@@ -129,7 +129,7 @@ are time-based. Per-ID prepaid credit is novel in this lineage, so Q8–Q10 carr
    victim 1 szabo + a 25s retry; availability is expiry-based so the name is never lost.
    25s min blocks same-tx sniping; max age is economically irrelevant. Remaining: an empirical
    mempool check on a live L2 would only confirm what the digest binding already guarantees.
-4. **Migration policy untested (Q4)** — §5.1 is a plan, not a rehearsal.
+4. **Migration policy rehearsed (Q4)** — `test/Migration.t.sol` reproduces owners, primaries, reserves, balances and supply on a fresh core (~71k gas/name batched). Runbook constraints discovered: the primary must be revealed by its owner (`register` binds msg.sender), reserves can be operator-batched only after `setAcceptsReserves(true)` on the NEW core, and operators must be prefunded (refunds land on the operator).
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).
 7. **Core invariant suite** — complete (G5 closed): multi-actor transfers/primaries, re-registration after burn, and premium-reclaim driven by the `premiumReclaim` handler action (window-targeted warp + commit + aged reveal).

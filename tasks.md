@@ -7,7 +7,7 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 280 tests green (271 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 281 tests green (271 unit incl. a core state-machine invariant suite,
 5 `NodeIndex` tests and 13 sidecar tests; 9 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -105,7 +105,12 @@ before freezing. Full design map: `specs/design.md`.
 - [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
       commitments make reveal front-running valueless; consumption griefing is 1000x
       cost-asymmetric against the attacker and never loses the name. Not falsified. — is the 25s–25min window sufficient?
-- [ ] **Q4 migration rehearsal** — a first `test/Migration.t.sol` (redeploy + batched record-copy)
+- [x] **Q4 migration rehearsal** — `test/Migration.t.sol`: old-core snapshot → fresh deploy →
+      per-name commits → owner reveals their primary personally (`register` binds msg.sender) →
+      operator batch-reveals all reserves in one tx per owner (`registerReserve` binds `to`,
+      requires `setAcceptsReserves(true)` on the NEW core; operators prefunded). State equivalence
+      asserted (owners, primary, balances, supply, terms ±1yr); ~71k gas/name batched. The earlier
+      "harness anomaly" was the prank-consumption gotcha above, root-caused and documented.
       hit a reproducible test-harness anomaly: an inline commit→warp(+26s)→`register` reverts
       `CommitmentTooOld` in some standalone test files while the byte-identical flow passes via
       `ProquintBaseTest._commitAndRegister` (280 green) — the contract logic itself is verified
@@ -183,6 +188,6 @@ before freezing. Full design map: `specs/design.md`.
 ## Verification
 ```shell
 forge build
-forge test          # 280 tests (271 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 281 tests (271 unit + 9 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```
