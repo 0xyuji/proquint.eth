@@ -10,6 +10,7 @@ out/
 docs/*
 !docs/ERC.md
 !docs/privacy.md
+!docs/format-compat.md
 node_modules
 *.log
 test/svg

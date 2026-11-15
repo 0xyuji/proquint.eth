@@ -30,6 +30,9 @@ and remaining-time boundaries, including the 1-second price cliff at whole years
 `renew`/`renewPriceWei`; no special stake/bridge access. The immutable core is research-stage and
 pre-audit; old inbox and attached stake designs are footnotes, not a roadmap.
 Format-only ERC research: [`docs/ERC.md`](docs/ERC.md) (local draft, no ERC number).
+**Open format mismatch:** the original proquint bit order used by the draft differs from
+`LibProquint`'s low-bit-first implementation; see [`docs/format-compat.md`](docs/format-compat.md).
+No core encoding change is authorized until its label/node/metadata impact is decided.
 Privacy/stealth/ZK are scoped as external experiments in [`docs/privacy.md`](docs/privacy.md);
 they cannot hide the public ID or current ERC-721 owner.
 

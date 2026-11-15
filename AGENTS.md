@@ -18,9 +18,10 @@
 - Root `AGENTS.md` is the current agent guidance. Archived notes under `research/` and any
   optional skill instructions are not architecture decisions for this repository; cross-check
   live contracts and `specs/attendance.md` before editing core economics.
-- `docs/ERC.md` is a **local format-only draft**, grounded in `LibProquint`: reversible
-  canonical bytes4 → 11 ASCII bytes, optional single-label ERC-137 namehash. Pricing, stake,
-  lifecycle and registry deployment do not belong in the identifier draft. `docs/privacy.md`
+- `docs/ERC.md` is a **local format-only proposal** grounded in Wilkerson's original proquint
+  bit order and Zooko's naming tradeoff. **It does not match the current `LibProquint` bit
+  order**: read `docs/format-compat.md` before claiming conformance or changing core encoding.
+  Pricing, stake, lifecycle and registry deployment do not belong in the identifier draft. `docs/privacy.md`
   explores external resolver/privacy schemes; public 32-bit IDs and ERC-721 owners are not
   made private by a node hash or ZK branding.
 

@@ -84,9 +84,12 @@ contract LibProquintTest is Test {
         assertEq(mock.encode(bytes4(0x00000000)), bytes11("babab-babab"));
     }
 
-    function test_ercDraft_vectorAndSingleLabelNamehash() public view {
+    function test_currentLowBitOrder_vectorAndSingleLabelNamehash() public view {
         bytes4 canonical = bytes4(0x00010002);
         bytes11 label = bytes11("dabab-fabab");
+        // The original high-bit-first proquint is "babad-babaf"; the current library
+        // reverses the bit-group order. See docs/format-compat.md before standardizing.
+        assertTrue(label != bytes11("babad-babaf"));
         assertEq(mock.normalize(bytes4(0x00020001)), canonical);
         assertEq(mock.encode(canonical), label);
         assertEq(mock.encode(bytes4(0x00020001)), label);

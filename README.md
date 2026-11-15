@@ -8,9 +8,11 @@ is exponentially priced. Registry, Registrar and ERC-721 share one immutable cor
 resolver can change record behavior but cannot patch the core's ownership, pricing or expiry.
 See [`specs/attendance.md`](specs/attendance.md) for checked 1-/2-year boundary math and
 [`specs/research/core-footnotes.md`](specs/research/core-footnotes.md) for removed approaches.
-The format-only local ERC draft is [`docs/ERC.md`](docs/ERC.md); possible external privacy
-experiments and limitations are in [`docs/privacy.md`](docs/privacy.md). Neither document
-specifies the core's pricing or an ENS protocol deployment.
+The format-only local ERC draft is [`docs/ERC.md`](docs/ERC.md); it follows the **original**
+proquint bit order, which currently differs from `LibProquint` (see
+[`docs/format-compat.md`](docs/format-compat.md)). Possible external privacy experiments
+and limitations are in [`docs/privacy.md`](docs/privacy.md). The identifier draft
+specifies neither pricing nor an ENS protocol deployment.
 
 A **proquint** encodes 4 bytes (`bytes4`) into an 11-character label like `babab-dabab` using a consonant-vowel pattern (CVCVC-CVCVC). IDs are **normalized** so the smaller half always comes first — `dabab-babab` and `babab-dabab` resolve to the same token. Two IDs are reserved forever via max-expiry constructor tombstones: `0x00000000` is the unowned null/blank sentinel (never mintable), and `0xffffffff` is reserved (never mintable). Admin authority is the shared ERC-721 contract owner (`owner()`), outside the ERC-721 token namespace.
 

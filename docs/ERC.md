@@ -1,132 +1,179 @@
 ---
-title: Proquint 4-Byte Human-Readable Identifiers
-description: A reversible, pronounceable representation of four-byte identifiers and an optional namehash-format node
-status: Draft (local research proposal; not an assigned ERC)
+title: Proquint Names for Four-Byte IDs
+description: Canonical pronounceable labels and namehash-format nodes for four-byte identifiers
+status: Local research draft, not an assigned ERC
 ---
 
-# Proquint 4-Byte Human-Readable Identifiers
+# Abstract
 
-## Abstract
+This proposal specifies a canonical `bytes4` identifier and its `CVCVC-CVCVC`
+proquint label. The identifier comprises two 16-bit words ordered by
+value; each word is encoded using the original proquint alphabet and
+bit layout. The specification also defines an optional ERC-137
+single-label namehash derivation, yielding a `bytes32` node from the
+canonical label.
 
-This draft specifies how a four-byte identifier is represented by a deterministic, lowercase,
-eleven-ASCII-byte `CVCVC-CVCVC` proquint label. It specifies the optional ERC-137 **namehash
-algorithm** applied to that single label, to assist node-oriented tools. It does **not** specify
-registry governance, allocation, token economics, registration, expiry, renewal, pricing, resolver
-records, ENS ownership, or an ENS domain. The reference implementation is
-`src/utils/LibProquint.sol`; its registry is one possible application of the format.
+# Motivation
 
-## Motivation
+Zooko's triangle frames the tradeoffs among human-meaningful, secure
+and decentralized names. A name service nevertheless needs an
+interoperable way to present identifiers to people and to address
+records in software. Domain hierarchies and account addresses serve
+different purposes; neither defines a pronounceable representation of
+a compact namespace ID.
 
-A compact machine-readable ID is useful as a stable handle independent of a legal name, profile,
-wallet display name, or website. A fixed consonant/vowel pattern gives a readable and pronounceable
-rendering without requiring a human identity. The label is a pseudonymous *identifier*, not an
-authentication credential or a promise of anonymity. One canonical rendering and one deterministic
-node allow software to agree on the same ID without depending on a particular registrar.
+Without common rules for word order, character positions and bit
+layout, the same four bytes can acquire different labels or namehash
+nodes across implementations. This proposal fixes those rules for a
+canonical `bytes4` ID. The label supports reading, speaking and
+transcribing an ID; the optional node supports namehash-indexed
+records. Allocation, resolution and any hierarchy beneath the ID
+remain independently specifiable.
 
-## Specification
+# Specification
 
-The key words **MUST**, **MUST NOT**, and **SHOULD** are normative for this draft.
+The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this
+section are to be interpreted as described in
+[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) when in all capitals.
+One octet is eight bits. `||` denotes octet concatenation; hexadecimal
+values are in network byte order.
 
-### Alphabets and encoding
+## Proquint word format
 
-Let consonants `C = "bdfghjklmnprstvz"` (16 values in this order) and vowels `V = "aiou"`
-(4 values in this order). Interpret each two-byte half as an unsigned 16-bit big-endian integer
-`x`. Its five output bytes, in order, are:
+Interpret each pair of octets as an unsigned, big-endian 16-bit word `w`.
+The five ASCII letters of its proquint **MUST** use these tables:
+
+| Consonant index (4 bits) | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | A | B | C | D | E | F |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Letter | b | d | f | g | h | j | k | l | m | n | p | r | s | t | v | z |
+
+| Vowel index (2 bits) | 0 | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| Letter | a | i | o | u |
+
+The bits of `w` map to the five letters in the following order:
+
+| Letter | C | V | C | V | C |
+| --- | --- | --- | --- | --- | --- |
+| Bits | 15–12 | 11–10 | 9–6 | 5–4 | 3–0 |
+
+That is:
 
 ```
-C[x & 15] V[(x >> 4) & 3] C[(x >> 6) & 15]
-V[(x >> 10) & 3] C[(x >> 12) & 15]
+quint(w) = C[(w >> 12) & 15] || V[(w >> 10) & 3]
+        || C[(w >> 6) & 15]  || V[(w >> 4) & 3] || C[w & 15]
 ```
 
-A raw `bytes4` identifier consists of halves `a = id[0:2]` and `b = id[2:4]`.
-Implementations **MUST** canonicalize the ID by sorting the halves numerically:
-`canonical(id) = min(a,b) || max(a,b)`. The label is `quint(min(a,b)) + "-" +
-quint(max(a,b))`, exactly eleven lowercase ASCII bytes. There are no Unicode, whitespace,
-case-folding, or multi-label variants of this format. The alphabet and bit allocation follow the
-original proquint representation; the **half sorting is specific to this proposal**, not an
-inherent property of every proquint encoding.
+The encoding within a word is the original proquint high-bit-first
+mapping; one word represents two octets.
 
-The reversed-halves raw IDs `a||b` and `b||a` have the **same** canonical ID and label. An
-implementation **MUST NOT** claim a one-to-one mapping from *all raw* `bytes4` values to labels:
-round trips satisfy `decode(encode(id)) == canonical(id)`, not necessarily `id`. Equal-half IDs
-have only one raw representation. The canonical space has `2^16(2^16+1)/2` identifiers.
+## ID normalization and label
 
-Decoders **MUST** require the exact 11-byte pattern, lowercase alphabet, and hyphen at byte 5,
-and **MUST** reject any invalid byte instead of silently mapping it to a valid letter. Decoders
-**MUST** sort the resulting halves; a noncanonical but syntactically valid swapped label decodes
-to the canonical ID and re-encodes to the canonical label. Consumers comparing textual identities
-**SHOULD** decode and re-encode first.
+Let the four input octets be `a[0] || a[1] || b[0] || b[1]`,
+where `a` and `b` are unsigned, big-endian 16-bit words. Define:
 
-| Raw bytes4 | Canonical bytes4 | Label |
+```
+normalize(a || b) = min(a, b) || max(a, b)
+label(a || b)     = quint(min(a, b)) || "-" || quint(max(a, b))
+```
+
+The hyphen is ASCII `0x2D`. The label **MUST** contain exactly eleven
+lowercase ASCII octets. Sorting the *two words* is specific to this
+proposal, not part of general proquint encoding: inputs `a || b` and
+`b || a` refer to the same ID. Equal-word (“twin”) IDs have a single
+input arrangement. The number of canonical IDs is
+`2^16 × (2^16 + 1) / 2 = 2,147,516,416`.
+
+## Decoding and comparison
+
+A decoder **MUST** accept exactly `CVCVC-CVCVC`, using the tables above,
+with the hyphen at octet offset 5. It **MUST** reject bytes outside the
+required position-specific alphabets, including uppercase letters;
+`aaaaa-aaaaa` is invalid, not another spelling of `babab-babab`.
+Decoding each word reverses the bit mapping above, then sorts the two
+words to return `normalize(a || b)`. Thus
+`decode(label(x)) = normalize(x)`.
+
+A syntactically valid label with the two words in the opposite order
+decodes to the same ID, but its bytes are **not** the canonical label.
+Applications **SHOULD** decode and re-encode such input before comparing
+labels or deriving nodes. A hash of a noncanonical label is a different
+hash even when decoding the label yields the same ID.
+
+## Namehash-format node
+
+An application **MAY** derive a 32-byte node from the canonical label
+`L = label(id)` using the single-label ERC-137 namehash calculation:
+
+```
+labelhash = keccak256(ASCII(L))
+node      = keccak256(bytes32(0) || labelhash)
+```
+
+Implementations of this node derivation **MUST** obtain `L` by encoding
+the normalized ID or by re-encoding a decoded label. In particular,
+hashing the bytes of a valid but reversed input label directly yields
+a *different* node. The node is a `bytes32` lookup key (256 bits);
+the normalized ID remains a `bytes4` value (32 bits).
+Applications can extend a node with child labels under ERC-137's
+recursive namehash algorithm; this proposal defines the root-label
+mapping, not child-label syntax or ownership.
+
+## Test vectors
+
+| Input `bytes4` | Normalized `bytes4` | Canonical label |
 | --- | --- | --- |
 | `0x00000000` | `0x00000000` | `babab-babab` |
 | `0xffffffff` | `0xffffffff` | `zuzuz-zuzuz` |
-| `0x00010002` | `0x00010002` | `dabab-fabab` |
-| `0x00020001` | `0x00010002` | `dabab-fabab` |
+| `0x00010002` | `0x00010002` | `babad-babaf` |
+| `0x00020001` | `0x00010002` | `babad-babaf` |
+| `0x23456789` | `0x23456789` | `fataj-kivan` |
 
-The example deployment reserves `0x00000000` and `0xffffffff`; that is a **registry policy**,
-not an encoding restriction. Encoders and decoders still handle both.
+For example, `babaf-babad` decodes to `0x00010002`; its canonical
+label is `babad-babaf`. Its raw namehash differs from the node derived
+from `babad-babaf`.
 
-### Optional node format (ERC-137 algorithm only)
+# Rationale
 
-For the canonical **single label** `L`, calculate `labelhash = keccak256(ASCII(L))` and
-`node = keccak256(bytes32(0) || labelhash)`. This is the ERC-137 `namehash(L)` algorithm for
-one root-level label. Implementations exporting this optional node **MUST** hash the canonical
-eleven ASCII bytes, not the raw four bytes, the DNS wire encoding, or a dotted suffix.
-`namehash("dabab-fabab.eth")` is a **different** node: it includes the `eth` parent hash.
-Do not substitute `keccak256(label)` alone for the node.
+The original proquint mapping makes each 16-bit word independently
+pronounceable. The additional word ordering collapses a pair and its
+reversal into one ID; this reduces the number of IDs from `2^32`
+ordered inputs to the count above. The hyphen makes the word boundary
+explicit. Strict per-position decoding prevents malformed labels from
+aliasing valid ones. ERC-137's node format permits node-indexed
+applications to use the same canonical label without making a node
+the underlying ID.
 
-`NodeIndex` in this repository can cache `node → canonical ID` for node-oriented clients;
-indexing is permissionless and ownership remains a live read from the ID registry. A namehash
-node **does not** imply participation in the ENS registry, ENS subdomain ownership, ENS reverse
-records, ENSIP-23 Universal Resolver behavior, or compatibility with every ENS wallet. An
-external resolver **may** speak ENS-style record *profiles* using this node, but clients must know
-which registry/adapter and resolver they are querying. ENSIP-10 `resolve(bytes,bytes)` is an
-optional resolver interface, not a claim of ENS wildcard traversal in this ID registry.
+# Backwards Compatibility
 
-## Rationale and alternatives
+The current `LibProquint` implementation in this repository selects
+the *low* bit groups first within a word, unlike the original proquint
+order specified here. For `0x00010002`, it produces `dabab-fabab`
+instead of `babad-babaf`; consequently the nodes also differ.
+Compatibility and adoption require an explicit encoding decision.
+See [`format-compat.md`](format-compat.md).
 
-The namehash algorithm is reused solely as a familiar 32-byte lookup format. ERC-137 separates
-name allocation, registry and resolver responsibilities; this draft keeps **format** separate
-from all three. The half-order canonicalization reduces ambiguous ID spellings; it also reduces
-the canonical namespace relative to all raw four-byte strings. Pricing, time limits, and NFT
-ownership are deliberately out of scope so alternate implementations can use the identifier
-without inheriting the current research core's economics.
+# Security Considerations
 
-## Security and privacy considerations
+IDs and their nodes are publicly enumerable. A pronounceable label
+and its namehash do not attest to ownership or conceal an ID.
+Applications should check the canonical label/ID before acting
+on a spoken or typed value and establish authority using their
+own rules. Sorting makes a reversed pair an alias by design;
+hashing unnormalized text bypasses that alias rule.
 
-The mapping is publicly reversible and the canonical space is small enough to enumerate.
-Hashing a label with namehash **does not hide** the ID. A public NFT owner, transfers, resolution
-records, and transactions can link a pseudonym to an address. "Pseudonymous" means the format
-does not encode a real-world name, **not** that it offers unlinkability. Applications must not
-advertise ZK anonymity or private ownership from the encoding alone. External resolvers may
-experiment with one-time payment addresses or attestations, with their own trust and metadata
-risks; see [`privacy.md`](privacy.md). No ZK requirement is part of this format draft.
+# References
 
-## Reference implementation and verification
+- Wilkerson, [*A Proposal for Proquints: Identifiers that are
+  Readable, Spellable, and Pronounceable*](https://arxiv.org/html/0901.4016),
+  2009.
+- Rayner, [*Proquints: Readable, Spellable, and Pronounceable
+  Identifiers*](https://www.ietf.org/archive/id/draft-rayner-proquint-11.txt),
+  Internet-Draft revision 11 (expired; not an RFC).
+- Wilcox-O'Hearn, [*Names: Decentralized, Secure, Human-Meaningful:
+  Choose Two*](https://web.archive.org/web/20120204172516/http:/zooko.com/distnames.html).
+- [ERC-137](https://eips.ethereum.org/EIPS/eip-137), namehash algorithm.
 
-- `src/utils/LibProquint.sol`: `encode1`, `decode1`, `encode`, `decode`, `normalize`,
-  `namehash4` / `hashID`.
-- `test/LibProquint.t.sol`: vectors, invalid-character rejection, round trips,
-  normalized/swap behavior, namehash comparisons.
-- `src/NodeIndex.sol`: optional live-ownership node adapter; **not** a normative component.
-
-## Related specifications (read from canonical sources, 2026-11-14)
-
-- [ERC-137](https://eips.ethereum.org/EIPS/eip-137) (Final): namehash and the distinction
-  between registries, resolvers and registrars. This proposal borrows **only** the algorithm.
-- [ERC-721](https://eips.ethereum.org/EIPS/eip-721): optional NFT ownership integration, not
-  required of a pure ID encoder.
-- [ERC-181](https://eips.ethereum.org/EIPS/eip-181): ENS reverse resolution is a separate
-  ENS registry workflow, **not** provided by this format.
-- [ERC-2304](https://eips.ethereum.org/EIPS/eip-2304): multichain `addr(bytes32,uint256)`
-  resolver profile; a resolver may support it, not the identifier format itself.
-- [ENSIP-10](https://docs.ens.domains/ensip/10) (Final; formerly
-  [ERC-2544](https://eips.ethereum.org/EIPS/eip-2544)): wildcard `resolve(bytes,bytes)`;
-  client-side ENS registry traversal is outside this proposal.
-- [ENSIP-23](https://docs.ens.domains/ensip/23) (Draft): ENS Universal Resolver entrypoint;
-  not the same as a contract merely named `UniversalResolver`.
-- [ERC-3668](https://eips.ethereum.org/EIPS/eip-3668): optional CCIP-Read offchain resolution,
-  with gateway privacy implications.
-
-This file is a **local draft**, not a published or assigned Ethereum ERC number.
+This is a local ERC-style proposal, not an assigned ERC. Source-rights and
+submission considerations remain in [`format-compat.md`](format-compat.md).
