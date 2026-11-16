@@ -54,6 +54,11 @@ contract NodeIndexTest is CoreFixture {
         assertTrue(index.isApprovedForAll(alice, bob));
     }
 
+    function test_indexBatch_emptyDoesNotRevert() public {
+        bytes4[] memory ids = new bytes4[](0);
+        index.indexBatch(ids);
+    }
+
     function testFuzz_indexRoundTrip(bytes4 id) public pure {
         // Pure convenience: getNode is namehash4(id); property checked in the invariant suite.
         assertEq(LibProquint.namehash4(id), LibProquint.namehash4(LibProquint.normalize(id)));

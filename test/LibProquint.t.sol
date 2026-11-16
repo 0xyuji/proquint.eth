@@ -249,6 +249,13 @@ contract LibProquintTest is Test {
 
     // ── namehash / hashID ───────────────────────────────────────────
 
+    /// @dev For twins the two arrangements coincide, so the raw-hash hazard disappears:
+    ///      hashing the encoded label directly equals the canonical node.
+    function test_twinLabelHashEqualsCanonicalNode() public view {
+        bytes4 twin = bytes4(0xdeaddead);
+        assertEq(mock.namehash(mock.encode(twin)), mock.namehash4(twin));
+    }
+
     function test_namehash4_deterministic() public view {
         bytes32 h1 = mock.namehash4(bytes4(0x12345678));
         bytes32 h2 = mock.namehash4(bytes4(0x12345678));

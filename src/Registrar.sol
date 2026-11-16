@@ -315,15 +315,18 @@ abstract contract Registrar is Config {
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
 
-        // Burn inline: clear the record.
+        // Burn inline: clear the record. One packed-slot store zeroes `owner` and `expiry`
+        // together (two separate writes would pay a second warm SSTORE on the same slot).
         delete _approvals[tokenId];
         delete _resolverOf[tokenId];
-        _token[tokenId].expiry = 0;
+        Token storage t = _token[tokenId];
         unchecked {
             --_account[msg.sender].balance;
             --_totalSupply;
         }
-        _token[tokenId].owner = address(0);
+        assembly ("memory-safe") {
+            sstore(t.slot, 0)
+        }
         emit Transfer(msg.sender, address(0), tokenId);
     }
 
@@ -343,12 +346,14 @@ abstract contract Registrar is Config {
 
         delete _approvals[tokenId];
         delete _resolverOf[tokenId];
-        _token[tokenId].expiry = 0;
+        Token storage t = _token[tokenId];
         unchecked {
             --_account[owner_].balance;
             --_totalSupply;
         }
-        _token[tokenId].owner = address(0);
+        assembly ("memory-safe") {
+            sstore(t.slot, 0)
+        }
         emit Transfer(owner_, address(0), tokenId);
     }
 

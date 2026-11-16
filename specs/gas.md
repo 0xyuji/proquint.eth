@@ -29,11 +29,12 @@ git stash pop -q
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; resolver ~±0 |
 | **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 | **Validator inlining**: `_inSet` (2 callers → via_ir kept the call) folded into `_validateQuint`/`_validateLabel` as inlined `and(1, shr(byte, mask))` chains | `decode` **1,604 → 1,011 (−593)**, `decode1` 683 → 529; encode paths unchanged. Off-chain/test-only: no `src/` caller uses `decode` (TokenURI uses `encode1` on normalized halves), so zero core-tax impact |
+| **Burn slot packing**: `rejectReserve`/`cleanReserve` wrote `expiry = 0` and `owner = 0` as two SSTOREs to the same packed `Token` slot; now one `sstore(t.slot, 0)` | **−256 per burn** (the second store was zero→zero, cheap — the refund already lands on the first zeroing store; isolated A/B, don't trust cross-run diffs) |
 
 Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
 (13 tests). Use `--check`/`--diff` for regressions.
 
-Test coverage: `forge test` = 287 tests (277 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
+Test coverage: `forge test` = 289 tests (279 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 10 fork tests skip without RPC).
 
 Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call
