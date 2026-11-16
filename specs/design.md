@@ -130,7 +130,7 @@ one immutable-core story (any rules change requires a new deployment; no state-c
 
 **Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
 out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
-**286 total = 276 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
+**287 total = 277 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
 

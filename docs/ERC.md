@@ -130,6 +130,11 @@ mapping, not child-label syntax or ownership.
 | `0x00020001` | `0x00010002` | `babad-babaf` |
 | `0x23456789` | `0x23456789` | `fataj-kivan` |
 
+Reserving endpoints is application policy; the reference core tombstones
+`0x00000000` and `0xffffffff`. A node→ID table that uses zero as its
+unindexed sentinel cannot represent the canonical ID `0x00000000`;
+such tables need an explicit presence marker.
+
 For example, `babaf-babad` decodes to `0x00010002`; its canonical
 label is `babad-babaf`. Its raw namehash differs from the node derived
 from `babad-babaf`.
@@ -174,6 +179,8 @@ hashing unnormalized text bypasses that alias rule.
 - Wilcox-O'Hearn, [*Names: Decentralized, Secure, Human-Meaningful:
   Choose Two*](https://web.archive.org/web/20120204172516/http:/zooko.com/distnames.html).
 - [ERC-137](https://eips.ethereum.org/EIPS/eip-137), namehash algorithm.
+- [`privacy.md`](privacy.md) (local): external resolver/ZK privacy research;
+  not part of this format.
 
 This is a local ERC-style proposal, not an assigned ERC. Source-rights and
 submission considerations remain in [`format-compat.md`](format-compat.md).

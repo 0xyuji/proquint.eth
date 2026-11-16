@@ -1,8 +1,8 @@
 # Research note: original proquint vs current core labels
 
 [`ERC.md`](ERC.md) is a **proposed original-proquint-compatible profile**
-for canonical four-byte namespace addresses. Its optional namehash node
-is a separate 32-byte compatibility value, not the address.
+for canonical four-byte namespace IDs. Its optional namehash node
+is a separate 32-byte compatibility value, not the ID.
 `src/utils/LibProquint.sol` currently has a *different* bit-group order.
 Do not claim the deployed-format library conforms to the draft.
 
@@ -26,12 +26,18 @@ application-specific normalization not prescribed by the original format.
 | `0xffffffff` | `zuzuz-zuzuz` | `zuzuz-zuzuz` |
 
 For differing words, swapped raw input still maps to the same sorted
-canonical address in **both** cases. The same canonical address can therefore
+canonical ID in **both** cases. The same canonical ID can therefore
 produce **different labels and ERC-137 nodes** under the two bit orders.
 Changing `LibProquint` is not a cosmetic refactor: it changes displayed
 token metadata, lookup keys, resolver records, `NodeIndex` mappings, and
 any integrations using a label or node. Hashing the original-format
 label would not resolve records already keyed by the current-format node.
+
+**Deliberate policy deltas from IETF draft-11** — no implementation can conform to both:
+this profile is lowercase-only, exactly 11 octets, tolerates no interior hyphens beyond the
+separator, and has no odd-length padding signal; draft-11 mandates case-insensitive decoding,
+interior-hyphen tolerance, and trailing-hyphen padding. Any "conforms to proquint" claim must
+state which document it means.
 
 **Unresolved R&D decision:** either align the library and all tests/
 adapters/records to the original format *before any deployment*, or

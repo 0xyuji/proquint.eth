@@ -89,7 +89,7 @@ contract LibProquintTest is Test {
         bytes11 label = bytes11("dabab-fabab");
         // The original high-bit-first proquint is "babad-babaf"; the current library
         // reverses the bit-group order. See docs/format-compat.md before standardizing.
-        assertTrue(label != bytes11("babad-babaf"));
+        assertNotEq(mock.encode(canonical), bytes11("babad-babaf"));
         assertEq(mock.normalize(bytes4(0x00020001)), canonical);
         assertEq(mock.encode(canonical), label);
         assertEq(mock.encode(bytes4(0x00020001)), label);
@@ -98,6 +98,17 @@ contract LibProquintTest is Test {
         bytes32 expected = keccak256(abi.encodePacked(bytes32(0), keccak256(abi.encodePacked(label))));
         assertEq(mock.namehash4(canonical), expected);
         assertEq(mock.namehash4(bytes4(0x00020001)), expected);
+    }
+
+    /// @dev Draft-format edges: twin round trip, reversed-label decode, and the
+    ///      non-normalizing `namehash(bytes11)` hazard. The library (low-bit-first) renders
+    ///      `0x23456789` as `jataf-navik`; the original-order draft renders it `fataj-kivan`.
+    function test_draftEdges_vectorsTwinsAndReversedLabelHash() public view {
+        assertEq(mock.encode(bytes4(0x23456789)), bytes11("jataf-navik"));
+        bytes4 twin = bytes4(0xdeaddead);
+        assertEq(mock.decode(mock.encode(twin)), twin);
+        assertEq(mock.decode(bytes11("fabab-dabab")), bytes4(0x00010002));
+        assertNotEq(mock.namehash(bytes11("fabab-dabab")), mock.namehash4(bytes4(0x00010002)));
     }
 
     function test_encode_decode_roundtrip_basic() public view {

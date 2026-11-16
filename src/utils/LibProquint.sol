@@ -113,35 +113,74 @@ library LibProquint {
         }
     }
 
-    /// @dev Returns true iff byte `c` is in the 128-bit `allowed` set. This is the per-byte
-    ///      membership primitive behind Solady's `LibString.is7BitASCII(s, allowed)`.
-    function _inSet(bytes1 c, uint128 allowed) private pure returns (bool ok) {
-        assembly ("memory-safe") {
-            ok := and(1, shr(byte(0, c), allowed))
-        }
-    }
+    /// @dev Membership is inlined at each validation call site (`and(1, shr(byte, mask))`);
+    ///      with two callers, via_ir did not inline the shared helper and the per-call
+    ///      overhead dominated `decode`.
 
     /// @dev Validate a 5-byte quint (CVCVC). Every position is checked against its role mask,
     ///      which alone pins the byte: anything non-ASCII, out-of-alphabet, or wrong-role
-    ///      (e.g. a vowel or `-` at a consonant position) fails and reverts.
+    ///      (e.g. a vowel or `-` at a consonant position) fails and reverts. Membership is
+    ///      inlined (`and(1, shr(byte, mask))`) — `_inSet` had two callers, so via_ir did not
+    ///      inline it, and the per-call overhead dominated decode.
     function _validateQuint(bytes5 input) private pure {
-        require(
-            _inSet(input[0], CONSONANT_MASK) && _inSet(input[1], VOWEL_MASK) && _inSet(input[2], CONSONANT_MASK)
-                && _inSet(input[3], VOWEL_MASK) && _inSet(input[4], CONSONANT_MASK),
-            InvalidCharacter()
-        );
+        bool ok;
+        assembly ("memory-safe") {
+            let c := CONSONANT_MASK
+            let v := VOWEL_MASK
+            ok := and(
+                and(1, shr(byte(0, input), c)),
+                and(
+                    and(1, shr(byte(2, input), c)),
+                    and(
+                        and(1, shr(byte(4, input), c)),
+                        and(and(1, shr(byte(1, input), v)), and(1, shr(byte(3, input), v)))
+                    )
+                )
+            )
+        }
+        if (!ok) revert InvalidCharacter();
     }
 
     /// @dev Validate an 11-byte `quint-quint` label: `-` at index 5 + the vowel positions
     ///      (1, 3, 7, 9) + the consonant positions (0, 2, 4, 6, 8, 10).
     function _validateLabel(bytes11 input) private pure {
-        require(
-            input[5] == "-" && _inSet(input[0], CONSONANT_MASK) && _inSet(input[1], VOWEL_MASK)
-                && _inSet(input[2], CONSONANT_MASK) && _inSet(input[3], VOWEL_MASK) && _inSet(input[4], CONSONANT_MASK)
-                && _inSet(input[6], CONSONANT_MASK) && _inSet(input[7], VOWEL_MASK) && _inSet(input[8], CONSONANT_MASK)
-                && _inSet(input[9], VOWEL_MASK) && _inSet(input[10], CONSONANT_MASK),
-            InvalidCharacter()
-        );
+        bool ok;
+        assembly ("memory-safe") {
+            let c := CONSONANT_MASK
+            let v := VOWEL_MASK
+            ok := and(
+                eq(byte(5, input), 0x2d),
+                and(
+                    and(
+                        and(1, shr(byte(0, input), c)),
+                        and(1, shr(byte(2, input), c))
+                    ),
+                    and(
+                        and(
+                            and(1, shr(byte(4, input), c)),
+                            and(1, shr(byte(6, input), c))
+                        ),
+                        and(
+                            and(
+                                and(1, shr(byte(8, input), c)),
+                                and(1, shr(byte(10, input), c))
+                            ),
+                            and(
+                                and(1, shr(byte(1, input), v)),
+                                and(
+                                    and(1, shr(byte(3, input), v)),
+                                    and(
+                                        and(1, shr(byte(7, input), v)),
+                                        and(1, shr(byte(9, input), v))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        }
+        if (!ok) revert InvalidCharacter();
     }
 
     /**
