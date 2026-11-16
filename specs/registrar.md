@@ -50,7 +50,7 @@ of owner presence. See [`attendance.md`](attendance.md) for the table, cap and r
 
 Shared structure: decode → compute price → require payment → **availability gate**
 (`now >= _token[tokenId].expiry + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_token[].expiry`/`.owner` once each (a fresh mint writes no resolver
+lapsed record in place → write `_token[]` `owner`/`expiry` as one packed-slot store (a fresh mint writes no resolver
 pointer; a reclaim deletes `_resolverOf`) → refund excess. No namehash index is written: the core is
 bytes4/tokenId-keyed, and node lookups are
 cached on demand in the optional `NodeIndex` adapter. The gate precedes the commitment consumption,

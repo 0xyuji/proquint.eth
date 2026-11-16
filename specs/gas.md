@@ -30,6 +30,7 @@ git stash pop -q
 | **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 | **Validator inlining**: `_inSet` (2 callers → via_ir kept the call) folded into `_validateQuint`/`_validateLabel` as inlined `and(1, shr(byte, mask))` chains | `decode` **1,604 → 1,011 (−593)**, `decode1` 683 → 529; encode paths unchanged. Off-chain/test-only: no `src/` caller uses `decode` (TokenURI uses `encode1` on normalized halves), so zero core-tax impact |
 | **Burn slot packing**: `rejectReserve`/`cleanReserve` wrote `expiry = 0` and `owner = 0` as two SSTOREs to the same packed `Token` slot; now one `sstore(t.slot, 0)` | **−256 per burn** (the second store was zero→zero, cheap — the refund already lands on the first zeroing store; isolated A/B, don't trust cross-run diffs) |
+| **Write slot packing**: `register*` (3 paths) and `transferFrom` also wrote `expiry`/`owner` separately; now one `sstore(t.slot, owner | expiry<<160)` | **−456 per register/transfer op** (isolated A/B: register 240,770 → 240,313; reclaim registers −914 for two ops; transferFrom −877) — medians: register 90,313 → 89,857 |
 
 Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
 (13 tests). Use `--check`/`--diff` for regressions.
@@ -37,7 +38,7 @@ Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --matc
 Test coverage: `forge test` = 289 tests (279 unit incl. 5 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 10 fork tests skip without RPC).
 
-Post-pass medians (scoped): `register` **90,313** · `commit` 47,080 · `renew` ~30.7k per-call
+Post-pass medians (scoped): `register` **89,857** (90,313 before write-packing) · `commit` 47,080 · `renew` ~30.7k per-call
 (30,713 in the renew test) · `transferFrom` ~34.3k per-call · `available` 2,845 · `ownerOfId` 3,411.
 
 ## 3. Core vs add-on map
@@ -53,7 +54,7 @@ narrow interfaces.
 | Prepaid stake | `src/stake/ReputationStake.sol` sidecar | none — fully external; zero core tax |
 | Metadata / Records / Bridge | `TokenURI` (view), `UniversalResolver`, `src/bridge/**` | none |
 
-Per-op reference: `register` 90,313 (44.2k storage) · `commit` 47,080 · `renew` ~30.7k ·
+Per-op reference: `register` 89,857 (44.2k storage) · `commit` 47,080 · `renew` ~30.7k ·
 `transferFrom` ~34.3k · burns 44.2k/27.1k · views ~3k (one cold SLOAD + dispatch). Sidecar
 operation costs are out of core scope (see [`stake.md`](stake.md)).
 

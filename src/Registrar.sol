@@ -114,8 +114,13 @@ abstract contract Registrar is Config {
             _account[msg.sender].balance = uint16(bal + 1);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = msg.sender;
+        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
+        Token storage t = _token[tokenId];
+        // Pack `owner`+`expiry` into one slot store.
+        uint256 slotValue = uint256(uint160(msg.sender)) | (uint256(newExpiry) << 160);
+        assembly ("memory-safe") {
+            sstore(t.slot, slotValue)
+        }
         // `0` means "use `defaultResolver`"; a fresh mint writes nothing, a reclaim only resets a
         // custom pointer (saves a cold SSTORE in the common case).
         if (prev_ != address(0)) {
@@ -179,8 +184,13 @@ abstract contract Registrar is Config {
             _account[to].balance = uint16(bal + 1);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = to;
+        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
+        Token storage t = _token[tokenId];
+        // Pack `owner`+`expiry` into one slot store.
+        uint256 slotValue = uint256(uint160(to)) | (uint256(newExpiry) << 160);
+        assembly ("memory-safe") {
+            sstore(t.slot, slotValue)
+        }
         if (prev_ != address(0)) {
             // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
             // and this cannot leak a prior owner's resolver into a fresh registration.
@@ -259,8 +269,13 @@ abstract contract Registrar is Config {
             _account[to].balance = uint16(bal + 1);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].owner = to;
+        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
+        Token storage t = _token[tokenId];
+        // Pack `owner`+`expiry` into one slot store.
+        uint256 slotValue = uint256(uint160(to)) | (uint256(newExpiry) << 160);
+        assembly ("memory-safe") {
+            sstore(t.slot, slotValue)
+        }
         delete _resolverOf[tokenId];
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)

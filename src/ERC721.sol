@@ -111,16 +111,19 @@ abstract contract ERC721 is Config {
 
         uint256 count = _account[to].balance + 1;
         require(count <= MAX_IDS, TooManyIds());
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _token[tokenId].expiry = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
-
+        // Pack `owner`+`expiry` into one slot store (two separate writes pay a second
+        // warm SSTORE on the same slot).
+        Token storage t = _token[tokenId];
+        uint256 slotValue = uint256(uint160(to)) | (uint256(exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days))) << 160);
         delete _approvals[tokenId];
         unchecked {
             --_account[from].balance;
             // forge-lint: disable-next-line(unsafe-typecast)
             _account[to].balance = uint16(count);
         }
-        _token[tokenId].owner = to;
+        assembly ("memory-safe") {
+            sstore(t.slot, slotValue)
+        }
         emit Transfer(from, to, tokenId);
     }
 
