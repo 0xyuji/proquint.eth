@@ -7,8 +7,8 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
 external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
 `src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
-bytes4-only (no node state). 289 tests green (279 unit incl. a core state-machine invariant suite,
-5 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
+bytes4-only (no node state). 291 tests green (281 unit incl. a core state-machine invariant suite,
+6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
 before freezing. Full design map: `specs/design.md`.
@@ -85,7 +85,7 @@ they cannot hide the public ID or current ERC-721 owner.
       removed). Tier-1/2 micros.
       **Hot paths fully inline** (register/burn/renew/transfer/views/resolver): register −2,356,
       transferFrom −2,272, renew −2,394, burns −2,293 vs shared tails. Per-call `register` now
-      **90,313** (was 113,156); storage floor ≈ 44.2k (was 66.3k).
+      **89,866** (was 113,156); storage floor ≈ 44.2k (was 66.3k).
 
 ### Node adapter (details in `specs/design.md` §3)
 - [x] `src/NodeIndex.sol`: permissionless `index`/`indexBatch` cache `namehash4(id) → id`;
@@ -93,8 +93,8 @@ they cannot hide the public ID or current ERC-721 owner.
       One-time ~22k index write, opt-in; core pays nothing.
 - [x] `script/Deploy.s.sol` wires `Proquint → NodeIndex → UniversalResolver` +
       `setDefaultResolver`.
-- [x] `test/NodeIndex.t.sol` — 5 tests (permissionless index grants nothing, lifecycle-tracked node
-      views, unindexed reads zero, batch + approvals); `CoreInvariant` node check via the adapter
+- [x] `test/NodeIndex.t.sol` — 6 tests (permissionless index grants nothing, lifecycle-tracked node
+      views, unindexed reads zero, empty/nonempty batch + approvals); `CoreInvariant` node check via the adapter
       (`invariant_nodeIndexConsistent`).
 
 ### Stake sidecar (details in `specs/stake.md`)
@@ -205,6 +205,6 @@ they cannot hide the public ID or current ERC-721 owner.
 ## Verification
 ```shell
 forge build
-forge test          # 289 tests (279 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 291 tests (281 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
 ```

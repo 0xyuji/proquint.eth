@@ -184,6 +184,47 @@ contract LibProquintTest is Test {
         );
     }
 
+    /// @dev Exhaustively cross-check the assembly validators at every byte position.
+    ///      This pins all 128 ASCII and 128 non-ASCII candidates independently of the masks.
+    function test_decodeValidators_exhaustivePositionBytes() public {
+        bytes memory consonants = "bdfghjklmnprstvz";
+        bytes memory vowels = "aiou";
+
+        for (uint256 pos; pos < 11; ++pos) {
+            for (uint256 value; value < 256; ++value) {
+                uint256 shift = (10 - pos) * 8;
+                bytes11 candidate = bytes11(
+                    (uint88(bytes11("babab-babab")) & ~(uint88(0xff) << uint88(shift)))
+                        | (uint88(value) << uint88(shift))
+                );
+                bool valid = pos == 5
+                    ? value == uint8(bytes1("-"))
+                    : _contains(pos == 1 || pos == 3 || pos == 7 || pos == 9 ? vowels : consonants, candidate[pos]);
+                if (!valid) vm.expectRevert(LibProquint.InvalidCharacter.selector);
+                mock.decode(candidate);
+            }
+        }
+
+        for (uint256 pos; pos < 5; ++pos) {
+            for (uint256 value; value < 256; ++value) {
+                uint256 shift = (4 - pos) * 8;
+                bytes5 candidate = bytes5(
+                    (uint40(bytes5("babab")) & ~(uint40(0xff) << uint40(shift))) | (uint40(value) << uint40(shift))
+                );
+                bool valid = _contains(pos == 1 || pos == 3 ? vowels : consonants, candidate[pos]);
+                if (!valid) vm.expectRevert(LibProquint.InvalidCharacter.selector);
+                mock.decode1(candidate);
+            }
+        }
+    }
+
+    function _contains(bytes memory alphabet, bytes1 candidate) private pure returns (bool) {
+        for (uint256 i; i < alphabet.length; ++i) {
+            if (alphabet[i] == candidate) return true;
+        }
+        return false;
+    }
+
     function test_encode_normalizes_halves() public view {
         bytes11 enc1 = mock.encode(bytes4(0xFFFF0000));
         bytes11 enc2 = mock.encode(bytes4(0x0000FFFF));

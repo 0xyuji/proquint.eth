@@ -36,6 +36,17 @@ contract RegistrationTest is ProquintBaseTest {
         registrar.renew{value: 1 ether}(nullInput);
     }
 
+    /// @dev The gas-golfed full-slot writes rely on `Token.owner` at byte 0 and
+    ///      `Token.expiry` at byte 20. Pin the compiler-visible layout used by those writes.
+    function test_tokenStorageLayout_ownerThenExpiry() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        uint64 exp = registry.expiry(tokenId);
+        // `_token` is the first Config slot; mapping entries are keccak256(key || slot).
+        bytes32 raw = vm.load(address(registry), keccak256(abi.encode(tokenId, uint256(0))));
+        bytes32 expected = bytes32(uint256(uint160(alice)) | (uint256(exp) << 160));
+        assertEq(raw, expected);
+    }
+
     // ── Admin ───────────────────────────────────────────────────────
 
     function test_transferOwnership() public {

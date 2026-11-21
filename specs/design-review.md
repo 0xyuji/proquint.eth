@@ -21,13 +21,13 @@ See [`attendance.md`](attendance.md) and [`research/core-footnotes.md`](research
 | Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants; `runs = 64`, `depth = 40` ⇒ 2,560 handler calls total (not per run), 0 reverts: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
 | Pricing formulas are pure and monotone; renewal path-independence at year boundaries | `test/Registrar.t.sol` fuzz (`priceWei`, `renewPriceWei`) |
 | Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Registration.t.sol`, `test/Lifecycle.t.sol`, `test/Transfer.t.sol`, `test/Views.t.sol`, `test/Registrar.t.sol` |
-| Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 5 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
+| Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 6 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
 | Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 13 tests: credit-owner-only deposit/withdraw + second-funder rejection, staked registration (opt-in + insufficient-credit), permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, two fuzz tests |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
-| Gas costs are as documented | controlled A/B in `specs/gas.md`; `register` 90,313 per call, 2-cold-slot storage floor ≈ 44.2k |
+| Gas costs are as documented | controlled A/B in `specs/gas.md`; fresh `register` max 89,866, 2-cold-slot storage floor ≈ 44.2k |
 
-The test suite (279 unit tests) plus 10 fork tests runs green: **289 tests**.
+The test suite (281 unit tests) plus 10 fork tests runs green: **291 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 

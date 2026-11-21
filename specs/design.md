@@ -125,12 +125,12 @@ one immutable-core story (any rules change requires a new deployment; no state-c
 | Enforced coupling | none | **none** — sidecar calls the already-permissionless `registerReserve` / `renew`; core stores no pointer, executes no hook | more core knowledge of yield/backends |
 | Disabled-feature cost | 0 | 0 in the core (not deployed together) | grows with each backend |
 | Attack surface | core + bridge | core + bridge + sidecar state (depositor-bound credit); no external asset, no oracle | + oracle/backend/strategy surface |
-| Gas evidence | `register` 90,313 (2-slot floor ≈ 44.2k); `renew` ~30.7k; `transferFrom` ~34.3k | deposit ~25–45k est., auto-pay ~30–35k est.; no A/B measurement recorded | untested |
+| Gas evidence | fresh `register` max 89,866 (2-slot floor ≈ 44.2k); controlled A/B in `specs/gas.md` | deposit ~25–45k est., auto-pay ~30–35k est.; no A/B measurement recorded | untested |
 | Ops | deploy core (+bridge) | + deploy the sidecar (no wiring, no whitelist); dapp reads its events/views | + backend whitelists, keepers, monitoring |
 
 **Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
 out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
-**289 total = 279 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
+**291 total = 281 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
 
@@ -175,7 +175,8 @@ only yield whose coverage was unproven (Q2).
   cost ~2.2–2.4k gas per register/transfer/renew/burn vs inlining.
 - Packed storage slots; lazy default resolver; `_resolverOf` is cleared on reclaim and both burns.
 - **Bytes4-only core + `NodeIndex` adapter** (`src/NodeIndex.sol`): node lookups are opt-in, node
-  writes are id-based. Measured: `register` **90,313**, storage floor **2 cold slots ≈ 44.2k**.
+  writes are id-based. Current fresh-register max is **89,866**; storage floor is
+  **2 cold slots ≈ 44.2k**.
   Breaking change is alpha-acceptable: node setters are gone, integrators use `setResolverForId`.
 - Renewals use a floored-remaining-year marginal quote: a one-year extension costs P with
   <1 year left, 2P at exactly 1 year, 4P at exactly 2 years (P = 365 szabo); the raw-seconds
