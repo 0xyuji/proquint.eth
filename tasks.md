@@ -4,9 +4,10 @@ Living task list. Detailed rationale lives in `specs/` (index in `specs/README.m
 `specs/design.md`); audit artifacts in `x-ray/`.
 
 **Status snapshot:** core research alpha. One immutable deployment (`Proquint is Registry,
-Registrar, ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus
-the optional `NodeIndex` namehash-format adapter. The stake sidecar and bridge are retained
-composition experiments, not active scope or deployment requirements. The core is
+Registrar, ERC721` over shared `Config`) with **no privileged add-on hook**, plus the
+optional `NodeIndex` namehash-format adapter. Standard ERC-721 receiver callbacks, ETH
+refunds/withdrawal, and metadata generation remain external-call surfaces. The stake sidecar and
+bridge are retained composition experiments, not active scope or deployment requirements. The core is
 bytes4-only (no node state). 291 tests green (281 unit incl. a core state-machine invariant suite,
 6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
@@ -124,7 +125,8 @@ they cannot hide the public ID or current ERC-721 owner.
       multiplier, premium curve, commit fee, and transfer fee independently across ETH-price and
       demand ranges. Include address splitting; do not report a “Sybil-proof” aggregate score.
 - [ ] **Concentration/adversary model** — quantify how many names one actor can sustain across
-      addresses and transactions. Distinguish bounded griefing from identity uniqueness.
+      addresses and transactions, including third-party renewal of abandoned names. Distinguish
+      bounded griefing, paid sponsorship, and identity uniqueness.
 - [x] **Q1 pricing/demand simulation** — `specs/research/q1-pricing-sim.py`: exponential rent
       shortens prepaid locks (2.7yr vs 5.1yr flat) and doubles renewals; squatting ≈ 0%, gini 0.30.
       Not falsified. Transfer fee shown non-binding at realistic balances (sim finding).
@@ -148,7 +150,8 @@ they cannot hide the public ID or current ERC-721 owner.
       re-register → bridge → real relayed frame updates the L2 mirror).
 - [ ] **Stake adoption work** — deferred until core pricing is stable and a separate composition
       scope is approved.
-- [ ] **G1 (research)** — Q1/Q2/Q3 experiments documented; design confirmed or adjusted.
+- [ ] **G1 (research)** — Q1–Q3 and Q8–Q11 documented with sensitivity ranges; design confirmed
+      or adjusted.
 - [ ] **G2 (security)** — external audit of the core; admin-surface decision. Sidecars and bridges
       require separate reviews if selected later.
 - [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
@@ -179,6 +182,10 @@ they cannot hide the public ID or current ERC-721 owner.
 - [x] **Registration batching rejected** — restored `noBatching` to `commit` and every
       `register*` path; even pre-committed reveals require separate transactions. Tests assert
       a second reveal in one transaction reverts atomically.
+- [ ] **External-callback adversarial coverage** — exercise an ERC-721 receiver and an ETH-refund
+      recipient that reenter public core methods; assert accounting, primary, expiry, and transient
+      guard invariants. Existing ordering is effects-before-callback but malicious callback coverage
+      is incomplete.
 - [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
       no clearing write/hook added. Documented in `specs/resolver.md`.
 

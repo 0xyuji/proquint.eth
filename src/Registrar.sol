@@ -12,7 +12,9 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
  * @dev Abstract component on `Config` — writes the shared state directly; every lifecycle check
  *      and every reclaim/burn tail is INLINE (no shared `_register`/`_mint`/`_burn` kernel).
  *      `commit` and every `register*` entry point carry the transient `noBatching` guard.
- *      Each transaction may contain at most one registration-side call.
+ *      Each transaction may complete at most one guarded call against this deployment; a reverted
+ *      attempt rolls back its transient write, and another deployment has independent transient
+ *      storage.
  */
 abstract contract Registrar is Config {
     /* ─────────────────────────────── Commit ───────────────────────────────── */

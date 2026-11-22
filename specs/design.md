@@ -8,7 +8,7 @@ authoritative scope and non-claims are in [`scope.md`](scope.md); gas specifics 
 ## 1. System shape
 
 ```
-Proquint (immutable core, one deployment, zero external calls, no add-on pointer)
+Proquint (non-upgradeable core; no privileged add-on hook)
   = ERC721 (ownership, transfer fee, primary lock)
   + Registry (primary/reserve, resolver pointer, bytes4 views, lifecycle; getNode pure)
   + Registrar (pricing, commit-reveal, premium, renew, burns — the policy layer)
@@ -21,9 +21,11 @@ deferred composition experiments (not current scope):
 ```
 
 Core principles: one immutable deployment over shared `Config` storage; every check exists exactly
-once, inline; **the core makes no external calls and holds no add-on pointer**. Public quotes,
-permissionless renewal, events, and views are the composition boundary. Economic friction raises
-bulk-acquisition cost but does not establish unique humans or prevent address splitting.
+once, inline; **the core gives no external module lifecycle or economic authority**. Standard
+ERC-721 receiver callbacks, ETH refunds/withdrawal, and metadata generation are external-call
+surfaces and must follow checks-effects-interactions. Public quotes, permissionless renewal, events,
+and views are the composition boundary. Economic friction raises bulk-acquisition cost but does not
+establish unique humans or prevent address splitting.
 
 ## 2. Core model (bytes4-only, two slots per name)
 
@@ -61,6 +63,7 @@ bulk-acquisition cost but does not establish unique humans or prevent address sp
 | ReputationStake (deferred experiment) | owns its credit state; calls public core methods; never writes core state or receives a core call |
 | Resolver (separate) | records + delegation; reads `ownerOfNode` from the adapter (id views on the core); data and logic separated |
 | Bridge (deferred experiment) | may mirror `ownerOfId`; authority/finality policy remains external |
+| ERC-721/refund/metadata callbacks | external calls occur only after relevant state effects; no callback receives policy authority |
 | Dapp | reads events + views; operator-configured addresses |
 
 ### NodeIndex — namehash-format adapter (implemented, `src/NodeIndex.sol`)

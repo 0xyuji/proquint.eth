@@ -26,8 +26,11 @@ Only the immutable naming core and the minimum compatibility boundary are active
 7. lifecycle, accounting, pricing, and adversarial invariants;
 8. an optional resolver pointer and `NodeIndex` format adapter.
 
-The core remains one immutable deployment with no add-on pointer and no external calls. Any change
-to lifecycle or economics requires a new deployment; no state-import path exists.
+The core remains one non-upgradeable deployment with no privileged add-on hook. It does make
+bounded external interactions: ERC-721 receiver callbacks, excess-payment refunds, owner
+withdrawal, and the replaceable metadata generator used by `tokenURI`. The resolver and metadata
+pointers do not receive authority over ownership, lifecycle, or pricing. Any change to lifecycle or
+economics requires a new deployment; no state-import path exists.
 
 ## Cost and abuse controls — not “Sybil proof”
 
@@ -36,9 +39,10 @@ The core raises the cost of bulk acquisition; it does not prove that one address
 | Mechanism | What it does | What it does not do |
 | --- | --- | --- |
 | recipient/deployment/chain-bound commit/reveal | prevents reveal theft and cross-context replay | stop many independent commitments |
-| `noBatching` on `commit` and `register*` | requires one registration-side call per transaction | stop bots, bundles, or many transactions |
+| `noBatching` on `commit` and `register*` | permits at most one successful guarded call per transaction per core deployment | stop bots, bundles, many transactions, or calls to other deployments |
 | non-refundable commit fee | prices commitment spam | establish unique identity |
 | annual base cost + exponential prepaid terms | makes long passive lock-up progressively expensive | prevent yearly renewal of many names |
+| permissionless paid renewal | lets any payer preserve a name without privileged access | prove owner activity or intent; a sponsor can renew an abandoned name |
 | premium re-registration | prices early competition for lapsed names | guarantee fair allocation |
 | 5× twin price | prices the small symmetric-label set | measure general name desirability |
 | receiver-side expiry fee and `MAX_IDS` | adds friction to concentration in one account | stop splitting inventory across addresses |
@@ -66,12 +70,22 @@ experiment, not as the selected product or a deployment requirement.
 The same core can be researched as:
 
 1. an Ethereum-authoritative namespace with external L2 read mirrors;
-2. independent per-chain namespaces, distinguished by deployment and `block.chainid`; or
+2. independent per-chain namespaces selected by chain and deployment; or
 3. an application-selected canonical deployment consumed across chains.
 
 No topology is selected yet. Ownership transport, message verification, replay/reorg handling,
 staleness, conflict policy, and recovery belong in bridge adapters or mirror contracts. The core
 must not know which bridge is used and must not grant a bridge renewal or registration privileges.
+
+`block.chainid` and `address(this)` domain-separate commitments only. The canonical `bytes4` ID,
+label, token ID, and namehash node contain no chain or deployment domain, so the same node can have
+different owners on different deployments. Clients must select a chain/deployment explicitly; a
+bridge or resolver cannot infer one canonical owner from the node alone. Forks that retain the same
+chain ID and deployment address also retain the same commitment domain.
+
+Fresh slots store expiry `0`, and availability uses `now >= expiry + PREMIUM_END`. Deployment
+therefore assumes a normal Unix-like chain timestamp already greater than `PREMIUM_END`; a devnet
+or custom EVM starting near timestamp zero cannot register fresh names until that threshold.
 
 `src/bridge/**`, `specs/bridge.md`, and fork tests are retained as a one-way mirror experiment.
 They are an optional later feature, not part of the current core, namespace finality, or safety
@@ -89,6 +103,7 @@ claim.
 ### P0 — pricing and economic abuse
 
 - test annual attendance cost against hoarding at realistic ETH prices and user demand;
+- model third-party sponsorship of abandoned names; paid renewal is not owner attendance;
 - compare the exponential prepaid curve with flat and capped alternatives;
 - test the 5× twin multiplier, premium start/decay, commit fee, and transfer fee independently;
 - model address splitting explicitly: per-address caps are not global concentration limits;

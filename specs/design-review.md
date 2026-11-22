@@ -57,6 +57,7 @@ The test suite (281 unit tests) plus 10 fork tests runs green: **291 tests**.
 | Q8 | Does the exponential prepaid curve outperform flat/capped alternatives? | rerun demand simulation across price and elasticity ranges | lock duration falls without improving circulation or concentration |
 | Q9 | Do twin, premium, commit, and transfer charges each change their target behavior? | isolate each mechanism in simulation/adversarial tests | a charge is non-binding or creates a larger bypass incentive |
 | Q10 | What does transaction-level `noBatching` actually prevent? | model one actor across addresses, bundles, and many transactions | documentation implies actor uniqueness or global rate limiting |
+| Q11 | Can permissionless renewal preserve abandoned inventory too cheaply? | model third-party sponsors renewing names whose owners take no action | payment is mistaken for owner activity or materially blocks recirculation |
 
 ## 4. Threat model
 
@@ -65,8 +66,10 @@ The test suite (281 unit tests) plus 10 fork tests runs green: **291 tests**.
 | Squatter | register many names, long terms, and split them across addresses | exponential prepaid terms, annual rent, twin ×5 | `MAX_IDS` is per address; rent may still be cheap; Q1/Q2/Q8 |
 | Front-runner | watch mempool for reveals | commit-reveal 25 s–25 min, digest binds deployment+chain+recipient | Q3 |
 | Griefer | unsolicited reserve mints / transfers | consent gate on mint-to-other; `cleanReserve`; transfer fee | unsolicited ERC-721 transfers remain (standard); Q6 |
-| Owner/admin | repoint `defaultResolver`, withdraw fees | single owner, no timelock, zero-address sentinel | admin compromise; needs governance/timelock decision |
+| Owner/admin | repoint `defaultResolver`/`tokenURIGenerator`, withdraw fees | single owner, no timelock, zero-address sentinel | admin compromise or resolver/metadata liveness failure; needs timelock/renounce decision |
 | Multi-address actor | bypass balance caps and per-account friction | only economic costs survive address splitting | no identity uniqueness; Q2/Q10 |
+| Renewal sponsor | keep another account's abandoned names from expiring | renewal always charges the public quote; owner can clear primary and burn while active | no owner intent is required; inactive/lost owners cannot force release; Q11 |
+| Receiver/refund callback | reenter after a safe transfer or ETH refund | ownership/payment effects occur before callbacks; guarded registration entries share transient state | unguarded surfaces remain callable and must preserve invariants |
 | Deferred sidecar/bridge | exploit optional composition or stale cross-chain state | zero core callbacks/pointers; separate contracts | separate threat models and audits if selected later |
 | Resolver delegate | hijack reads | delegate scoped to setter while setter is current owner; non-zero delegate must have code (EOA rejected); self-delegate rejected; data/logic split | A6 |
 
@@ -135,8 +138,9 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
    locks names ~2x longer, confirming the exponent is the anti-hoarding mechanism. Limitations:
    no third-party buyer market, term choice is utility-driven by assumption. Not falsified:
    holders do not dominate AND the market-thinness failure mode has no squatting to feed it.
-2. **Address splitting is not modeled (A5)** — `MAX_IDS`, primary limits, and transaction guards
-   constrain accounts or calls, not actors. Q2/Q10 must quantify what economic cost remains.
+2. **Address splitting and sponsored abandonment are not modeled (A5)** — `MAX_IDS`, primary
+   limits, and transaction guards constrain accounts or calls, not actors. Anyone can also renew a
+   name without owner action. Q2/Q10/Q11 must quantify what economic cost remains.
 3. **Commit-reveal efficacy (Q3) — modeled, not falsified.** `specs/research/q3-mev-sim.py`:
    digests bind the recipient, so a front-run reveal mints to the victim — theft is structurally
    impossible (redirect value 0 at every desirability tier). The only attack, commitment
@@ -153,15 +157,19 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Deferred composition** — sidecar and bridge tests remain useful evidence, but neither module
     is part of the current core claim or freeze criteria.
+11. **Core callback coverage** — state effects precede ERC-721 receiver and refund callbacks, but
+    malicious callback tests do not yet cover transfer/primary/accounting invariants or prove that
+    the transient registration guard cannot be bypassed through a refund.
 
 ## 8. Gates before freezing
 
-- **G1 (research)**: Q1–Q3 and Q8–Q10 documented with sensitivity ranges; design confirmed or adjusted.
+- **G1 (research)**: Q1–Q3 and Q8–Q11 documented with sensitivity ranges; design confirmed or adjusted.
 - **G2 (security)**: external audit of the core; admin-surface decision (timelock vs renounce).
 - **G3 (operations)**: migration rehearsal (Q4) and deployment runbook (roles, treasury).
 - **G4 (compat)**: resolver record-lifecycle decision (A6) and ENSIP-10 integration check.
 - **G5 (evidence)**: extend core invariants to re-registration/premium/multi-actor paths; adapter
-  equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`).
+  equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`). Add malicious
+  ERC-721 receiver and ETH-refund callback tests.
 
 ## 9. Non-goals for the alpha
 
