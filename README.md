@@ -1,12 +1,15 @@
 # Proquint Name System
 
-Human-readable, pronounceable 4-byte identifiers as ERC-721 NFTs with an on-chain registry.
+Human-readable, pronounceable 4-byte identifiers as ERC-721 NFTs: research into an alternative
+Ethereum namespace that can be consumed from L2s through external adapters or mirrors.
 
 **R&D / pre-audit, not ready for deployment.** The core premise is one ID-as-NFT with
 **paid renewal as attendance**: anyone may pay the real renewal price; multi-year registration
 is exponentially priced. Registry, Registrar and ERC-721 share one immutable core; an external
 resolver can change record behavior but cannot patch the core's ownership, pricing or expiry.
-See [`specs/attendance.md`](specs/attendance.md) for checked 1-/2-year boundary math and
+Current work is limited to core design, pricing, invariant coverage, and semantics-preserving
+optimization. See [`specs/scope.md`](specs/scope.md) for the authoritative scope,
+[`specs/attendance.md`](specs/attendance.md) for checked 1-/2-year boundary math, and
 [`specs/research/core-footnotes.md`](specs/research/core-footnotes.md) for removed approaches.
 The format-only local ERC draft is [`docs/ERC.md`](docs/ERC.md); it follows the **original**
 proquint bit order, which currently differs from `LibProquint` (see
@@ -41,15 +44,22 @@ permissionless entry points.
 - `utils/TokenURI.sol` + `utils/Blockies.sol` — fully on-chain SVG artwork + JSON metadata
 - `solady/utils/LibZip.sol` — compressed resolver payload support (read-side decompression)
 
-**Optional reputation/stake sidecar** (`src/stake/`, separate deployment, no core hooks):
+**Deferred composition research — not current scope or a deployment requirement:**
+- `src/stake/ReputationStake.sol` is a retained plain-ETH credit/keeper experiment. Stake-backed
+  “permanent purchase,” yield, reputation, and auto-pay remain out of scope; public pricing quotes
+  and permissionless renewal allow later sidecars without core hooks.
+- `src/bridge/**` is a retained one-way L1→L2 ownership-mirror experiment. Bridge choice, authority,
+  finality, and recovery stay external and may be composed later.
+
+Historical implementation detail:
 - `ReputationStake.sol` — holds plain-ETH credit per ID (depositor-bound `creditOwner`), exposes
   `deposit`/`withdraw`, `registerWithStake` (pays the permissionless `registerReserve` for the
   depositor, after they opt in with `setAcceptsReserves(true)`) and `renewWithStake` (permissionless
   auto-pay: anyone can trigger it; credit is drawn only while the core owner still matches).
   `weightOf(id)` is the reputation weight. See `specs/stake.md`; the stETH/yield variant is
-  archived/deferred (see `specs/design-review.md` Q2 and `specs/design.md` §6).
+  archived/deferred (see `specs/design.md` §6).
 
-**Bridge** (`src/bridge/`, L1 authoritative, L2 resolution mirror — see `src/bridge/README.md`):
+**Bridge research artifact** (`src/bridge/`, see `src/bridge/README.md`):
 - `l1/BridgeManager.sol` — standalone routing table (`chainId → adapter/target/extra`), auth via `registry.ownerOfId(id)`
 - `l1/OPStackAdapter.sol`, `l1/GenericMessengerAdapter.sol` — pluggable transports implementing `IBridgeAdapter`
 - `l2/L2Bridge.sol` + `l2/L2Registry.sol` — authenticate the L1 sender and apply `setOwner` to the L2 mirror
@@ -98,7 +108,11 @@ each year; long-term prepayment is intentionally not discounted.
 - **Symmetric (palindrome) IDs** (e.g. `babab-babab`): **5× multiplier**
 - **Premium period**: linearly decaying surcharge from **65 ETH** to **0** over 65 days
 
-## Anti-Sybil & Transfer Mechanics
+## Cost, Abuse, and Transfer Mechanics
+
+These mechanisms add economic friction and bound specific griefing surfaces. They are **not proof
+of personhood or complete Sybil resistance**: an actor can use multiple addresses and transactions.
+See [`specs/scope.md`](specs/scope.md) for claims and pricing research requirements.
 
 - **Commit-reveal**: 25-second minimum delay prevents front-running. Commitments expire after 25 minutes.
 - **Non-refundable commit fee**: 1 szabo per `commit`, swept by `withdraw()`.
@@ -157,7 +171,7 @@ The resolver accepts **any bytes32 namehash** — it's not specific to Proquint.
 
 ```shell
 forge build
-forge test -v                 # 274 tests: 265 unit + 9 fork
+forge test -v                 # 291 tests: 281 unit + 10 fork
 forge test --gas-report
 ```
 

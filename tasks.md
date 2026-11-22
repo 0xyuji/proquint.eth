@@ -3,25 +3,27 @@
 Living task list. Detailed rationale lives in `specs/` (index in `specs/README.md`, design map in
 `specs/design.md`); audit artifacts in `x-ray/`.
 
-**Status snapshot:** v0.1 alpha. One immutable deployment (`Proquint is Registry, Registrar,
-ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus optional
-external deployments: `src/stake/ReputationStake.sol` (plain-ETH credit per ID) and
-`src/NodeIndex.sol` (optional namehash-format adapter implementing `INodeSource`). The core is
+**Status snapshot:** core research alpha. One immutable deployment (`Proquint is Registry,
+Registrar, ERC721` over shared `Config`) with **zero external calls and zero add-on coupling**, plus
+the optional `NodeIndex` namehash-format adapter. The stake sidecar and bridge are retained
+composition experiments, not active scope or deployment requirements. The core is
 bytes4-only (no node state). 291 tests green (281 unit incl. a core state-machine invariant suite,
 6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
 before freezing. Full design map: `specs/design.md`.
 
-## Current focus — core only
+## Current focus — core design, pricing, and economic abuse
 
 Research alpha, not a migration or product rollout. The thing under study is one `bytes4` ID as
 one ERC-721 token: commit/reveal registration, expiry/renewal/reclaim, primary and reserve ownership,
 transfer rules, and the minimal resolver pointer. Preserve one registration-side call per
-transaction. Next work should be a specific core invariant, failure case, simplification, or gas
-measurement against that behavior. Do not expand the stake sidecar, bridge, dapp, governance,
-migration operations, or speculative simulations as part of this core pass. Existing optional
-modules and historical notes remain in the tree but are **not** current work items.
+transaction. Next work must be a core invariant, pricing/economic-abuse experiment, failure case,
+simplification, or controlled gas measurement. Per-address limits and transaction friction are not
+proof of unique humans; research must model address splitting and multi-transaction actors. Do not
+expand the stake/permanent-buy sidecar, bridge, dapp, governance, migration operations, or
+speculative add-ons in this pass. Existing optional modules remain in the tree as evidence only.
+The authoritative boundary and research order are in [`specs/scope.md`](specs/scope.md).
 
 **Attendance is paid renewal by anyone**, not annual owner authentication. The base price makes
 it costly to sustain names; multi-year registration is exponentially priced. The exact 1-/2-year
@@ -67,7 +69,7 @@ they cannot hide the public ID or current ERC-721 owner.
 - [x] Receiver-side transfer fee (7d, then 1d/ID, cap 255d < grace); `MAX_IDS = 255`;
       self-transfer short-circuit.
 
-### Bridge / Resolver
+### Deferred bridge artifact / active resolver compatibility
 - [x] One-way L1→L2 mirror; adapter gated to the manager; OP Stack framing; `L2Registry.setOwner`
       rejects both reserved tombstones (`0` and `0xffffffff`). OP adapter rejects nonzero `msg.value`
       (`NonZeroValue`) because the L2 entry point is non-payable; generic messenger still forwards a
@@ -97,7 +99,7 @@ they cannot hide the public ID or current ERC-721 owner.
       views, unindexed reads zero, empty/nonempty batch + approvals); `CoreInvariant` node check via the adapter
       (`invariant_nodeIndexConsistent`).
 
-### Stake sidecar (details in `specs/stake.md`)
+### Deferred stake composition artifact (details in `specs/stake.md`)
 - [x] Extracted the stake layer out of the core: deleted `StakeVault`/`IStakeVault`, `Config.stakeVault`,
       `setStakeVault`, the five claim/draw hook sites, `pendingPayee` entitlement, and the four
       stETH test suites. Core now has no pointer, no hook, no disabled-feature gas.
@@ -118,13 +120,17 @@ they cannot hide the public ID or current ERC-721 owner.
 ## To do
 
 ### Research (gates before freeze — `specs/design-review.md`)
+- [ ] **Pricing sensitivity refresh** — test base annual cost, exponential prepayment, twin
+      multiplier, premium curve, commit fee, and transfer fee independently across ETH-price and
+      demand ranges. Include address splitting; do not report a “Sybil-proof” aggregate score.
+- [ ] **Concentration/adversary model** — quantify how many names one actor can sustain across
+      addresses and transactions. Distinguish bounded griefing from identity uniqueness.
 - [x] **Q1 pricing/demand simulation** — `specs/research/q1-pricing-sim.py`: exponential rent
       shortens prepaid locks (2.7yr vs 5.1yr flat) and doubles renewals; squatting ≈ 0%, gini 0.30.
       Not falsified. Transfer fee shown non-binding at realistic balances (sim finding).
-- [x] **Q2 yield-variant justification** — `specs/research/q2-yield-mc.py`: gross yield clears
+- [x] **Archived yield-variant study** — `specs/research/q2-yield-mc.py`: gross yield clears
       swap overhead only at >=0.1 ETH balances; the exploit/depeg tail (12yr p5 = 0) exceeds the
-      whole benefit. Deferred stands; revisit at >=0.1 ETH typical balances (Q9).
-      Decides whether the archived yield design is revived (also covers the sidecar yield item).
+      whole benefit. The result remains historical; yield is outside current scope.
 - [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
       commitments make reveal front-running valueless; consumption griefing is 1000x
       cost-asymmetric against the attacker and never loses the name. Not falsified. — is the 25s–25min window sufficient?
@@ -138,17 +144,16 @@ they cannot hide the public ID or current ERC-721 owner.
       rehearsal or a separately approved migration design; do not call this a record copy.
 - [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
 - [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
-- [x] **Q7 bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
+- [x] **Archived bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
       re-register → bridge → real relayed frame updates the L2 mirror).
-- [ ] **Q8 staked end-to-end + sidecar cost** — commit → `registerWithStake` → keeper renewal → sale;
-      snapshot `deposit`/`registerWithStake`/`renewWithStake`/`withdraw`.
-- [ ] **Q9 credit top-up behaviour** — indexer sampling of `Deposited`/`StakedRenew` in a pilot.
-- [ ] **Q10 entitlement + dapp reads** — post-sale user research and the `weightOf`/credit query design.
+- [ ] **Stake adoption work** — deferred until core pricing is stable and a separate composition
+      scope is approved.
 - [ ] **G1 (research)** — Q1/Q2/Q3 experiments documented; design confirmed or adjusted.
-- [ ] **G2 (security)** — external audit of core + sidecar + bridge; admin-surface decision.
+- [ ] **G2 (security)** — external audit of the core; admin-surface decision. Sidecars and bridges
+      require separate reviews if selected later.
 - [ ] **G3 (operations)** — migration rehearsal (Q4) and deployment runbook.
 - [ ] **G4 (compat)** — resolver record policy (decided: persist) and ENSIP-10 check.
-- [ ] **G6 (sidecar)** — Q8 end-to-end + gas A/B; adoption data (Q9).
+- [ ] **G6 (sidecar)** — deferred; not a core freeze gate.
 - [x] **G5 core invariants** — multi-actor transfers/primaries (3 actors) and re-registration
       after burn; premium reclaim uses separate `premiumCommit` and `premiumReveal` actions,
       with a deterministic success test (random-walk success is not guaranteed).
@@ -182,23 +187,25 @@ they cannot hide the public ID or current ERC-721 owner.
       register → keeper renew → sale stops autopay → seller recovers credit).
 - [x] **Credit-owner funding test** — `test_secondFunder_cannotDepositOrWithdraw` (only the first
       depositor may top up or withdraw).
-- [ ] **Dapp reads / yield variant** — tracked as Q10 / Q2 above; no separate sidecar item.
+- [ ] **Dapp reads / yield variant** — deferred; not a current work item.
 
 ---
 
 ## Open decisions
-- **Scope** — settled: core = minimal (A), stake = external plain-ETH sidecar (B/P4, zero core
-  hooks); yield variant deferred. See [`specs/design.md`](specs/design.md) §4–§5.
+- **Scope** — settled for this pass: immutable naming/lifecycle/pricing core plus minimum resolver
+  compatibility. Stake, permanent-buy, auto-pay, yield, and bridges are deferred composable
+  layers. See [`specs/scope.md`](specs/scope.md).
 - **Registrar extraction** — v0.1 alpha stays monolithic (Option 1; changing the pricing in a
   deployed immutable core requires a new deployment, with no state-copy API). Option 2 (delegatecall facet) only if pricing iterates within a
   release cycle. Measured coupling: Registrar → 7 `Config` storage fields, ~78 refs; options priced
   in [`specs/design-review.md`](specs/design-review.md) §5.
-- **Stake entitlement** — depositor-bound is implemented; name-bound (credit rides the token) would
-  need core hooks and is rejected unless user research says otherwise.
+- **Stake entitlement** — not a current core decision. The existing depositor-bound experiment is
+  retained; any future entitlement model must remain external.
 - **ENS surface** — settled: bytes4-only core; node reads via the optional `NodeIndex` adapter, node
   writes are id-based. The migration note is done (`specs/registry.md`); any residual question is
   only whether an integration can *exclusively* call node setters (none known).
-- **Bridge trust anchor / renewal floor / resolver liveness** — resolved (see Done).
+- **Cross-chain authority** — open for later research: Ethereum-authoritative mirror, independent
+  per-chain namespaces, or application-selected canonical deployment. No choice changes core rules.
 
 ---
 

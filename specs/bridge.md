@@ -1,5 +1,11 @@
 # Spec — Bridge (`src/bridge/`)
 
+**Scope status: deferred composition experiment.** The contracts below prove one L1-authoritative,
+one-way mirror shape. They do not select the namespace's Ethereum/L2 authority model and are not a
+core deployment requirement or freeze gate. Future bridge work must first choose between an
+Ethereum-authoritative mirror, independent per-chain namespaces, and an application-selected
+canonical deployment. See [`scope.md`](scope.md).
+
 One-way **L1 → L2** ownership mirror. L1 is the source of truth; the L2 entry is a resolution
 mirror only. Bridging never transfers, locks, or mutates the L1 record. There is no L2 → L1 path.
 

@@ -1,7 +1,8 @@
 # Gas — applied optimizations, measurements, and options
 
 **Status: current.** Merged from the former `gas-golfing.md` + `gas-architecture.md`.
-Design-level decisions live in [`design.md`](design.md); stake economics in [`stake.md`](stake.md).
+Design-level decisions live in [`design.md`](design.md); active boundaries in
+[`scope.md`](scope.md). Stake and bridge measurements are historical composition evidence.
 
 ## 1. Measurement method (use this, not aggregate medians)
 
@@ -32,8 +33,9 @@ git stash pop -q
 | **Burn slot packing**: `rejectReserve`/`cleanReserve` wrote `expiry = 0` and `owner = 0` as two SSTOREs to the same packed `Token` slot; now one `sstore(t.slot, 0)` | **−256 per burn** (the second store was zero→zero, cheap — the refund already lands on the first zeroing store; isolated A/B, don't trust cross-run diffs) |
 | **Write slot packing**: `register*` (3 paths) and `transferFrom` write `owner \| expiry<<160` once instead of writing both fields | operation-level A/B: fresh register **90,323 → 89,866 (−457)**; transfer max **65,860 → 65,440 (−420)**. The transfer whole-test delta (−877) also includes its register setup |
 
-Sidecar gas snapshot: `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
-(13 tests). Use `--check`/`--diff` for regressions.
+Historical sidecar gas snapshot:
+`forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
+(13 tests). It is not a core optimization target.
 
 Test coverage: `forge test` = 291 tests (281 unit incl. 6 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 10 fork tests skip without RPC).
@@ -78,8 +80,9 @@ Sidecar operation costs are out of core scope (see [`stake.md`](stake.md)).
   `LibPRNG` in Blockies (changes artwork); packed bridge payload (~250 gas, wire churn).
 
 **Rejected — protocol constraint**
-- Batched `register` reveals would save intrinsic gas, but violate the one-registration-call-per-
-  transaction rule used for Sybil resistance. `noBatching` remains on `commit` and `register*`.
+- Batched `register` reveals would save intrinsic gas, but violate the chosen one-registration-call-
+  per-transaction friction rule. This is not actor-level Sybil resistance: many addresses and
+  transactions remain possible. `noBatching` stays on `commit` and `register*`.
 - Blockies pre-sized buffer / allocation-free `_seedrand` (~1–4k per `tokenURI`, view-only;
   requires an SVG snapshot test to prove byte-identical output).
 - `L2Registry.setOwner` repeat-write skip applied; `ownerOfNode` namehash re-derivation kept

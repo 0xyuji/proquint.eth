@@ -16,6 +16,7 @@ responsibility, public API, invariants, errors/events, and integration points.
 | [`bridge.md`](bridge.md) | L1→L2 mirror | `src/bridge/**` |
 | [`stake.md`](stake.md) | External stake/reputation sidecar | `src/stake/**` |
 | [`gas.md`](gas.md) | Gas: applied work, measurements, core-vs-add-on map, options | `src/**` |
+| [`scope.md`](scope.md) | Current core scope, non-claims, deferred composition, research order | — |
 | [`design.md`](design.md) | Whole-design map, bytes4 core boundary, scope tiers/placement, decision log | — |
 | [`design-review.md`](design-review.md) | Evidence, research questions, threat model, Registrar extraction cost, gates | — |
 | [`attendance.md`](attendance.md) | Paid-renewal premise, year-boundary math, immutable-core risk | — |
@@ -30,8 +31,8 @@ between core components and **no core virtuals/overrides** — each function is 
 (only the external `NodeIndex` adapter overrides `INodeSource`).
 The core is **bytes4/tokenId-keyed and stores no namehash data**; `getNode(bytes4)` is pure, and
 ENS node lookups live in the optional `NodeIndex` adapter (`src/NodeIndex.sol`).
-The core has zero add-on coupling: the stake/reputation layer is an external sidecar
-(`src/stake/ReputationStake.sol`) that calls the already-permissionless `registerReserve`/`renew`.
+The core has zero add-on coupling. Stake/permanent-buy and bridge work are retained composability
+experiments, not current scope or deployment requirements. See [`scope.md`](scope.md).
 
 Full design map and decision log: [`design.md`](design.md).
 
@@ -49,8 +50,9 @@ Full design map and decision log: [`design.md`](design.md).
                                               └───────────┘
 
   UniversalResolver (separate)  ← reads node owner via NodeIndex → core (getNode stays pure)
-  BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
-  ReputationStake (external sidecar, src/stake) → calls registerReserve / renew
+  deferred experiments:
+    BridgeManager + adapters (L1) → L2Bridge + L2Registry (L2 mirror)
+    ReputationStake (external sidecar, src/stake) → calls registerReserve / renew
 ```
 
 ### Global invariants

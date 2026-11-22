@@ -1,9 +1,9 @@
-# Design — the whole system and the simplification decisions
+# Design — immutable core and composition boundaries
 
-One-page map of the design: what the system is, what is core, what is layered on top, and every
-significant simplification decision (adopted / rejected / open). Details live in the per-module
-specs; gas specifics in [`gas.md`](gas.md); research gates and threat model in
-[`design-review.md`](design-review.md).
+The active design is the immutable naming, lifecycle, and pricing core. Compatibility adapters are
+optional. Stake/permanent-buy and bridge systems are deferred composition experiments. The
+authoritative scope and non-claims are in [`scope.md`](scope.md); gas specifics in
+[`gas.md`](gas.md); research gates and threat model in [`design-review.md`](design-review.md).
 
 ## 1. System shape
 
@@ -12,17 +12,18 @@ Proquint (immutable core, one deployment, zero external calls, no add-on pointer
   = ERC721 (ownership, transfer fee, primary lock)
   + Registry (primary/reserve, resolver pointer, bytes4 views, lifecycle; getNode pure)
   + Registrar (pricing, commit-reveal, premium, renew, burns — the policy layer)
-optional (separate deployments, discovered off-chain):
+optional compatibility (separate deployments, discovered off-chain):
   NodeIndex (namehash4(id) → id cache; implements INodeSource; node reads in ENS wire format)
   UniversalResolver (records + delegation + ENSIP-10/23; constructed with NodeIndex as nodeSource)
+deferred composition experiments (not current scope):
   src/bridge/** (one-way L1 → L2 ownership mirror)
   src/stake/ReputationStake (plain-ETH credit per ID; calls registerReserve/renew)
 ```
 
 Core principles: one immutable deployment over shared `Config` storage; every check exists exactly
-once, inline; **the core makes no external calls and holds no add-on pointer**; stake/reputation is a
-sidecar that consumes public quotes and permissionless entry points. The dapp is thin and addresses
-are operator-configured.
+once, inline; **the core makes no external calls and holds no add-on pointer**. Public quotes,
+permissionless renewal, events, and views are the composition boundary. Economic friction raises
+bulk-acquisition cost but does not establish unique humans or prevent address splitting.
 
 ## 2. Core model (bytes4-only, two slots per name)
 
@@ -57,9 +58,9 @@ are operator-configured.
 | --- | --- |
 | Registrar (policy) | owns pricing/commit-reveal/premium/burns; public `priceWei`/`renewPriceWei` quotes; never calls out |
 | NodeIndex (adapter) | caches `namehash4(id) → id`; permissionless `index`/`indexBatch`; reads owner/resolver live from core; writes never touch core |
-| ReputationStake (sidecar) | owns its credit state; calls `registerReserve`/`renew` with ETH; never writes core state, never receives a core call |
+| ReputationStake (deferred experiment) | owns its credit state; calls public core methods; never writes core state or receives a core call |
 | Resolver (separate) | records + delegation; reads `ownerOfNode` from the adapter (id views on the core); data and logic separated |
-| Bridge (separate) | mirrors `ownerOfId` only; no stake state; adapters gated to the manager, push-only (`setOwner`, reserved-id guard) |
+| Bridge (deferred experiment) | may mirror `ownerOfId`; authority/finality policy remains external |
 | Dapp | reads events + views; operator-configured addresses |
 
 ### NodeIndex — namehash-format adapter (implemented, `src/NodeIndex.sol`)
@@ -90,7 +91,7 @@ contract NodeIndex is INodeSource {
   `setDefaultResolver`.
 - Node **writes** stay id-based in the core; `setResolverForNode` is dropped (documented ABI break).
 
-### ReputationStake — reputation + auto-pay sidecar (implemented)
+### ReputationStake — retained composition experiment, not current scope
 
 `src/stake/ReputationStake.sol` holds plain ETH credit per ID (`creditOf`, `creditOwner`,
 `deposit`/`withdraw`, `registerWithStake`, permissionless `renewWithStake`, `weightOf`). Spec:
@@ -105,7 +106,7 @@ contract NodeIndex is INodeSource {
   credit-owner-only.
 - Name-bound entitlement ("credit rides the token") would need core hooks — rejected. A yield-bearing
   variant could be layered inside the sidecar later but needs an ETH exit before it can pay `renew`;
-  archived, gated on Q2.
+  archived and deferred by scope.
 - Gas (estimates, not measured): deposit ≈ 1 SSTORE + event (~25–45k), auto-pay ≈ `renew` + one
   SSTORE (~30–35k).
 
@@ -117,19 +118,18 @@ keep them merged and improve the boundary: id-only ABI, frozen storage layout (n
 sidecars), pure public quotes, no optional-feature pointers, events as the integration surface, and
 one immutable-core story (any rules change requires a new deployment; no state-copy API exists).
 
-## 4. Scope tiers (A/B/C)
+## 4. Scope tiers
 
-| | **A — Minimal core** (shipped) | **B — Core + external stake sidecar** (shipped as `ReputationStake`) | **C — Heavy add-ons** (out) |
+| | **A — Active core research** | **B — Compatibility adapters** | **C — Deferred composition** |
 | --- | --- | --- | --- |
-| Contents | names/ownership, lifecycle, pricing, commit-reveal, renew, burns, resolver pointers, bridge | A + optional external contract holding plain-ETH credit per ID; staked registration + permissionless auto-pay + weight/reputation | B + premium sharing, yield (stETH/rETH/Aave), L2 stake mirror, financialized positions |
-| Enforced coupling | none | **none** — sidecar calls the already-permissionless `registerReserve` / `renew`; core stores no pointer, executes no hook | more core knowledge of yield/backends |
-| Disabled-feature cost | 0 | 0 in the core (not deployed together) | grows with each backend |
-| Attack surface | core + bridge | core + bridge + sidecar state (depositor-bound credit); no external asset, no oracle | + oracle/backend/strategy surface |
-| Gas evidence | fresh `register` max 89,866 (2-slot floor ≈ 44.2k); controlled A/B in `specs/gas.md` | deposit ~25–45k est., auto-pay ~30–35k est.; no A/B measurement recorded | untested |
-| Ops | deploy core (+bridge) | + deploy the sidecar (no wiring, no whitelist); dapp reads its events/views | + backend whitelists, keepers, monitoring |
+| Contents | ID format, ownership, lifecycle, pricing, registration, renewal, burns, resolver pointer | `NodeIndex`, resolver/wallet format support | stake/permanent-buy, auto-pay, identity, privacy, governance, migration, bridge/L2 policy |
+| Enforced coupling | none | reads core views; no lifecycle/economic authority | must remain external unless scope is explicitly reopened |
+| Core disabled-feature cost | 0 | 0 on registration hot paths | 0 |
+| Current research | correctness, pricing, abuse economics, optimization | encoding/node compatibility | none until separately approved |
+| Gas evidence | fresh `register` max 89,866 (2-slot floor ≈ 44.2k); controlled A/B in `specs/gas.md` | opt-in adapter costs | not a core metric |
 
-**Verdict:** A is the product; B is an optional, decoupled sidecar, not part of the core claim; C is
-out of scope for v1 (every C item is either unevidenced or complexity without a buyer). Tests:
+**Verdict:** A is the only active protocol design. B exists to integrate without expanding core
+state. C is retained only as research history or composability evidence. Tests:
 **291 total = 281 unit + 10 fork** (fork tests skip without `L1_RPC_URL`/`L2_RPC_URL`).
 
 ## 5. Placement options (what was considered)
@@ -139,17 +139,18 @@ out of scope for v1 (every C item is either unevidenced or complexity without a 
 | **P1 — attached stETH vault** (former design) | `claim` on 3 register reclaims + `rejectReserve` + `cleanReserve`; `payRenewal` in `renew` | stake rides transfers; `pendingPayee` pins a failed release | ~5 × 2.1k SLOADs on reclaim/burn, 2.1k on owner renew | correct but most coupled; deleted |
 | **P2 — one hook (renew only)** | `payRenewal` in `renew` only; depositor-sticky credit | depositor keeps credit regardless of sale | ~2.1k on owner renew only | superseded by P4: the hook is unnecessary |
 | **P3 — fully external, stETH → ETH** | none | wrapper must convert stETH to ETH before `renew{value}` | 0 | rejected: Lido withdrawal is queued; DEX swaps add slippage/oracle/venue risk |
-| **P4 — plain ETH credit, fully external** (**chosen**) | **none** — `renew` is permissionless, so the sidecar calls `proquint.renew{value: price}(input)` itself | prepaid ETH per ID, credit-owner-only; the sidecar checks the raw `ownerOf(tokenId) == creditOwner` before paying (grace-safe) | **0** | **best simple self-paying option**: no Lido, no shares/rounding, no core coupling, no yield |
+| **P4 — plain ETH credit, fully external** (implemented experiment) | **none** — `renew` is permissionless, so the sidecar calls `proquint.renew{value: price}(input)` itself | prepaid ETH per ID, credit-owner-only; the sidecar checks the raw `ownerOf(tokenId) == creditOwner` before paying (grace-safe) | **0** | retained evidence: no Lido, shares/rounding, core coupling, or yield |
 
 P1's recorded gas (`deposit` 172.7k dominated by Lido `submit`, `payRenewal` 71.5k, `claim` 72.6k;
-code now deleted, so unverifiable) is why P4 won: the external asset dependency bought no correctness,
-only yield whose coverage was unproven (Q2).
+code now deleted, so unverifiable) explains why P4 was implemented for comparison: the external
+asset dependency bought no correctness, only yield whose coverage was unproven. No stake option is
+selected in the current scope.
 
 ## 6. Deferred / rejected options
 
 - **Core-attached stake module** (`StakeVault`/`IStakeVault`, `Config.stakeVault`, `setStakeVault`,
   5 claim/draw sites, `pendingPayee`, stETH suites) — removed from the tree; the core is back to zero
-  add-on coupling. The yield variant is archived/deferred, gated on Q2.
+  add-on coupling. The yield variant is archived and deferred.
 - **Inbox / reserve-delivery machinery with force-accept windows** — hostile UX; superseded by the
   consent gate (`setAcceptsReserves`, default off).
 - **Name-bound stake entitlement** (credit rides transfers) — needs core hooks for a preference.
@@ -183,18 +184,21 @@ only yield whose coverage was unproven (Q2).
   cap is checked separately. Premium is half-open; permissionless paid renewal counts as
   attendance, and the receiver-side transfer fee reduces expiry. See `attendance.md`.
 - Consent gate (`setAcceptsReserves`) instead of inbox/force-accept machinery.
-- **Stake extracted to an external sidecar** (`src/stake/ReputationStake.sol`): plain-ETH credit per
-  ID, credit-owner-only funding, staked registration via `registerReserve` (recipient must have
+- **Stake extracted to an external sidecar** (`src/stake/ReputationStake.sol`) and then deferred
+  from active scope: plain-ETH credit per ID, credit-owner-only funding, staked registration via
+  `registerReserve` (recipient must have
   opted in), permissionless auto-pay via `renew` that stops once the raw owner is no longer
   `creditOwner` (keeper capped at 1 year). No core hook, no
   `Config.stakeVault`, no asset custody.
-- Bridge trust anchor: adapters gated to the manager; mirror is push-only.
+- Bridge experiment: adapters are gated to the manager and the mirror is push-only; no cross-chain
+  authority model is selected for the namespace.
 
 | Decision | Choice | Gate |
 | --- | --- | --- |
-| Core scope | A (minimal) | shipped |
-| Node/ENS surface | bytes4-only core + permissionless `NodeIndex` reads; id-based writes | shipped |
-| Stake inclusion | external P4 sidecar (plain ETH), research artifact | not part of core premise or deployment gate |
+| Core scope | A (minimal) | implemented research alpha |
+| Node/ENS surface | bytes4-only core + permissionless `NodeIndex` reads; id-based writes | implemented compatibility |
+| Stake/permanent buy | deferred external composition | not part of core premise or freeze gate |
+| Bridge/L2 topology | deferred external composition | select authority/finality model before further design |
 | Heavy add-ons | out | evidence + a user for each |
 | Admin model | timelock or renounce (`setDefaultResolver` / `withdraw`) | G2 (security) |
 | Migration | redeploy + voluntary, paid re-registration (no import API) | Q4 small rehearsal; large-scale gate open |
@@ -203,7 +207,8 @@ only yield whose coverage was unproven (Q2).
 
 - **Premium compensation to the lapsed owner** — deferred (needs a split policy and payout path;
   leftover sidecar credit remains withdrawable).
-- **`autoRenew` as a protocol feature** — not built; any keeper can call `renewWithStake` today.
+- **`autoRenew` or permanent purchase** — deferred; public quotes and renewal permit later external
+  automation without a core feature.
 - **Batched register reveals** — rejected to preserve the registration transaction constraint.
 - **Compatibility residual** — node writes are id-based. A new adapter path would be needed only
   if a supported integration could *exclusively* call node setters; none is known. (ENS migration
@@ -212,17 +217,16 @@ only yield whose coverage was unproven (Q2).
   registry off the core).
 - **Admin surface** — instant single-owner today; timelock or renounce (G2).
 
-- **Bridge lifecycle fork test** — lapse → re-register → relay is covered (Q7); burn-without-reclaim
-  remains unit-only.
+- **Bridge topology** — choose Ethereum-authoritative mirrors, independent per-chain namespaces, or
+  an application-selected canonical deployment before bridge work resumes.
 - **Registrar extraction (Option 2)** — only if pricing must iterate within a release cycle.
-- **Research data** — Q1 pricing/demand, Q2 yield-vs-plain-ETH, Q3 commit-reveal MEV, Q4 migration
-  rehearsal, Q5 resolver records across ownership, Q6 reserve griefing, Q8 staked end-to-end cost,
-  Q9 credit top-ups, Q10 entitlement/dapp reads. These are the gates before the research phase is
-  complete (G1–G6 in `design-review.md`).
+- **Research data** — pricing sensitivity and address-splitting economics (Q1/Q2/Q8/Q9/Q10),
+  commit-reveal MEV (Q3), migration rehearsal (Q4), resolver records (Q5), and reserve griefing
+  (Q6). These are the gates before the core research phase is complete.
 
 ## 8. Reading order
 
-`AGENTS.md` (invariants) → [`README.md`](README.md) (module index) → per-module specs →
-[`gas.md`](gas.md) (gas) → [`stake.md`](stake.md) (sidecar design) →
+`AGENTS.md` (invariants) → [`scope.md`](scope.md) (active boundary) →
+[`README.md`](README.md) (module index) → per-module specs → [`gas.md`](gas.md) (gas) →
 [`namehash.md`](namehash.md) (node format + adapter) → [`design-review.md`](design-review.md) (research scope, threat model, extraction cost, barriers to
 freeze) → `tasks.md` (state).

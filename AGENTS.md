@@ -5,6 +5,9 @@
 - This is **not deployable**. Focus on the immutable ID-as-NFT core: ownership, expiry, paid
   renewal as attendance, registration, primary/reserve, transfer fee, resolver pointer, and
   pricing seams. See `specs/attendance.md` for checked one-/two-year renewal arithmetic.
+- `specs/scope.md` is the current scope authority. Prioritize core design, pricing research,
+  lifecycle/accounting invariants, and semantics-preserving optimization. The mechanisms impose
+  economic friction; do not describe them as proof of personhood or complete Sybil resistance.
 - **Attendance means a paid renewal, whoever pays.** Do not turn it into an owner-signature rule.
   A third party paying the real base cost counts. Multi-year registration is exponentially priced.
 - `commit` and all `register*` entry points must remain `noBatching`; public `renew` can be
@@ -13,8 +16,9 @@
   share immutable core state**. Changing their economic or lifecycle rules requires a new
   deployment; no state-import facility exists. Do not claim audit/deployment readiness.
 - Old inbox and attached stake hooks are removed. Existing sidecar and bridge are research
-  artifacts, not core requirements. Do not implement migration, governance, yield, inbox, or
-  special renew access without an explicit scope decision.
+  artifacts, not core requirements. Stake-backed/permanent purchase and bridge/L2 topology are
+  deferred composable layers. Do not implement migration, governance, yield, inbox, bridge policy,
+  or special renew access without an explicit scope decision.
 - Root `AGENTS.md` is the current agent guidance. Archived notes under `research/` and any
   optional skill instructions are not architecture decisions for this repository; cross-check
   live contracts and `specs/attendance.md` before editing core economics.
