@@ -21,7 +21,7 @@ first-principles, asymmetry, boundary, numerical-gap, trust-gap, flow-gap.
 | # | Finding | Status |
 | --- | --- | --- |
 | 1 | Stale resolver delegate | **Fixed** — `delegateSetBy[node]` + `_activeDelegate(node)`; delegate served only while its setter owns the node |
-| 2 | Renewal pricing floor | **Resolved (by design)** — the floor is kept as an intentional yearly-renewal activity discount; documented in `specs/registrar.md` |
+| 2 | Renewal pricing floor | **Resolved (by design)** — the floor is kept as an intentional yearly-renewal activity discount; documented in `specs/core/registrar.md` |
 | 3 | Adapter permissionless | **Fixed** — immutable `manager` + `require(msg.sender == manager)` |
 | 4 | OP Stack payload framing | **Fixed** — `OPStackAdapter` wraps in `onL1Message(bytes)`'s selector |
 

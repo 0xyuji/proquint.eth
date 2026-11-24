@@ -9,7 +9,7 @@ is exponentially priced. Registry, Registrar and ERC-721 share one immutable cor
 resolver can change record behavior but cannot patch the core's ownership, pricing or expiry.
 Current work is limited to core design, pricing, invariant coverage, and semantics-preserving
 optimization. See [`specs/scope.md`](specs/scope.md) for the authoritative scope,
-[`specs/attendance.md`](specs/attendance.md) for checked 1-/2-year boundary math, and
+[`specs/economics/attendance.md`](specs/economics/attendance.md) for checked 1-/2-year boundary math, and
 [`specs/research/core-footnotes.md`](specs/research/core-footnotes.md) for removed approaches.
 The format-only local ERC draft is [`docs/ERC.md`](docs/ERC.md); it follows the **original**
 proquint bit order, which currently differs from `LibProquint` (see
@@ -56,8 +56,8 @@ Historical implementation detail:
   `deposit`/`withdraw`, `registerWithStake` (pays the permissionless `registerReserve` for the
   depositor, after they opt in with `setAcceptsReserves(true)`) and `renewWithStake` (permissionless
   auto-pay: anyone can trigger it; credit is drawn only while the core owner still matches).
-  `weightOf(id)` is the reputation weight. See `specs/stake.md`; the stETH/yield variant is
-  archived/deferred (see `specs/design.md` §6).
+  `weightOf(id)` is the reputation weight. See `specs/deferred/stake.md`; the stETH/yield variant is
+  archived/deferred (see `specs/scope.md`).
 
 **Bridge research artifact** (`src/bridge/`, see `src/bridge/README.md`):
 - `l1/BridgeManager.sol` — standalone routing table (`chainId → adapter/target/extra`), auth via `registry.ownerOfId(id)`
@@ -171,7 +171,7 @@ The resolver accepts **any bytes32 namehash** — it's not specific to Proquint.
 
 ```shell
 forge build
-forge test -v                 # 291 tests: 281 unit + 10 fork
+forge test -v                 # 295 tests: 285 unit + 10 fork
 forge test --gas-report
 ```
 

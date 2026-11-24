@@ -8,7 +8,7 @@ Registrar, ERC721` over shared `Config`) with **no privileged add-on hook**, plu
 optional `NodeIndex` namehash-format adapter. Standard ERC-721 receiver callbacks, ETH
 refunds/withdrawal, and metadata generation remain external-call surfaces. The stake sidecar and
 bridge are retained composition experiments, not active scope or deployment requirements. The core is
-bytes4-only (no node state). 291 tests green (281 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 295 tests green (285 unit incl. a core state-machine invariant suite,
 6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -29,7 +29,7 @@ The authoritative boundary and research order are in [`specs/scope.md`](specs/sc
 **Attendance is paid renewal by anyone**, not annual owner authentication. The base price makes
 it costly to sustain names; multi-year registration is exponentially priced. The exact 1-/2-year
 and remaining-time boundaries, including the 1-second price cliff at whole years, are checked in
-[`specs/attendance.md`](specs/attendance.md). External batch renewal needs only public
+[`specs/economics/attendance.md`](specs/economics/attendance.md). External batch renewal needs only public
 `renew`/`renewPriceWei`; no special stake/bridge access. The immutable core is research-stage and
 pre-audit; old inbox and attached stake designs are footnotes, not a roadmap.
 Format-only ERC research: [`docs/ERC.md`](docs/ERC.md) (local draft, no ERC number).
@@ -83,14 +83,14 @@ they cannot hide the public ID or current ERC-721 owner.
       `test_resolver_clearedOnBurn_andReregister`, `test_resolver_clearedOnReclaim`,
       `test_resolver_reclaimFollowsCurrentDefault`.
 
-### Gas (details in `specs/gas.md`)
+### Gas (details in `specs/gas/README.md`)
 - [x] Packed `Token`/`Account` slots; lazy default resolver; **2 cold slots per name** (node mapping
       removed). Tier-1/2 micros.
       **Hot paths fully inline** (register/burn/renew/transfer/views/resolver): register −2,356,
       transferFrom −2,272, renew −2,394, burns −2,293 vs shared tails. Per-call `register` now
       **89,866** (was 113,156); storage floor ≈ 44.2k (was 66.3k).
 
-### Node adapter (details in `specs/design.md` §3)
+### Node adapter (details in `specs/compat/namehash.md`)
 - [x] `src/NodeIndex.sol`: permissionless `index`/`indexBatch` cache `namehash4(id) → id`;
       `ownerOfNode`/`resolverOfNode`/`isApprovedForAll` for `UniversalResolver`; `getNode` pure.
       One-time ~22k index write, opt-in; core pays nothing.
@@ -100,7 +100,7 @@ they cannot hide the public ID or current ERC-721 owner.
       views, unindexed reads zero, empty/nonempty batch + approvals); `CoreInvariant` node check via the adapter
       (`invariant_nodeIndexConsistent`).
 
-### Deferred stake composition artifact (details in `specs/stake.md`)
+### Deferred stake composition artifact (details in `specs/deferred/stake.md`)
 - [x] Extracted the stake layer out of the core: deleted `StakeVault`/`IStakeVault`, `Config.stakeVault`,
       `setStakeVault`, the five claim/draw hook sites, `pendingPayee` entitlement, and the four
       stETH test suites. Core now has no pointer, no hook, no disabled-feature gas.
@@ -165,15 +165,15 @@ they cannot hide the public ID or current ERC-721 owner.
       modifying the immutable core. Timelock/renounce before freeze and external audit remain G2.
 
 ### Core / adapter (follow-ups)
-- [x] **ENS node-write migration note** — documented in `specs/registry.md`: writes are id-based;
+- [x] **ENS node-write migration note** — documented in `specs/core/registry.md`: writes are id-based;
       reads preserved via `NodeIndex`; indexing is permissionless.
 - [x] **Indexer decision** — documented: operator `indexBatch` or user indexing; either is safe.
 - [x] **L2 node reads** — decision: `L2Registry` keeps its bridge-local node cache.
 
 ### Core
 - [x] **Resolver `records`** — decision: persist across re-registration (owner-scoped writes; no
-      clearing write on the core path). Documented in `specs/resolver.md`.
-- [x] **Payout policy** — documented in `specs/registrar.md`: fees accrue, `withdraw()` sends the
+      clearing write on the core path). Documented in `specs/compat/resolver.md`.
+- [x] **Payout policy** — documented in `specs/core/registrar.md`: fees accrue, `withdraw()` sends the
       full balance and emits `FeesWithdrawn(owner, amount)`; excess refunds are immediate and a
       rejecting recipient reverts.
 - [x] **Fuzzing** — `CoreInvariant` (state machine), `EdgeFuzz` (pricing/marginal identity, commit
@@ -182,14 +182,13 @@ they cannot hide the public ID or current ERC-721 owner.
 - [x] **Registration batching rejected** — restored `noBatching` to `commit` and every
       `register*` path; even pre-committed reveals require separate transactions. Tests assert
       a second reveal in one transaction reverts atomically.
-- [ ] **External-callback adversarial coverage** — exercise an ERC-721 receiver and an ETH-refund
-      recipient that reenter public core methods; assert accounting, primary, expiry, and transient
-      guard invariants. Existing ordering is effects-before-callback but malicious callback coverage
-      is incomplete.
+- [x] **External-callback regression coverage** — receiver reads final accounting/expiry and sets
+      primary; refund recipient's guarded commit reentry fails without storing its commitment.
+      Broader callback interleaving fuzzing remains a pre-freeze research item.
 - [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
-      no clearing write/hook added. Documented in `specs/resolver.md`.
+      no clearing write/hook added. Documented in `specs/compat/resolver.md`.
 
-### Sidecar (optional follow-ups, `specs/stake.md` §8)
+### Sidecar (optional follow-ups, `specs/deferred/stake.md` §8)
 - [x] **End-to-end sidecar test** — `test_fullLifecycle_registerRenewSell` (commit → staked
       register → keeper renew → sale stops autopay → seller recovers credit).
 - [x] **Credit-owner funding test** — `test_secondFunder_cannotDepositOrWithdraw` (only the first
@@ -209,7 +208,7 @@ they cannot hide the public ID or current ERC-721 owner.
 - **Stake entitlement** — not a current core decision. The existing depositor-bound experiment is
   retained; any future entitlement model must remain external.
 - **ENS surface** — settled: bytes4-only core; node reads via the optional `NodeIndex` adapter, node
-  writes are id-based. The migration note is done (`specs/registry.md`); any residual question is
+  writes are id-based. The migration note is done (`specs/core/registry.md`); any residual question is
   only whether an integration can *exclusively* call node setters (none known).
 - **Cross-chain authority** — open for later research: Ethereum-authoritative mirror, independent
   per-chain namespaces, or application-selected canonical deployment. No choice changes core rules.
@@ -219,6 +218,6 @@ they cannot hide the public ID or current ERC-721 owner.
 ## Verification
 ```shell
 forge build
-forge test          # 291 tests (281 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
-forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas.md §1)
+forge test          # 295 tests (285 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas/README.md §1)
 ```

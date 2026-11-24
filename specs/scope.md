@@ -27,7 +27,7 @@ Only the immutable naming core and the minimum compatibility boundary are active
 8. an optional resolver pointer and `NodeIndex` format adapter.
 
 The core remains one non-upgradeable deployment with no privileged add-on hook. It does make
-bounded external interactions: ERC-721 receiver callbacks, excess-payment refunds, owner
+explicit external interactions: ERC-721 receiver callbacks, excess-payment refunds, owner
 withdrawal, and the replaceable metadata generator used by `tokenURI`. The resolver and metadata
 pointers do not receive authority over ownership, lifecycle, or pricing. Any change to lifecycle or
 economics requires a new deployment; no state-import path exists.
@@ -42,7 +42,7 @@ The core raises the cost of bulk acquisition; it does not prove that one address
 | `noBatching` on `commit` and `register*` | permits at most one successful guarded call per transaction per core deployment | stop bots, bundles, many transactions, or calls to other deployments |
 | non-refundable commit fee | prices commitment spam | establish unique identity |
 | annual base cost + exponential prepaid terms | makes long passive lock-up progressively expensive | prevent yearly renewal of many names |
-| permissionless paid renewal | lets any payer preserve a name without privileged access | prove owner activity or intent; a sponsor can renew an abandoned name |
+| permissionless paid renewal | proves someone returned and paid the quote; preserves the name without privileged access | prove owner activity, identity, or intent; a sponsor can renew an abandoned name |
 | premium re-registration | prices early competition for lapsed names | guarantee fair allocation |
 | 5× twin price | prices the small symmetric-label set | measure general name desirability |
 | receiver-side expiry fee and `MAX_IDS` | adds friction to concentration in one account | stop splitting inventory across addresses |
@@ -62,7 +62,7 @@ keeper automation, reputation weight, yield, and buy-out designs can be separate
 public quotes and permissionless `renew`; they must not add hooks, custody, or privileged renewal
 access to the core.
 
-`src/stake/ReputationStake.sol`, `specs/stake.md`, and its tests are retained as a composability
+`src/stake/ReputationStake.sol`, `specs/deferred/stake.md`, and its tests are retained as a composability
 experiment, not as the selected product or a deployment requirement.
 
 ### Ethereum and L2 topology
@@ -83,11 +83,10 @@ different owners on different deployments. Clients must select a chain/deploymen
 bridge or resolver cannot infer one canonical owner from the node alone. Forks that retain the same
 chain ID and deployment address also retain the same commitment domain.
 
-Fresh slots store expiry `0`, and availability uses `now >= expiry + PREMIUM_END`. Deployment
-therefore assumes a normal Unix-like chain timestamp already greater than `PREMIUM_END`; a devnet
-or custom EVM starting near timestamp zero cannot register fresh names until that threshold.
+Local tests set a deterministic modern timestamp before registration; do not infer a live-chain
+edge from a fresh EVM's default near-zero timestamp.
 
-`src/bridge/**`, `specs/bridge.md`, and fork tests are retained as a one-way mirror experiment.
+`src/bridge/**`, `specs/deferred/bridge.md`, and fork tests are retained as a one-way mirror experiment.
 They are an optional later feature, not part of the current core, namespace finality, or safety
 claim.
 
@@ -103,7 +102,7 @@ claim.
 ### P0 — pricing and economic abuse
 
 - test annual attendance cost against hoarding at realistic ETH prices and user demand;
-- model third-party sponsorship of abandoned names; paid renewal is not owner attendance;
+- model third-party sponsorship of abandoned names; paid activity need not be owner activity;
 - compare the exponential prepaid curve with flat and capped alternatives;
 - test the 5× twin multiplier, premium start/decay, commit fee, and transfer fee independently;
 - model address splitting explicitly: per-address caps are not global concentration limits;

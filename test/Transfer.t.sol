@@ -2,9 +2,30 @@
 pragma solidity ^0.8.30;
 
 import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {IERC721Receiver} from "src/ERC721.sol";
+import {Proquint} from "src/Proquint.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+
+contract PrimaryOnReceive is IERC721Receiver {
+    Proquint immutable core;
+    bytes4 immutable id;
+    bool public sawConsistentState;
+
+    constructor(Proquint core_, bytes4 id_) {
+        core = core_;
+        id = id_;
+    }
+
+    function onERC721Received(address, address, uint256 tokenId, bytes calldata) external returns (bytes4) {
+        require(msg.sender == address(core));
+        sawConsistentState = core.ownerOf(tokenId) == address(this) && core.balanceOf(address(this)) == 1
+            && core.getApproved(tokenId) == address(0);
+        core.setPrimary(id);
+        return IERC721Receiver.onERC721Received.selector;
+    }
+}
 
 contract TransferTest is ProquintBaseTest {
     // ── Primary (reverse registrar) ─────────────────────────────────
@@ -219,6 +240,28 @@ contract TransferTest is ProquintBaseTest {
         vm.prank(alice);
         registry.safeTransferFrom(alice, address(acceptor), tokenId);
         assertEq(registry.ownerOf(tokenId), address(acceptor));
+    }
+
+    function test_safeTransferFrom_callbackSeesFinalStateAndCanSetPrimary() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        uint64 previousExpiry = registry.expiry(TEST_ID);
+        PrimaryOnReceive receiver = new PrimaryOnReceive(registry, TEST_ID);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.approve(bob, tokenId);
+
+        vm.prank(alice);
+        registry.safeTransferFrom(alice, address(receiver), tokenId);
+
+        assertTrue(receiver.sawConsistentState());
+        assertEq(registry.ownerOf(tokenId), address(receiver));
+        assertEq(registry.balanceOf(alice), 0);
+        assertEq(registry.primaryOf(address(receiver)), tokenId);
+        assertEq(registry.expiry(TEST_ID), previousExpiry - DEFAULT_FEE);
+        vm.prank(address(receiver));
+        vm.expectRevert(Config.PrimaryLocked.selector);
+        registry.transferFrom(address(receiver), bob, tokenId);
     }
 
     function test_safeTransferFrom_revert_unsafeRecipient() public {

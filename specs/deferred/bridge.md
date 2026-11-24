@@ -4,7 +4,7 @@
 one-way mirror shape. They do not select the namespace's Ethereum/L2 authority model and are not a
 core deployment requirement or freeze gate. Future bridge work must first choose between an
 Ethereum-authoritative mirror, independent per-chain namespaces, and an application-selected
-canonical deployment. See [`scope.md`](scope.md).
+canonical deployment. See [`scope.md`](../scope.md).
 
 One-way **L1 → L2** ownership mirror. L1 is the source of truth; the L2 entry is a resolution
 mirror only. Bridging never transfers, locks, or mutates the L1 record. There is no L2 → L1 path.
@@ -99,8 +99,10 @@ not contradict the bytes4-only core; the bridge can adopt the `NodeIndex` shape 
 - One-way only; `L2Registry.setOwner` is callable only by the configured `L2Bridge`.
 - `L2Bridge` accepts messages only from the configured messenger reporting the configured L1
   sender, and the adapter that is that L1 sender is callable only by the `BridgeManager`.
-- The payload carries no nonce/timestamp; `setOwner` is idempotent, so replay is harmless for the
-  current op set.
+- The payload carries no nonce/timestamp. Repeating the *latest* `setOwner` is idempotent, but a
+  delayed or replayed **older** message can overwrite a newer owner. There is no ordering or
+  finality guarantee here; this is an experimental mirror, not a safe cross-chain authority
+  design.
 
 ## Known gaps
 

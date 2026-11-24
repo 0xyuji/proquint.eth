@@ -3,12 +3,12 @@
 **Scope status: deferred composition experiment.** This implementation is historical exploration,
 not the agreed core goal, core freeze gate, or deployment plan. Stake-backed “permanent purchase”
 is expressly out of scope; changing asset value, renewal prices, liquidity, and solvency prevent a
-deposit from guaranteeing permanence. See [`scope.md`](scope.md).
+deposit from guaranteeing permanence. See [`scope.md`](../scope.md).
 
 The motivating idea was a permanent-ish purchase backed by stake; the implemented credit/keeper
 mechanism instead pays finite renewals. Those payments **do** count as attendance under the
 core's payer-agnostic rule; they cannot guarantee perpetual ownership. See
-[`attendance.md`](attendance.md) before treating this experiment as a permanent-buy mechanism.
+[`attendance.md`](../economics/attendance.md) before treating this experiment as a permanent-buy mechanism.
 
 **Implementation status: implemented and external, but not selected.**
 `src/stake/ReputationStake.sol` is a standalone contract that
@@ -18,7 +18,7 @@ is structural — remove the sidecar and the core is unchanged.
 
 Supersedes the earlier `StakeVault`/`IStakeVault` stETH design (removed from the tree). The stETH
 yield variant is retained only as a deferred option (§8). Registrar-extraction cost, migration
-policy, and the research backlog live in [`design-review.md`](design-review.md) §5–§7.
+policy, and the research backlog live in [`design-review.md`](../design-review.md) §5–§7.
 
 **One-line design:** prepay ETH credit against an ID, and let the sidecar spend it on the ID's
 registration and renewal. The credit is the ID's reputation weight and is bound to the depositor,
@@ -256,4 +256,4 @@ sidecar adds no core invariants because it changes no core state beyond ordinary
 A feature belongs in the sidecar only if it (a) needs no core hook or stored core pointer, (b) adds
 no custody of a yield-bearing or oracle-priced asset, and (c) keeps the depositor-bound,
 per-ID-credit model. Anything else is a product decision to be argued with data first, per
-[`design.md`](design.md) (scope tiers/placement) and [`design-review.md`](design-review.md).
+[`scope.md`](../scope.md) (active boundary) and [`design-review.md`](../design-review.md).

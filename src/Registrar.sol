@@ -418,7 +418,8 @@ abstract contract Registrar is Config {
         );
         unchecked {
             uint256 floored = remaining / REGISTRATION_PERIOD;
-            weiAmount = ((uint256(1) << (floored + yrs)) - (uint256(1) << floored)) * PRICE_PER_YEAR;
+            // (2^(floored + yrs) - 2^floored) == (2^yrs - 1) * 2^floored.
+            weiAmount = (((uint256(1) << yrs) - 1) << floored) * PRICE_PER_YEAR;
             if (isTwin) weiAmount *= TWIN_MULTIPLIER;
         }
     }

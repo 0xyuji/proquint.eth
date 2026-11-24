@@ -3,7 +3,7 @@
 **Status: alpha contract design; pre-audit.** This document separates what is *proven* from what is
 *assumed*, lists the research still owed, and prices the one architectural alternative (Registrar
 extraction). [`scope.md`](scope.md) is authoritative for active scope. Companions:
-[`design.md`](design.md) (what the design is) and [`gas.md`](gas.md) (measured costs).
+[`design.md`](design.md) (what the design is) and [`gas.md`](gas/README.md) (measured costs).
 
 **Security scope before deployment:** independent review must treat `Config` + `Registry` +
 `Registrar` + `ERC721` + `Proquint` as a single, immutable state machine, not separately
@@ -13,7 +13,7 @@ clearing, commit transaction guard, refunds/reentrancy, and owner powers. Audit 
 resolver/adapter calls and failure modes **as integrations**, not as a way to patch core rules.
 Bridge and stake/permanent-buy are deferred composition surfaces; their existence does not
 establish core safety and their adoption is not a core freeze gate.
-See [`attendance.md`](attendance.md) and [`research/core-footnotes.md`](research/core-footnotes.md).
+See [`attendance.md`](economics/attendance.md) and [`research/core-footnotes.md`](research/core-footnotes.md).
 
 ## 1. What is actually proven (executable evidence)
 
@@ -26,9 +26,9 @@ See [`attendance.md`](attendance.md) and [`research/core-footnotes.md`](research
 | Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 13 tests: credit-owner-only deposit/withdraw + second-funder rejection, staked registration (opt-in + insufficient-credit), permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, two fuzz tests |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
-| Gas costs are as documented | controlled A/B in `specs/gas.md`; fresh `register` max 89,866, 2-cold-slot storage floor ≈ 44.2k |
+| Gas costs are as documented | controlled A/B in `specs/gas/README.md`; fresh `register` max 89,866, 2-cold-slot storage floor ≈ 44.2k |
 
-The test suite (281 unit tests) plus 10 fork tests runs green: **291 tests**.
+The test suite (285 unit tests) plus 10 fork tests runs green: **295 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -71,7 +71,7 @@ The test suite (281 unit tests) plus 10 fork tests runs green: **291 tests**.
 | Renewal sponsor | keep another account's abandoned names from expiring | renewal always charges the public quote; owner can clear primary and burn while active | no owner intent is required; inactive/lost owners cannot force release; Q11 |
 | Receiver/refund callback | reenter after a safe transfer or ETH refund | ownership/payment effects occur before callbacks; guarded registration entries share transient state | unguarded surfaces remain callable and must preserve invariants |
 | Deferred sidecar/bridge | exploit optional composition or stale cross-chain state | zero core callbacks/pointers; separate contracts | separate threat models and audits if selected later |
-| Resolver delegate | hijack reads | delegate scoped to setter while setter is current owner; non-zero delegate must have code (EOA rejected); self-delegate rejected; data/logic split | A6 |
+| Resolver delegate | hijack reads | delegate scoped to setter's address while it is current owner; non-zero delegate must have code (EOA rejected); self-delegate rejected | A6; stale delegates may reactivate if an address reacquires a name |
 
 ## 5. Registrar extraction cost (alternative considered, deferred)
 
@@ -82,7 +82,7 @@ Registrar currently touches **7 `Config` storage fields in ~78 word-boundary ref
 
 | Option | Engineering | Gas | Verdict |
 | --- | --- | --- | --- |
-| **1. Stay monolithic** (chosen) | ~0; no interface, trust boundary, or audit delta | 0 | Matches "no cross-contract calls". Rule changes require a new deployment without state import (§5.1) |
+| **1. Stay monolithic** (chosen) | ~0; no interface, trust boundary, or audit delta | 0 | No cross-contract calls between Registry, Registrar and ERC721 components; ERC-721 receiver, refund and metadata calls still occur. Rule changes require a new deployment without state import (§5.1) |
 | **2. Delegatecall facet** (replaceable Registrar, one address) | ~1–2 days + 40–60 tests (routing, frozen storage layout, selector clashes, `msg.value`, `receive()`); audit +1 contract | +~2.6k/call delegatecall +~1–2k dispatch ≈ **3–5%** on a 100–200k register | Only if pricing iterates more than once per release; document the layout freeze and upgrade key first |
 | **3. Separate Registrar contract** | ~1–2 weeks + test rewrite; ~10 privileged mutators or a purpose-built interface | several external calls ≈ **+30–70k/register**, plus repeated auth | Only if the Registrar is a separate product surface; privileged mutators are the attack surface the monolith avoids |
 
@@ -157,9 +157,9 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Deferred composition** — sidecar and bridge tests remain useful evidence, but neither module
     is part of the current core claim or freeze criteria.
-11. **Core callback coverage** — state effects precede ERC-721 receiver and refund callbacks, but
-    malicious callback tests do not yet cover transfer/primary/accounting invariants or prove that
-    the transient registration guard cannot be bypassed through a refund.
+11. **Core callback coverage** — receiver callback state/primary accounting and a rejected
+    nested commit during a refund are tested. Other callback interleavings (e.g. renewal or
+    withdrawal) have not been exhaustively fuzzed.
 
 ## 8. Gates before freezing
 
@@ -168,8 +168,8 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
 - **G3 (operations)**: migration rehearsal (Q4) and deployment runbook (roles, treasury).
 - **G4 (compat)**: resolver record-lifecycle decision (A6) and ENSIP-10 integration check.
 - **G5 (evidence)**: extend core invariants to re-registration/premium/multi-actor paths; adapter
-  equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`). Add malicious
-  ERC-721 receiver and ETH-refund callback tests.
+  equivalence is covered (`test/NodeIndex.t.sol`, `invariant_nodeIndexConsistent`). Receiver and
+  refund callback regressions are covered; broader adversarial callback fuzzing remains open.
 
 ## 9. Non-goals for the alpha
 

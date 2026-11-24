@@ -4,7 +4,48 @@ pragma solidity ^0.8.30;
 import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
+import {Registrar} from "src/Registrar.sol";
+import {Proquint} from "src/Proquint.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+
+contract RevertedCommitBatch {
+    function retry(Registry core, bytes32 rejected, bytes32 accepted, uint256 fee) external payable {
+        try Registrar(address(core)).commit(rejected) {
+            revert("first commit unexpectedly succeeded");
+        } catch {}
+        Registrar(address(core)).commit{value: fee}(accepted);
+    }
+
+    function twoDeployments(Registry first, Registry second, bytes32 commitment, uint256 fee) external payable {
+        Registrar(address(first)).commit{value: fee}(commitment);
+        Registrar(address(second)).commit{value: fee}(commitment);
+    }
+}
+
+contract RefundReentry {
+    Registrar immutable core;
+    uint256 immutable fee;
+    bytes32 immutable second;
+    bool public blocked;
+
+    constructor(Registrar core_, uint256 fee_, bytes32 second_) {
+        core = core_;
+        fee = fee_;
+        second = second_;
+    }
+
+    function run(bytes32 first) external payable {
+        core.commit{value: msg.value}(first);
+    }
+
+    receive() external payable {
+        try core.commit{value: fee}(second) {
+            revert("guard bypassed");
+        } catch (bytes memory reason) {
+            blocked = bytes4(reason) == Config.BatchedCallDisallowed.selector;
+        }
+    }
+}
 
 contract RegistrationTest is ProquintBaseTest {
     // ── Reserved IDs ────────────────────────────────────────────────
@@ -45,6 +86,33 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 raw = vm.load(address(registry), keccak256(abi.encode(tokenId, uint256(0))));
         bytes32 expected = bytes32(uint256(uint160(alice)) | (uint256(exp) << 160));
         assertEq(raw, expected);
+    }
+
+    function test_noBatching_revertedAttemptDoesNotConsumeGuard() public {
+        RevertedCommitBatch caller = new RevertedCommitBatch();
+        bytes32 accepted = keccak256("accepted");
+        caller.retry{value: COMMIT_FEE}(registry, keccak256("rejected"), accepted, COMMIT_FEE);
+        assertEq(registrar.commitments(accepted), block.timestamp);
+    }
+
+    function test_noBatching_isPerDeployment() public {
+        RevertedCommitBatch caller = new RevertedCommitBatch();
+        Registry second = Registry(address(new Proquint(deployer)));
+        bytes32 commitment = keccak256("independent");
+        caller.twoDeployments{value: 2 * COMMIT_FEE}(registry, second, commitment, COMMIT_FEE);
+        assertEq(registrar.commitments(commitment), block.timestamp);
+        assertEq(Registrar(address(second)).commitments(commitment), block.timestamp);
+    }
+
+    function test_noBatching_blocksRefundReentry() public {
+        bytes32 first = keccak256("first");
+        bytes32 second = keccak256("second");
+        RefundReentry caller = new RefundReentry(registrar, COMMIT_FEE, second);
+        vm.deal(address(caller), COMMIT_FEE);
+        caller.run{value: COMMIT_FEE + 1}(first);
+        assertTrue(caller.blocked());
+        assertEq(registrar.commitments(first), block.timestamp);
+        assertEq(registrar.commitments(second), 0);
     }
 
     // ── Admin ───────────────────────────────────────────────────────
@@ -130,8 +198,12 @@ contract RegistrationTest is ProquintBaseTest {
         assertEq(registrar.makeCommitment(ID, TEST_SECRET, alice), expected);
 
         bytes32 before = registrar.makeCommitment(ID, TEST_SECRET, alice);
+        bytes32 node = registry.getNode(ID);
+        uint256 tokenId = _tokenId(ID);
         vm.chainId(999);
         assertTrue(registrar.makeCommitment(ID, TEST_SECRET, alice) != before, "chain id is bound");
+        assertEq(registry.getNode(ID), node, "node is not chain-domain-separated");
+        assertEq(_tokenId(ID), tokenId, "token ID is not chain-domain-separated");
     }
 
     function test_commit_revert_duplicate_fresh() public {

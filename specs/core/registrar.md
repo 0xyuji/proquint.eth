@@ -39,15 +39,16 @@ submit the reveal for that recipient.
 > **Yearly-renewal activity discount (intentional).** Flooring `remaining` means a renewal made in
 > yearly increments is charged only the marginal `≈ PRICE_PER_YEAR` per year, so an N-year name kept
 > alive by yearly renewals costs `≈ N × PRICE_PER_YEAR` rather than the upfront `(2^N − 1) ×
-> PRICE_PER_YEAR`. This rewards *proof of activity* (coming back each year) and is deliberate:
-> long-term prepayment is **not** discounted. It is not an exploit of the schedule — renewing many
-> years at once is still priced by the exponential curve, and the discount can only be earned by
-> returning every year. Documented here so it is not mistaken for a rounding bug.
+> PRICE_PER_YEAR`. This rewards **proof of activity by payment**: someone remembered to return
+> and pay the real quote, whether owner, supporter, or keeper. It does not identify the payer
+> as a unique human or prove owner intent. Long-term prepayment is **not** discounted. Renewing
+> many years at once is still priced by the exponential curve, while any payer can earn the
+> lower marginal rate by returning yearly. Documented here so it is not mistaken for a rounding bug.
 
 **Boundary check:** exactly 365 days remaining makes a 1-year extension cost `2P`; one second
 less costs `P`. A fresh 2-year term costs `3P`; renewing it for 1 year at the 1-year mark costs
 another `2P`, versus `P` one second later. This is paid attendance by **any** payer, not proof
-of owner presence. See [`attendance.md`](attendance.md) for the table, cap and research risk.
+of owner presence. See [`attendance.md`](../economics/attendance.md) for the table, cap and research risk.
 
 ## Registration paths
 

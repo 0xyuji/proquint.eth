@@ -42,32 +42,10 @@ wallets should quote at execution time and not promise a price across the bounda
 `test_renewPriceWei_oneAndTwoYearBoundary` and
 `test_renew_twoYearRegistration_{atOneYearRemaining,justUnderOneYearRemaining}`.
 
-## Stake and other discarded directions (footnotes, not current scope)
+## Scope and risk
 
-1. The initial stake sketch was a *permanent-ish purchase backed by a deposit*. That is a
-   different economic premise from repeated paid attendance; a finite credit bucket cannot
-   guarantee permanence. `ReputationStake` is an isolated **experimental** sidecar that spends
-   prepaid ETH on ordinary core renewals, not part of the core rule or a deployment plan.
-2. An earlier attached stETH vault and hooks (`StakeVault`, claim/draw paths, pending payee)
-   were removed from the core to avoid custody, coupling, and forced external calls. Yield,
-   entitlement that follows the token, and keeper assumptions remain sketches, not requirements.
-3. The old unsolicited **inbox**/force-accept system was removed. Current `registerReserve` and
-   `registerPremium` use a recipient opt-in; standard ERC-721 transfers remain possible and
-   `cleanReserve` addresses fully expired junk. Do not revive inbox machinery by default.
-4. The bridge is a separate ownership mirror, not a renew authority; the resolver is deployed
-   externally, while its default pointer, ID ownership, lifecycle, and pricing remain in the
-   immutable core. Neither bridge nor resolver makes core rules upgradeable.
-
-## Risk before any deployment
-
-`Proquint is Registry, Registrar, ERC721` shares state in **one immutable deployment**.
-Changing pricing, floor boundaries, consent, expiry, or the transfer fee would require a new
-deployment; there is no privileged state import and existing IDs do not transfer automatically.
-An external resolver can update record logic but cannot patch core ownership or expiry.
-`setDefaultResolver`, `setTokenURI`, `transferOwnership`, and `withdraw` remain powerful
-single-owner operations; name-specific resolver settings can also outlive external code changes.
-This is research-stage design, **not** an audited, deployable system.
-
-Next review should independently rederive pricing and lifecycle seams (expiry, grace, premium,
-renewal cap), and test adversarial ownership/transfers and external resolver failure modes before
-freezing core code. Existing tests show behavior, not security proof or product demand.
+Paid renewal is not permanent purchase: prepaid sidecar credit is finite, and no stake or bridge
+has privileged access to the core. Historical alternatives and current scope are in
+[`scope.md`](../scope.md), [`stake.md`](../deferred/stake.md), and [`design-review.md`](../design-review.md).
+Pricing and lifecycle cannot be patched through a resolver or sidecar; changes require a new
+deployment without automatic state import. Tests establish behavior, not security or demand.

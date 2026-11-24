@@ -76,8 +76,9 @@ clear it with `setDelegate(node, 0)`.
 ## Invariants / known gaps
 
 - `approval` is **owner-scoped** (`approval[o][node][operator]`), so a transfer silently drops it.
-- `delegateSetBy` makes a delegate owner-scoped in effect: it is only served while the setter is
-  the current owner.
+- `delegateSetBy` makes a delegate owner-address-scoped, not ownership-epoch-scoped: if the
+  same address reacquires a name after another owner, its old delegate can become active again.
+  The same applies to `approval[owner][node][operator]` on reacquisition.
 - `records` are node-scoped and persist across re-registration (tracked in `tasks.md`).
 - `readBatch` decodes a delegate's `bytes[]` via an external self-call (`decodeBatch`) so a
   malformed ≥64-byte return is caught rather than reverting the batch, and it only accepts a
@@ -86,16 +87,18 @@ clear it with `setDelegate(node, 0)`.
 ## Approval hygiene
 
 Decision: per-node approvals are **owner-scoped** (`approval[currentOwner][node][operator]`), so a
-transfer or re-registration makes a previous owner's approval inert without a clearing write. No
-transfer hook is added to purge stale storage: it would couple the core to the resolver for no
-authority gain.
+transfer or re-registration to a different owner makes a previous owner's approval inert without
+a clearing write. If the previous address later reacquires the name, its approvals become active
+again; an owner should explicitly revoke approvals it no longer wants. No transfer hook is added
+to purge stale storage: it would couple the core to the resolver.
 
 ## Records across re-registration
 
 Decision: records **persist** when a name lapses and is re-registered. Storage is keyed by `node`,
-and write auth is owner-scoped, so a new owner can overwrite but a previous owner's data is not
-served as authoritative unless re-written. No clearing on registration: deletion would be an
-unbounded write on a core path and is not required for correctness.
+and write auth is owner-scoped, but reads are **not** ownership-scoped: a new owner's queries can
+return the previous owner's local records until overwritten or deleted. This matters for address
+records and other trust-sensitive values. No clearing on registration: deletion would be an
+unbounded write on a core path. Clients and new owners must treat inherited records as stale.
 
 ## Integration
 

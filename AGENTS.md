@@ -4,7 +4,7 @@
 
 - This is **not deployable**. Focus on the immutable ID-as-NFT core: ownership, expiry, paid
   renewal as attendance, registration, primary/reserve, transfer fee, resolver pointer, and
-  pricing seams. See `specs/attendance.md` for checked one-/two-year renewal arithmetic.
+  pricing seams. See `specs/economics/attendance.md` for checked one-/two-year renewal arithmetic.
 - `specs/scope.md` is the current scope authority. Prioritize core design, pricing research,
   lifecycle/accounting invariants, and semantics-preserving optimization. The mechanisms impose
   economic friction; do not describe them as proof of personhood or complete Sybil resistance.
@@ -21,7 +21,7 @@
   or special renew access without an explicit scope decision.
 - Root `AGENTS.md` is the current agent guidance. Archived notes under `research/` and any
   optional skill instructions are not architecture decisions for this repository; cross-check
-  live contracts and `specs/attendance.md` before editing core economics.
+  live contracts and `specs/economics/attendance.md` before editing core economics.
 - `docs/ERC.md` is a **local format-only proposal** grounded in Wilkerson's original proquint
   bit order and Zooko's naming tradeoff. **It does not match the current `LibProquint` bit
   order**: read `docs/format-compat.md` before claiming conformance or changing core encoding.
@@ -32,7 +32,7 @@
 ## Commands
 
 - Build: `forge build`
-- Test: `forge test` (all suites must pass; 281 unit tests, plus 10 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 291 total)
+- Test: `forge test` (all suites must pass; 285 unit tests, plus 10 fork tests that skip unless `L1_RPC_URL`/`L2_RPC_URL` are set — DRPC URLs in `.env`, see `.env.example`; 295 total)
 - Test (fast, Solar; never for production builds): `FOUNDRY_PROFILE=solar forge test`
 - Gas: `forge test --gas-report`
 - Deploy (local): `./script/anvil.sh` (anvil + `forge script script/Deploy.s.sol`)
@@ -43,7 +43,7 @@
 - `src/` — flat contract layout; `src/utils/` (LibProquint, TokenURI, Blockies) and `src/bridge/` (`common/` shared wire format + interfaces, `l1/` BridgeManager + adapters, `l2/` L2Bridge + L2Registry) are subdirectories. `src/NodeIndex.sol` is an optional namehash-**format** adapter over the core (for ENS JS/wallet compatibility; no ENS protocol interaction).
 - **Composition**: `contract Proquint is Registry, Registrar, ERC721` — three abstract components sharing `Config`, which holds every constant, error, event, and state mapping plus the shared owner (`owner()`/`onlyOwner`/`transferOwnership`). `ERC721` is the token transfer surface (approvals, `transferFrom`/`safeTransferFrom` with the receiver-side `expiry` fee and the primary lock inline). `Registry` is the name domain (primary pointer, reserve-acceptance opt-in, resolvers, byte4-keyed views, `phase`/`available` lifecycle quotes, `getNode` pure, `setDefaultResolver`). `Registrar` is the business end (commit-reveal — `makeCommitment` binds `address(this)` + `block.chainid` — exponential pricing `(2^yrs − 1) × 0.000365 ETH` — 1 szabo/day base, x5 twins — marginal renewals, premium, `rejectReserve`/`cleanReserve` burns, `withdraw`; the quotes `priceWei` and `renewPriceWei` are both `public pure`). `Proquint` is the only concrete contract and the only deployment — there is no separate registrar contract, no `setRegistrar`/`setRegistry` wiring, and no external calls between components. The core has zero add-on coupling: the stake/reputation layer is an external sidecar (`src/stake/ReputationStake.sol`) that calls the already-permissionless `registerReserve`/`renew`. There is no Solady `ERC721` and no `Reserve721`. **No virtuals/overrides in the core** — no function is defined in two bases, so no `override` keyword appears there; the external `NodeIndex` adapter implements `INodeSource` and therefore uses `override` on `ownerOfNode`/`isApprovedForAll`.
 - `test/` — `Registration.t.sol` / `Lifecycle.t.sol` / `Transfer.t.sol` / `Views.t.sol` (split integration suites over `ProquintBase.sol`; shared deployment in `CoreFixture.sol`; Proquint+Registrar+UniversalResolver via NodeIndex), `Registrar.t.sol` (pricing internals via `RegistrarHarness is Registrar`, exposing `priceWei`/`renewPriceWei`), `Resolver.t.sol` (universal storage, delegation, per-node approvals, ENS compatibility, LibZip), `LibProquint.t.sol`, `CrossProquint.t.sol` (assembly vs `SimpleProquint.sol` reference impl), `NodeIndex.t.sol` (6 node-adapter tests), `CoreInvariant.t.sol` (6 core storage invariants), `Bridge.t.sol` (L1 manager/adapters + L2 receiver/registry), `TokenURI.t.sol` (writes SVGs to `test/svg`, gitignored), `ReputationStake.t.sol` (13 stake-sidecar tests), `StakeReentrancy.t.sol` (malicious-core reentrancy guard), `Migration.t.sol` (Q4 migration rehearsal), `fork/BridgeFork.t.sol` (10 real-chain tests, skipped without RPC env).
-- **Docs**: `specs/` (per-module specs; `design.md` = whole-design map + decision log, `gas.md` = gas work, `stake.md` = stake sidecar, `design-review.md` = evidence, research backlog, extraction cost & gates), `tasks.md` (task tracker), `x-ray/` (audit artifacts), `review.md` (historical review, superseded), `research/` (archived iterations). `pashov/` is a third-party checkout kept locally and gitignored.
+- **Docs**: `specs/` (`scope.md` = scope authority, `design.md` = concise architecture map, module specs = implementation details, `gas.md` + dated ledger = measurements, `design-review.md` = evidence and gates); `tasks.md` tracks work, `research/` archives iterations. `pashov/` is a third-party checkout kept locally and gitignored.
 
 ## Gotchas
 
@@ -64,5 +64,5 @@
 - **Unsolicited mints require consent**: `registerReserve(input, to)` **and** `registerPremium(input, to)` revert `UnsolicitedReserve` when `to != msg.sender` unless `to` opted in via `Registry.setAcceptsReserves(true)` (default off, read via `acceptsReserves`). This stops a balance being filled with junk mints to exhaust `MAX_IDS` — and, for the premium path, stops a payer claiming a name *and* a reverse record on someone else's behalf (it writes `to`'s primary). Minting to yourself never needs consent. Unsolicited ERC-721 transfers are still possible (standard), which is why `cleanReserve` exists to make the cap self-healing.
 - **Core is bytes4-land; node lookups live in the adapter.** `Config` stores no namehash mapping and `Registry` exposes no node API — only `getNode(bytes4)` (pure `namehash4` convenience). `src/NodeIndex.sol` is an optional namehash-format adapter caching `namehash4(id) -> id` via permissionless `index(id)`/`indexBatch(ids)`; writes are idempotent (`id -> node` is deterministic, entries are never deleted) and `ownerOfNode`/`resolverOfNode`/`isApprovedForAll` read live from the core, so indexing a name you do not own grants nothing. Deploy wires `UniversalResolver(address(new NodeIndex(address(proquint))))`. The resolver consumes the abstract `INodeSource` (`ownerOfNode` + `isApprovedForAll`), so node compatibility is a format adapter, not an ENS integration. The `register*` paths clear a dangling primary pointer of the previous owner; reads validate against `_token[].owner`/`.expiry`.
 - **No hooks, no core virtuals**: no `_beforeTokenTransfer`/`_afterTokenTransfer`; nothing in the core is `virtual`/`override` (only `NodeIndex` overrides `INodeSource`). `ERC721.transferFrom` carries the primary lock, token checks, and fee in one function; `Proquint` defines `name`/`symbol`/`tokenURI` directly.
-- **Stake is external**: the core has no stake state, hooks, or setter. `src/stake/ReputationStake.sol` is an optional sidecar holding plain-ETH credit per ID (depositor-bound) that calls the already-permissionless `registerReserve`/`renew`; a broken sidecar cannot block naming. See `specs/stake.md`.
+- **Stake is external**: the core has no stake state, hooks, or setter. `src/stake/ReputationStake.sol` is an optional sidecar holding plain-ETH credit per ID (depositor-bound) that calls the already-permissionless `registerReserve`/`renew`; a broken sidecar cannot block naming. See `specs/deferred/stake.md`.
 - `forge-lint` is used: keep `// forge-lint: disable-next-line(...)` annotations when editing assembly blocks.

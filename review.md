@@ -34,7 +34,7 @@ describe the reviewed tree, not current code.
 - **Economics.** Commit-reveal (25 s–25 min, non-refundable 1 szabo, `noBatching` only on
   commit/register); rent `(2^years − 1) × 0.000365 ETH` (1 szabo/day), ×5 twins, `MAX_YEARS = 12`;
   renewals marginal and anchored to `expiry`. No premium split; `withdraw()` to the owner.
-  Per-call `register` now **90,313** gas at a 2-cold-slot floor (≈44.2k) — see `specs/gas.md`.
+  Per-call `register` now **90,313** gas at a 2-cold-slot floor (≈44.2k) — see `specs/gas/README.md`.
 - **Reserve.** Owned-but-not-primary (derived; no reserve clock). Primary is a transfer lock. A
   movement charges a receiver-side time fee off `expiry` — flat 7d below 12 owned IDs, then 1 day per
   ID, saturating at 255d under `MAX_IDS`, so ≥45d of grace always remains.
