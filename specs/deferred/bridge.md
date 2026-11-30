@@ -1,6 +1,6 @@
 # Spec — Bridge (`src/bridge/`)
 
-**Scope status: deferred composition experiment.** The contracts below prove one L1-authoritative,
+**Scope status: deferred composition experiment.** The contracts below demonstrate one L1-authoritative,
 one-way mirror shape. They do not select the namespace's Ethereum/L2 authority model and are not a
 core deployment requirement or freeze gate. Future bridge work must first choose between an
 Ethereum-authoritative mirror, independent per-chain namespaces, and an application-selected
@@ -109,7 +109,7 @@ not contradict the bytes4-only core; the bridge can adopt the `NodeIndex` shape 
 - `L2Registry.setOwner` rejects both reserved tombstones (`id != 0 && id != 0xffffffff`);
   because `to != 0` too, a mirror entry can never be reset to "unowned" — by design, push-only
   (see `tasks.md` P1 L2Registry item).
-- `test/Bridge.t.sol` (18 tests) exercises the L2 logic directly (`onL1Message`/`onBridgeMessage`
+- `test/Bridge.t.sol` exercises the L2 logic directly (`onL1Message`/`onBridgeMessage`
   via mocks) plus adapter framing/auth and the OP value guard;
-  `test/fork/BridgeFork.t.sol` (9 tests) covers the real OP Stack transport on mainnet forks
+  `test/fork/BridgeFork.t.sol` (10 tests) covers the real OP Stack transport on mainnet forks
   (skipped unless `L1_RPC_URL`/`L2_RPC_URL` are set — see `.env.example`).

@@ -96,15 +96,10 @@ Deploy: `UniversalResolver(address(new NodeIndex(address(proquint))))`. Indexing
 own grants nothing — ownership and expiry are always read live from the core, and the deterministic
 `id -> node` mapping is never invalidated.
 
-## Internal
-
 ## Node adapter migration
 
 `node` is only the ENS-compatible `namehash` **format** (used by ENS JS/wallet layers). Proquint is
 not an ENS deployment and does not call the ENS registry; adapters convert the format only.
-
-
-
 - **Writes are id-based**: `setResolverForId` is the only resolver setter. Integrators that used
   `setResolverForNode` must resolve the id first (their own cache, or `NodeIndex.idOf(node)`).
 - **Reads** stay node-compatible through `NodeIndex` (`ownerOfNode` / `resolverOfNode`).

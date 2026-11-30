@@ -49,8 +49,8 @@ abstract contract Registrar is Config {
         require(msg.value >= COMMIT_FEE, InsufficientCommitFee());
         require(block.timestamp > commitments[commitment] + MAX_COMMITMENT_AGE, CommitmentExists());
         commitments[commitment] = block.timestamp;
-        _refundExcess(msg.value, COMMIT_FEE);
         emit Committed(commitment, msg.sender);
+        _refundExcess(msg.value, COMMIT_FEE);
     }
 
     /* ────────────────────────────── Register ──────────────────────────────── */
@@ -64,7 +64,9 @@ abstract contract Registrar is Config {
      *      record is overwritten. Everything here is inline: this is the hot path.
      */
     function register(bytes32 input) external payable noBatching {
-        (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
+        uint8 yrs = uint8(bytes1(input));
+        bytes4 ID = LibProquint.normalize(bytes4(input << 8));
+        bytes27 secret = bytes27(input << 40);
         uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
         require(msg.value >= price, InsufficientPayment());
 
@@ -81,14 +83,7 @@ abstract contract Registrar is Config {
         }
         require(p == 0, HasPrimary());
 
-        {
-            bytes32 c = _commitmentOf(ID, secret, msg.sender);
-            uint256 committedAt = commitments[c];
-            require(committedAt != 0, CommitmentTooOld());
-            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-            delete commitments[c];
-        }
+        _consumeCommitment(ID, secret, msg.sender);
 
         // Reclaim in place (or index a fresh slot).
         address prev_ = _token[tokenId].owner;
@@ -117,12 +112,7 @@ abstract contract Registrar is Config {
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        Token storage t = _token[tokenId];
-        // Pack `owner`+`expiry` into one slot store.
-        uint256 slotValue = uint256(uint160(msg.sender)) | (uint256(newExpiry) << 160);
-        assembly ("memory-safe") {
-            sstore(t.slot, slotValue)
-        }
+        _token[tokenId] = Token({owner: msg.sender, expiry: newExpiry});
         // `0` means "use `defaultResolver`"; a fresh mint writes nothing, a reclaim only resets a
         // custom pointer (saves a cold SSTORE in the common case).
         if (prev_ != address(0)) {
@@ -146,21 +136,16 @@ abstract contract Registrar is Config {
     function registerReserve(bytes32 input, address to) external payable noBatching {
         require(to != address(0), ZeroAddress());
         require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
-        (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
+        uint8 yrs = uint8(bytes1(input));
+        bytes4 ID = LibProquint.normalize(bytes4(input << 8));
+        bytes27 secret = bytes27(input << 40);
         uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
         require(msg.value >= price, InsufficientPayment());
 
         uint256 tokenId = uint256(uint32(ID));
         require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, NameNotAvailable());
 
-        {
-            bytes32 c = _commitmentOf(ID, secret, to);
-            uint256 committedAt = commitments[c];
-            require(committedAt != 0, CommitmentTooOld());
-            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-            delete commitments[c];
-        }
+        _consumeCommitment(ID, secret, to);
 
         address prev_ = _token[tokenId].owner;
         if (prev_ == address(0)) {
@@ -187,12 +172,7 @@ abstract contract Registrar is Config {
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        Token storage t = _token[tokenId];
-        // Pack `owner`+`expiry` into one slot store.
-        uint256 slotValue = uint256(uint160(to)) | (uint256(newExpiry) << 160);
-        assembly ("memory-safe") {
-            sstore(t.slot, slotValue)
-        }
+        _token[tokenId] = Token({owner: to, expiry: newExpiry});
         if (prev_ != address(0)) {
             // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
             // and this cannot leak a prior owner's resolver into a fresh registration.
@@ -216,7 +196,9 @@ abstract contract Registrar is Config {
     function registerPremium(bytes32 input, address to) external payable noBatching {
         require(to != address(0), ZeroAddress());
         require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
-        (uint8 yrs, bytes4 ID, bytes27 secret) = _decodeInput(input);
+        uint8 yrs = uint8(bytes1(input));
+        bytes4 ID = LibProquint.normalize(bytes4(input << 8));
+        bytes27 secret = bytes27(input << 40);
 
         uint256 tokenId = uint256(uint32(ID));
         uint64 prev = _token[tokenId].expiry;
@@ -225,9 +207,7 @@ abstract contract Registrar is Config {
 
         // Premium surcharge (inline window + decay).
         uint256 premiumStart = uint256(prev) + GRACE_PERIOD;
-        require(
-            block.timestamp > premiumStart && block.timestamp < premiumStart + PREMIUM_PERIOD, NotInPremiumPeriod()
-        );
+        require(block.timestamp > premiumStart && block.timestamp < premiumStart + PREMIUM_PERIOD, NotInPremiumPeriod());
         uint256 premium;
         unchecked {
             premium = (PREMIUM_START * (premiumStart + PREMIUM_PERIOD - block.timestamp)) / PREMIUM_PERIOD;
@@ -244,14 +224,7 @@ abstract contract Registrar is Config {
         }
         require(p == 0, HasPrimary());
 
-        {
-            bytes32 c = _commitmentOf(ID, secret, to);
-            uint256 committedAt = commitments[c];
-            require(committedAt != 0, CommitmentTooOld());
-            require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-            delete commitments[c];
-        }
+        _consumeCommitment(ID, secret, to);
 
         // Reclaim (unconditional on this path).
         delete _approvals[tokenId];
@@ -272,12 +245,7 @@ abstract contract Registrar is Config {
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        Token storage t = _token[tokenId];
-        // Pack `owner`+`expiry` into one slot store.
-        uint256 slotValue = uint256(uint160(to)) | (uint256(newExpiry) << 160);
-        assembly ("memory-safe") {
-            sstore(t.slot, slotValue)
-        }
+        _token[tokenId] = Token({owner: to, expiry: newExpiry});
         delete _resolverOf[tokenId];
         emit Transfer(address(0), to, tokenId);
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -315,8 +283,8 @@ abstract contract Registrar is Config {
         newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
         _token[tokenId].expiry = newExpiry;
 
-        _refundExcess(msg.value, price);
         emit Renewed(ID, newExpiry);
+        _refundExcess(msg.value, price);
     }
 
     /* ─────────────────────────── Reserve burns ────────────────────────────── */
@@ -332,18 +300,14 @@ abstract contract Registrar is Config {
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
 
-        // Burn inline: clear the record. One packed-slot store zeroes `owner` and `expiry`
-        // together (two separate writes would pay a second warm SSTORE on the same slot).
+        // Burn inline: clear the owner and deadline together.
         delete _approvals[tokenId];
         delete _resolverOf[tokenId];
-        Token storage t = _token[tokenId];
         unchecked {
             --_account[msg.sender].balance;
             --_totalSupply;
         }
-        assembly ("memory-safe") {
-            sstore(t.slot, 0)
-        }
+        delete _token[tokenId];
         emit Transfer(msg.sender, address(0), tokenId);
     }
 
@@ -363,14 +327,11 @@ abstract contract Registrar is Config {
 
         delete _approvals[tokenId];
         delete _resolverOf[tokenId];
-        Token storage t = _token[tokenId];
         unchecked {
             --_account[owner_].balance;
             --_totalSupply;
         }
-        assembly ("memory-safe") {
-            sstore(t.slot, 0)
-        }
+        delete _token[tokenId];
         emit Transfer(owner_, address(0), tokenId);
     }
 
@@ -379,19 +340,21 @@ abstract contract Registrar is Config {
     /// @notice Withdraw collected registration fees.
     function withdraw() external onlyOwner {
         uint256 balance = address(this).balance;
-        SafeTransferLib.safeTransferAllETH(msg.sender);
         emit FeesWithdrawn(msg.sender, balance);
+        SafeTransferLib.safeTransferAllETH(msg.sender);
     }
 
     /* ───────────────────────────── Internal ───────────────────────────────── */
 
-    /// @dev Unpack `input` = bytes1(yrs) ++ bytes4(id) ++ bytes27(secret), normalizing the id.
-    function _decodeInput(bytes32 input) internal pure returns (uint8 yrs, bytes4 ID, bytes27 secret) {
-        yrs = uint8(bytes1(input[0]));
-        // forge-lint: disable-next-line(unsafe-typecast)
-        ID = LibProquint.normalize(bytes4(input << 8));
-        // forge-lint: disable-next-line(unsafe-typecast)
-        secret = bytes27(input << 40);
+    /// @dev Shared commitment validation/consumption; callers check availability and recipient
+    ///      eligibility before this step. A reverted registration rolls back consumption.
+    function _consumeCommitment(bytes4 ID, bytes27 secret, address recipient) internal {
+        bytes32 c = _commitmentOf(ID, secret, recipient);
+        uint256 committedAt = commitments[c];
+        require(committedAt != 0, CommitmentTooOld());
+        require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+        require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+        delete commitments[c];
     }
 
     /// @dev Exponential rent: `(2^yrs - 1) * PRICE_PER_YEAR`, x5 for twins.

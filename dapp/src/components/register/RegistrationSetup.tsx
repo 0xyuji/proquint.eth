@@ -5,7 +5,7 @@ import { AddressInput } from '../utils/AddressInput'
 import { monoStyle } from '../utils/styles'
 import { HelpDot } from '../utils/Tooltip'
 import { formatPrice, isTwin, proquintToBytes4 } from '../../libs/proquint'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { CONSTANTS } from '../../libs/contracts'
 import { explorerAddressUrl } from '../../libs/config'
 
@@ -57,6 +57,10 @@ export function RegistrationSetup({
   const identiconSize = 200
   const [mintToSelf, setMintToSelf] = useState(true)
   const [resolvedReceiver, setResolvedReceiver] = useState<string | null>(null)
+  const handleResolvedReceiver = useCallback((value: string | null) => {
+    setResolvedReceiver(value)
+    onResolvedReceiverChange?.(value)
+  }, [onResolvedReceiverChange])
 
   // Auto-clear receiver + any resolved address when switching to self
   useEffect(() => {
@@ -185,10 +189,7 @@ export function RegistrationSetup({
             placeholder="0x… / name.eth / cvcvc-cvcvc"
             currentAddress={address}
             showHelperText={false}
-            onResolvedChange={(r) => {
-              setResolvedReceiver(r)
-              onResolvedReceiverChange?.(r)
-            }}
+            onResolvedChange={handleResolvedReceiver}
             showResolvedSummary={false}
           />
         )}

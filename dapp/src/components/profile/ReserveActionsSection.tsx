@@ -7,6 +7,7 @@ import { RejectModal } from '../modal/RejectModal'
 import { ExtendModal } from '../modal/ExtendModal'
 import { bytes4ToProquint } from '../../libs/proquint'
 import { monoStyle, compactButtonStyle } from '../utils/styles'
+import { useCurrentTime } from '../../hooks/useCurrentTime'
 
 interface ReserveStatusSectionProps {
   nameId: `0x${string}`        // bytes4 ID of this reserve name
@@ -48,7 +49,7 @@ export function ReserveActionsSection({
   // is true only for an active name. `rejectReserve` requires active or fully-free — and the parent
   // only renders this section for active reserves, so reject is always valid here. (Burning a
   // fully-free owned reserve is not reachable from the UI; see `tasks.md` P3.)
-  const now = Math.floor(Date.now() / 1000)
+  const now = Math.floor(useCurrentTime() / 1000)
   const rejectable = expiry > now
 
   const handleSetPrimary = () => {

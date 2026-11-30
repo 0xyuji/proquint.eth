@@ -26,9 +26,9 @@ See [`attendance.md`](economics/attendance.md) and [`research/core-footnotes.md`
 | Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 13 tests: credit-owner-only deposit/withdraw + second-funder rejection, staked registration (opt-in + insufficient-credit), permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, two fuzz tests |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
-| Gas costs are as documented | controlled A/B in `specs/gas/README.md`; fresh `register` max 89,866, 2-cold-slot storage floor ≈ 44.2k |
+| Gas costs are as documented | controlled A/B in `specs/gas/README.md`; typed-write fresh `register` max 90,209 in TransferTest; packed storage remains one slot per token/account |
 
-The test suite (285 unit tests) plus 10 fork tests runs green: **295 tests**.
+The test suite (295 unit tests) plus 10 fork tests runs green: **305 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -36,7 +36,7 @@ The test suite (285 unit tests) plus 10 fork tests runs green: **295 tests**.
 | --- | --- | --- |
 | A1 | Exponential rent + premium curve produces sane demand/hoarding behaviour | wrong revenue/hoarding economics; no elasticity data |
 | A2 | Base annual cost is high enough to discourage bulk passive holding without excluding ordinary use | cheap concentration or unusable names |
-| A3 | 25 s–25 min commit-reveal window actually prevents front-running | MEV still profitable via other channels |
+| A3 | Recipient binding and the 25 s–25 min window sufficiently limit copied-reveal griefing and competitive ordering | independent aged commitments or other MEV strategies remain profitable |
 | A4 | Immutable core and no privileged state import are acceptable for R&D | a rules change requires a new deployment; records do not carry over |
 | A5 | Address-level friction meaningfully raises actor-level concentration cost | address splitting defeats the intended economics |
 | A6 | Resolver records persisting across re-registration is desired | stale records served to a new owner |
@@ -141,13 +141,14 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
 2. **Address splitting and sponsored abandonment are not modeled (A5)** — `MAX_IDS`, primary
    limits, and transaction guards constrain accounts or calls, not actors. Anyone can also renew a
    name without owner action. Q2/Q10/Q11 must quantify what economic cost remains.
-3. **Commit-reveal efficacy (Q3) — modeled, not falsified.** `specs/research/q3-mev-sim.py`:
-   digests bind the recipient, so a front-run reveal mints to the victim — theft is structurally
-   impossible (redirect value 0 at every desirability tier). The only attack, commitment
-   consumption, costs the attacker a full reveal-shaped tx (1e-3 ETH @ 10 gwei) to cost the
-   victim 1 szabo + a 25s retry; availability is expiry-based so the name is never lost.
-   25s min blocks same-tx sniping; max age is economically irrelevant. Remaining: an empirical
-   mempool check on a live L2 would only confirm what the digest binding already guarantees.
+ 3. **Commit-reveal efficacy (Q3) — modeled for copied reveals only.**
+    `specs/research/q3-mev-sim.py`: the digest binds the recipient, so copying a reveal cannot
+    redirect that particular mint to the copier. A third party can consume the same commitment
+    by revealing for its intended recipient; separate actors with their own commitments can
+    still compete for the available name. The simulation prices the copied-reveal nuisance,
+    not independent competition, ordering manipulation, or every MEV strategy. The 25s minimum
+    blocks same-transaction commit/reveal, not competing aged commitments; empirical mempool
+    behavior and realistic competition remain open.
 4. **Migration policy partially rehearsed (Q4)** — `test/Migration.t.sol` reproduces owners, one primary, reserves, balances, approximate expiries and supply for five cooperative names, each with a separate commit and reveal. The old policy's privileged state-copy estimate was impossible: the new core has no import API. Full-scale 1k/5k throughput, contested names, resolver and sidecar configuration remain unproven.
 5. **Admin surface** — `setDefaultResolver` / `withdraw` are instant, single-owner. Decide timelock or immutable-bootstrap before audit.
 6. **Resolver record lifecycle (A6)** — owner-change tests added (previous owner cannot write, new owner overwrites); external ENSIP-10 integration validation remains (Q5/G4).

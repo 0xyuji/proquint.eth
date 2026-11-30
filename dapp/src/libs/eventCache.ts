@@ -16,17 +16,17 @@ export interface CachedEvent {
   args: Record<string, string | number>
 }
 
-function storageKey(address: string, chainId: number): string {
-  return `${STORAGE_KEY_PREFIX}${chainId}_${address.toLowerCase()}`
+function storageKey(address: string, chainId: number, contract: string): string {
+  return `${STORAGE_KEY_PREFIX}${chainId}_${contract.toLowerCase()}_${address.toLowerCase()}`
 }
 
-function blockKey(address: string, chainId: number): string {
-  return `${BLOCK_KEY_PREFIX}${chainId}_${address.toLowerCase()}`
+function blockKey(address: string, chainId: number, contract: string): string {
+  return `${BLOCK_KEY_PREFIX}${chainId}_${contract.toLowerCase()}_${address.toLowerCase()}`
 }
 
-export function loadCachedEvents(address: string, chainId: number): CachedEvent[] {
+export function loadCachedEvents(address: string, chainId: number, contract: string): CachedEvent[] {
   try {
-    const raw = localStorage.getItem(storageKey(address, chainId))
+    const raw = localStorage.getItem(storageKey(address, chainId, contract))
     if (!raw) return []
     return JSON.parse(raw) as CachedEvent[]
   } catch {
@@ -34,17 +34,17 @@ export function loadCachedEvents(address: string, chainId: number): CachedEvent[
   }
 }
 
-export function saveCachedEvents(address: string, chainId: number, events: CachedEvent[]): void {
+export function saveCachedEvents(address: string, chainId: number, contract: string, events: CachedEvent[]): void {
   try {
-    localStorage.setItem(storageKey(address, chainId), JSON.stringify(events))
+    localStorage.setItem(storageKey(address, chainId, contract), JSON.stringify(events))
   } catch {
     // localStorage full or unavailable — silently fail
   }
 }
 
-export function loadLastBlock(address: string, chainId: number): number {
+export function loadLastBlock(address: string, chainId: number, contract: string): number {
   try {
-    const raw = localStorage.getItem(blockKey(address, chainId))
+    const raw = localStorage.getItem(blockKey(address, chainId, contract))
     if (!raw) return 0
     return parseInt(raw, 10) || 0
   } catch {
@@ -52,18 +52,18 @@ export function loadLastBlock(address: string, chainId: number): number {
   }
 }
 
-export function saveLastBlock(address: string, chainId: number, block: number): void {
+export function saveLastBlock(address: string, chainId: number, contract: string, block: number): void {
   try {
-    localStorage.setItem(blockKey(address, chainId), String(block))
+    localStorage.setItem(blockKey(address, chainId, contract), String(block))
   } catch {
     // silently fail
   }
 }
 
-export function clearCache(address: string, chainId: number): void {
+export function clearCache(address: string, chainId: number, contract: string): void {
   try {
-    localStorage.removeItem(storageKey(address, chainId))
-    localStorage.removeItem(blockKey(address, chainId))
+    localStorage.removeItem(storageKey(address, chainId, contract))
+    localStorage.removeItem(blockKey(address, chainId, contract))
   } catch {
     // silently fail
   }

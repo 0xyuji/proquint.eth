@@ -10,11 +10,55 @@ export interface CommitmentData {
   isReserve?: boolean
   /** Premium-window re-registration (registerPremium). */
   isPremium?: boolean
+  /** Sender/deployment context for in-memory reveal safety. */
+  wallet?: `0x${string}`
+  chainId?: number
+  contract?: `0x${string}`
+}
+
+/** A confirmed reveal intent is private to one wallet, deployment, and chain. */
+export interface PendingReveal {
+  data: CommitmentData
+  transactionHash: `0x${string}`
+}
+
+function pendingKey(chainId: number, contract: string, wallet: string): string {
+  return `pq_pending_reveal_${chainId}_${contract.toLowerCase()}_${wallet.toLowerCase()}`
+}
+
+export function savePendingReveal(chainId: number, contract: string, wallet: string, pending: PendingReveal): void {
+  try {
+    localStorage.setItem(pendingKey(chainId, contract, wallet), JSON.stringify(pending))
+  } catch {
+    // Storage may be disabled; the in-memory flow remains usable until navigation.
+  }
+}
+
+export function loadPendingReveal(chainId: number, contract: string, wallet: string): PendingReveal | null {
+  try {
+    const raw = localStorage.getItem(pendingKey(chainId, contract, wallet))
+    if (!raw) return null
+    const pending = JSON.parse(raw) as PendingReveal
+    if (!/^0x[0-9a-fA-F]{64}$/.test(pending?.data?.commitment)
+      || !/^0x[0-9a-fA-F]{64}$/.test(pending?.data?.data)
+      || !/^0x[0-9a-fA-F]{64}$/.test(pending?.transactionHash)) return null
+    return pending
+  } catch {
+    return null
+  }
+}
+
+export function clearPendingReveal(chainId: number, contract: string, wallet: string): void {
+  try {
+    localStorage.removeItem(pendingKey(chainId, contract, wallet))
+  } catch {
+    // Storage may be disabled.
+  }
 }
 
 /**
  * Pack registration input: bytes1(yrs) ++ bytes4(id) ++ bytes27(secret) = bytes32
- * Matches ProquintNFT.sol input layout.
+ * Matches `Registrar._decodeInput` in the deployed `Proquint` core.
  */
 export function packRegistrationData(
   years: number,
@@ -56,17 +100,6 @@ export function createCommitment(
     commitment,
     timestamp: Date.now(),
   }
-}
-
-export function saveCommitment(commitment: `0x${string}`, data: CommitmentData): void {
-  const commitments = JSON.parse(localStorage.getItem('commitments') || '{}')
-  commitments[commitment] = data
-  localStorage.setItem('commitments', JSON.stringify(commitments))
-}
-
-export function getCommitment(commitment: `0x${string}`): CommitmentData | null {
-  const commitments = JSON.parse(localStorage.getItem('commitments') || '{}')
-  return commitments[commitment] || null
 }
 
 export function checkCommitmentAge(timestamp: number): { ready: boolean; expired: boolean; waitTime?: number } {

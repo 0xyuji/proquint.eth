@@ -1,20 +1,70 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {
+    ProquintBaseTest,
+    ERC721Acceptor,
+    ERC721Rejector,
+    BatchTransferCaller,
+    BatchRegistrarCaller
+} from "./ProquintBase.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
 import {Registrar} from "src/Registrar.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 /// @dev Test-only external caller: proves public renewals can be grouped without a core role.
 contract BatchRenewProbe {
     function renewTwo(Registrar core, bytes5 first, bytes5 second, uint256 firstPrice, uint256 secondPrice)
-        external payable
+        external
+        payable
     {
         require(msg.value == firstPrice + secondPrice, "incorrect payment");
         core.renew{value: firstPrice}(first);
         core.renew{value: secondPrice}(second);
+    }
+}
+
+contract RenewRefundBurnProbe {
+    Registrar immutable core;
+    bytes4 immutable id;
+    bool public burned;
+
+    constructor(Registrar core_, bytes4 id_) {
+        core = core_;
+        id = id_;
+    }
+
+    function renewWithRefund(bytes5 input) external payable {
+        core.renew{value: msg.value}(input);
+    }
+
+    function commitWithRefund(bytes32 commitment) external payable {
+        core.commit{value: msg.value}(commitment);
+    }
+
+    receive() external payable {
+        core.rejectReserve(id);
+        burned = true;
+    }
+}
+
+contract WithdrawCallbackProbe {
+    Registrar immutable core;
+    address immutable nextOwner;
+
+    constructor(Registrar core_, address nextOwner_) {
+        core = core_;
+        nextOwner = nextOwner_;
+    }
+
+    function withdraw() external {
+        core.withdraw();
+    }
+
+    receive() external payable {
+        Config(address(core)).transferOwnership(nextOwner);
     }
 }
 
@@ -187,6 +237,61 @@ contract LifecycleTest is ProquintBaseTest {
         assertEq(registry.ownerOf(_tokenId(ID)), alice, "ownership unchanged");
     }
 
+    function test_renew_refundBurn_emitsRenewalBeforeBurn() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        RenewRefundBurnProbe payer = new RenewRefundBurnProbe(registrar, id);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.transferFrom(alice, address(payer), tokenId);
+
+        vm.deal(address(this), 1 ether);
+        vm.recordLogs();
+        payer.renewWithRefund{value: 1 ether}(bytes5(abi.encodePacked(uint8(1), id)));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertTrue(payer.burned(), "refund callback burned the reserve");
+        assertEq(logs.length, 2);
+        assertEq(logs[0].topics[0], keccak256("Renewed(bytes4,uint64)"));
+        assertEq(logs[1].topics[0], keccak256("Transfer(address,address,uint256)"));
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(tokenId);
+    }
+
+    function test_commit_refundBurn_emitsCommitBeforeBurn() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        RenewRefundBurnProbe payer = new RenewRefundBurnProbe(registrar, id);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.transferFrom(alice, address(payer), tokenId);
+
+        vm.deal(address(this), 1 ether);
+        vm.recordLogs();
+        payer.commitWithRefund{value: 1 ether}(keccak256("new commitment"));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertTrue(payer.burned());
+        assertEq(logs.length, 2);
+        assertEq(logs[0].topics[0], keccak256("Committed(bytes32,address)"));
+        assertEq(logs[1].topics[0], keccak256("Transfer(address,address,uint256)"));
+    }
+
+    function test_withdraw_emitsBeforeOwnerCallback() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        WithdrawCallbackProbe recipient = new WithdrawCallbackProbe(registrar, bob);
+        vm.prank(deployer);
+        registry.transferOwnership(address(recipient));
+
+        vm.recordLogs();
+        recipient.withdraw();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 2);
+        assertEq(logs[0].topics[0], keccak256("FeesWithdrawn(address,uint256)"));
+        assertEq(logs[1].topics[0], keccak256("OwnershipTransferred(address,address)"));
+        assertEq(registry.owner(), bob);
+    }
+
     function test_renew_twoYearRegistration_atOneYearRemaining() public {
         _commitAndRegister(alice, TEST_ID, 2, TEST_SECRET);
         bytes4 id = LibProquint.normalize(TEST_ID);
@@ -194,7 +299,8 @@ contract LifecycleTest is ProquintBaseTest {
         assertEq(exp - block.timestamp, 2 * REGISTRATION_PERIOD);
         vm.warp(uint256(exp) - REGISTRATION_PERIOD);
         bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
-        uint256 quote = registrar.renewPriceWei(1, exp - block.timestamp, false);
+        // The warp target leaves exactly one registration period; quote that boundary explicitly.
+        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD, false);
         assertEq(quote, 2 * PRICE_PER_YEAR, "exact one-year remaining costs 2P");
         vm.prank(bob); // attendance is paid, not restricted to owner
         registrar.renew{value: quote}(input);
@@ -207,7 +313,7 @@ contract LifecycleTest is ProquintBaseTest {
         uint64 exp = registry.expiry(uint256(uint32(id)));
         vm.warp(uint256(exp) - REGISTRATION_PERIOD + 1);
         bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
-        uint256 quote = registrar.renewPriceWei(1, exp - block.timestamp, false);
+        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD - 1, false);
         assertEq(quote, PRICE_PER_YEAR, "one second later costs P");
         vm.prank(bob);
         registrar.renew{value: quote}(input);
@@ -227,8 +333,11 @@ contract LifecycleTest is ProquintBaseTest {
         uint256 secondPrice = registrar.renewPriceWei(1, secondRemaining, LibProquint.isTwin(second));
         BatchRenewProbe caller = new BatchRenewProbe();
         caller.renewTwo{value: firstPrice + secondPrice}(
-            registrar, bytes5(abi.encodePacked(uint8(1), first)),
-            bytes5(abi.encodePacked(uint8(1), second)), firstPrice, secondPrice
+            registrar,
+            bytes5(abi.encodePacked(uint8(1), first)),
+            bytes5(abi.encodePacked(uint8(1), second)),
+            firstPrice,
+            secondPrice
         );
         assertEq(registry.expiry(uint256(uint32(first))), firstExpiry + REGISTRATION_PERIOD);
         assertEq(registry.expiry(uint256(uint32(second))), secondExpiry + REGISTRATION_PERIOD);

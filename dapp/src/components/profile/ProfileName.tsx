@@ -14,7 +14,8 @@ import { ActionButtons } from '../utils/ActionButtons'
 import { LoadingState } from '../utils/LoadingState'
 import { formatTimeRemaining } from '../utils/time'
 import { useOwnedNames } from '../../hooks/useOwnedNames'
-import { useEvents } from '../../hooks/EventIndexerContext'
+import { useCurrentTime } from '../../hooks/useCurrentTime'
+import { useEvents } from '../../hooks/useEvents'
 
 /**
  * Profile page for a single proquint name (/:cvcvc-cvcvc).
@@ -48,6 +49,13 @@ export function ProfileName() {
     args: proquintBytes4 ? [proquintBytes4] : undefined,
     query: { enabled: !!proquintBytes4 },
   })
+  const { data: phase } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'phase',
+    args: proquintBytes4 ? [proquintBytes4] : undefined,
+    query: { enabled: !!proquintBytes4, refetchInterval: 6_000 },
+  })
 
   const { data: ownerPrimaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
@@ -76,16 +84,20 @@ export function ProfileName() {
   const { items: ownerItems, loading: ownerItemsLoading } = useOwnedNames(proquintOwner as `0x${string}` | undefined)
   const { events, loading: eventsLoading, lastBlock } = useEvents()
 
-  const now = Math.floor(Date.now() / 1000)
+  const now = Math.floor(useCurrentTime() / 1000)
   const expiry = expiryTimestamp ? Number(expiryTimestamp) : 0
-  const isActive = expiry > now
-  const inGrace = !isActive && expiry > 0 && now <= expiry + CONSTANTS.GRACE_PERIOD
-  const inPremium = !isActive && expiry > 0 && now > expiry + CONSTANTS.GRACE_PERIOD && now <= expiry + CONSTANTS.GRACE_PLUS_PREMIUM
+  const isActive = phase !== undefined ? Number(phase) === 1 : expiry > now
+  const inGrace = phase !== undefined ? Number(phase) === 2
+    : !isActive && expiry > 0 && now <= expiry + CONSTANTS.GRACE_PERIOD
+  const inPremium = phase !== undefined ? Number(phase) === 3
+    : !isActive && expiry > 0 && now > expiry + CONSTANTS.GRACE_PERIOD && now < expiry + CONSTANTS.GRACE_PLUS_PREMIUM
+  const isFree = phase !== undefined ? Number(phase) === 0 : !isActive && !inGrace && !inPremium
 
   const statusLabel = isPrimary && isActive ? 'Primary'
     : isActive ? 'Reserve'
     : inGrace ? 'Grace Period'
     : inPremium ? 'Premium'
+    : isFree ? 'Available'
     : 'Expired'
   const statusColor = isPrimary && isActive ? 'var(--success)'
     : isActive ? 'var(--primary)'
@@ -140,6 +152,11 @@ export function ProfileName() {
           identiconId={proquintBytes4}
           identiconSize={200}
         />
+        {!isActive && (
+          <p style={{ textAlign: 'center', color: 'var(--text-dim)' }}>
+            The address above is the historical ERC-721 record holder, not the current live name owner.
+          </p>
+        )}
 
         {/* Info grid */}
         <div className="info-grid">
@@ -243,7 +260,7 @@ export function ProfileName() {
             <ActionButtons
               style={{ marginTop: '1.5rem' }}
               actions={[
-                { label: 'Extend', onClick: () => setShowExtendModal(true) },
+                ...(isActive || inGrace ? [{ label: 'Extend', onClick: () => setShowExtendModal(true) }] : []),
                 { label: isClearing ? 'Clearing…' : 'Clear Primary', onClick: handleClearPrimary, variant: 'secondary' },
               ]}
             />

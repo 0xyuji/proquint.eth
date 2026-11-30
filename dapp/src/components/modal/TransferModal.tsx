@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useCallback, useMemo, useState } from 'react'
+import { useAccount, usePublicClient, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { AddressInput } from '../utils/AddressInput'
 import { monoStyle, txHashStyle } from '../utils/styles'
 import { CONTRACTS } from '../../libs/contracts'
@@ -18,29 +18,30 @@ interface TransferModalProps {
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
 export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintName, expiryTimestamp }: TransferModalProps) {
+  if (!open) return null
+  return <TransferModalContent onClose={onClose} nameId={nameId} onBurnRequest={onBurnRequest} proquintName={proquintName} expiryTimestamp={expiryTimestamp} />
+}
+
+function TransferModalContent({ onClose, nameId, onBurnRequest, proquintName, expiryTimestamp }: Omit<TransferModalProps, 'open'>) {
   const [inputValue, setInputValue] = useState('')
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [feeWarning, setFeeWarning] = useState<string | null>(null)
+  const onAddressChange = useCallback((value: string) => {
+    setInputValue(value)
+    setFeeWarning(null)
+  }, [])
+  const onResolvedChange = useCallback((value: string | null) => {
+    setResolvedAddress(value)
+    setFeeWarning(null)
+  }, [])
   
   const { address } = useAccount()
+  const client = usePublicClient()
   const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
   const { isSuccess } = useWaitForTransactionReceipt({
     hash,
   })
-
-  useEffect(() => {
-    if (!open) {
-      setInputValue('')
-      setResolvedAddress(null)
-      setError(null)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (writeError) {
-      setError(writeError.message)
-    }
-  }, [writeError])
 
   const target = useMemo(() => (resolvedAddress || inputValue).trim(), [resolvedAddress, inputValue])
 
@@ -71,7 +72,7 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
     })
   }, [expiryTimestamp])
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!normalizedTarget) {
       setError('Enter a valid address, ENS name, or proquint owner')
       return
@@ -92,9 +93,41 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
       return
     }
 
+    if (normalizedTarget === address.toLowerCase()) {
+      setError('Self-transfers are not allowed. Choose another recipient.')
+      return
+    }
+
     setError(null)
     
     try {
+      if (!client) throw new Error('RPC unavailable')
+      if (normalizedTarget !== address.toLowerCase()) {
+        const [rawExpiry, receiverBalance, block] = await Promise.all([
+          client.readContract({
+            address: CONTRACTS.ProquintNFT, abi: PROQUINT_ABI,
+            functionName: 'expiry', args: [BigInt(nameId)],
+          }),
+          client.readContract({
+            address: CONTRACTS.ProquintNFT, abi: PROQUINT_ABI,
+            functionName: 'balanceOf', args: [normalizedTarget],
+          }),
+          client.getBlock(),
+        ])
+        const count = BigInt(receiverBalance as bigint) + 1n
+        const fee = count < 12n ? 7n * 86400n : count * 86400n
+        const expiry = BigInt(rawExpiry as bigint)
+        if (expiry <= block.timestamp) {
+          throw new Error('This name is no longer active.')
+        }
+        if (expiry < fee) {
+          throw new Error('Transfer time fee exceeds the stored expiry; the contract would revert.')
+        }
+        if (expiry - fee <= block.timestamp && !feeWarning) {
+          setFeeWarning('The receiver-side fee puts this name in grace immediately. Click Transfer again to confirm.')
+          return
+        }
+      }
       writeContract({
         address: CONTRACTS.ProquintNFT,
         abi: PROQUINT_ABI,
@@ -105,8 +138,6 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
       setError(err instanceof Error ? err.message : 'Failed to initiate transfer')
     }
   }
-
-  if (!open) return null
 
   return (
     <div style={overlayStyles}>
@@ -138,10 +169,10 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
         <div style={{ marginBottom: '1rem' }}>
           <AddressInput
             value={inputValue}
-            onChange={setInputValue}
+            onChange={onAddressChange}
             placeholder="0x... / ethereum.eth / CVCVC-CVCVC"
             showHelperText={false}
-            onResolvedChange={setResolvedAddress}
+            onResolvedChange={onResolvedChange}
             showResolvedSummary={false}
           />
         </div>
@@ -158,9 +189,10 @@ export function TransferModal({ open, onClose, nameId, onBurnRequest, proquintNa
           </div>
         )}
 
-        {error && (
-          <div style={errorStyles}>{error}</div>
+        {(error || writeError) && (
+          <div style={errorStyles}>{error || writeError?.message}</div>
         )}
+        {feeWarning && <div style={warningStyles}>{feeWarning}</div>}
 
         {hash && (
           <div style={{

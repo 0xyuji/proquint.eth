@@ -34,15 +34,14 @@ approaches without a new compiler or a specific, testable hypothesis.
 | **Inline pass** (revert of the shared-tail refactor): register, burns, renew, transfer, Registry views, Resolver store/route | **register −2,356; transferFrom −2,272; rejectReserve −2,293; renew@grace −2,394**; resolver ~±0 |
 | **Node-state removal**: dropped the core `_idsByNode` write/index and the node views; `NodeIndex` is an optional adapter caching `namehash4(id) -> id` | **register −22,843** (113,156 → 90,313); core floor drops to 2 cold slots |
 | **Validator inlining**: `_inSet` (2 callers → via_ir kept the call) folded into `_validateQuint`/`_validateLabel` as inlined `and(1, shr(byte, mask))` chains | `decode` **1,604 → 1,011 (−593)**, `decode1` 683 → 529; encode paths unchanged. Off-chain/test-only: no `src/` caller uses `decode` (TokenURI uses `encode1` on normalized halves), so zero core-tax impact |
-| **Burn slot packing**: `rejectReserve`/`cleanReserve` wrote `expiry = 0` and `owner = 0` as two SSTOREs to the same packed `Token` slot; now one `sstore(t.slot, 0)` | **−256 per burn** (the second store was zero→zero, cheap — the refund already lands on the first zeroing store; isolated A/B, don't trust cross-run diffs) |
-| **Write slot packing**: `register*` (3 paths) and `transferFrom` write `owner \| expiry<<160` once instead of writing both fields | operation-level A/B: fresh register **90,323 → 89,866 (−457)**; transfer max **65,860 → 65,440 (−420)**. The transfer whole-test delta (−877) also includes its register setup |
+| **Historical raw-slot packing**: burns used `sstore(t.slot, 0)` and writes used `owner \| expiry<<160` | At the time: −256/burn, −457/fresh register, −420/transfer max. **Superseded by typed struct writes** for maintainability; the current code is slower. See [`2026-11-23.md`](2026-11-23.md). |
 | **Marginal renewal quote factoring**: `(2^(floored + yrs) − 2^floored)` → `(2^yrs − 1) << floored` | `renew` median/max **−7 gas**, quote median/max **−7 gas**, deployed runtime **−2 bytes**; default profile A/B in [`gas-review-2026-11-23.md`](2026-11-23.md) |
 
 Historical sidecar gas snapshot:
 `forge snapshot --snap snapshots/stake.gas-snapshot --match-contract ReputationStakeTest`
 (13 tests). It is not a core optimization target.
 
-Test coverage: `forge test` = 295 tests (285 unit incl. 6 `NodeIndex` tests, 6 `CoreInvariant`
+Test coverage: `forge test` = 305 tests (295 unit incl. 6 `NodeIndex` tests, 6 `CoreInvariant`
 invariants, and 13 `ReputationStake` tests; 10 fork tests skip without RPC).
 
 Absolute aggregate medians are intentionally omitted: they vary with compiler and test-call mix.
@@ -66,7 +65,8 @@ Sidecar operation costs are out of core scope (see [`stake.md`](../deferred/stak
 ## 4. Simplification options
 
 **Adopted**
-- Packed `Token`/`Account` slots; `_totalSupply(uint32)`+`_owner` slot.
+- Packed `Token`/`Account` slots; `_totalSupply(uint32)`+`_owner` slot. Typed `Token` assignments
+  replace the historical raw-slot micro-optimization; the tradeoff is measured in the dated ledger.
 - Lazy default resolver (semantic change: `setResolverForId(id, 0)` now means "use default"; no opt-out).
 - `_resolverOf` is deleted on reclaim and both burns; a fresh mint writes nothing, so `0` always
   falls back to the live `defaultResolver`.

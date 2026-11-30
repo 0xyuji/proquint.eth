@@ -8,7 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RainbowKitProvider, darkTheme, lightTheme } from '@rainbow-me/rainbowkit'
 import { config } from './libs/wagmi.ts'
 import { CustomAvatar } from './components/utils/CustomAvatar'
-import { ThemeProvider, useThemeContext } from './hooks/ThemeContext'
+import { ThemeProvider } from './hooks/ThemeContext'
+import { useThemeContext } from './hooks/useThemeContext'
 
 const queryClient = new QueryClient()
 
@@ -63,6 +64,8 @@ function buildLightTheme() {
 const rkDark = buildDarkTheme()
 const rkLight = buildLightTheme()
 
+// Entry-point-only component; this module also mounts the root.
+// eslint-disable-next-line react-refresh/only-export-components
 function RainbowKitWrapper({ children }: { children: React.ReactNode }) {
   const { theme } = useThemeContext()
   return (

@@ -105,13 +105,8 @@ export const PROQUINT_ABI = [
   },
 
   // ============ Registry views ============
-  // No overloads: each key type has its own name (`ownerOfId` / `ownerOfNode`, …), so a call can
-  // never be resolved to the wrong argument shape. (`expiry` is the one overloaded pair, and it is
-  // unambiguous — `uint256` takes a bigint, `bytes4` takes a hex string.)
-  {
-    type: 'function', name: 'ownerOfNode', stateMutability: 'view',
-    inputs: [{ name: 'node', type: 'bytes32' }], outputs: [{ type: 'address' }],
-  },
+  // Node-keyed reads belong to the optional NodeIndex adapter, not the core.
+  // (`expiry` is the one overloaded pair: uint256 raw vs bytes4 effective.)
   {
     type: 'function', name: 'ownerOfId', stateMutability: 'view',
     inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'address' }],
@@ -127,10 +122,6 @@ export const PROQUINT_ABI = [
   {
     type: 'function', name: 'getNode', stateMutability: 'pure',
     inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'bytes32' }],
-  },
-  {
-    type: 'function', name: 'resolverOfNode', stateMutability: 'view',
-    inputs: [{ name: 'node', type: 'bytes32' }], outputs: [{ type: 'address' }],
   },
   {
     type: 'function', name: 'resolverOfId', stateMutability: 'view',

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { usePublicClient } from 'wagmi'
 import { normalize } from 'viem/ens'
 import { mainnet } from 'wagmi/chains'
@@ -23,6 +23,7 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null)
   const [resolveError, setResolveError] = useState<string | null>(null)
   const localClient = usePublicClient()
+  const inputVersion = useRef(0)
 
   // Create mainnet client for ENS resolution - memoize to prevent recreation
   const mainnetClient = useMemo(() => createPublicClient({
@@ -31,6 +32,8 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
   }), [])
 
   useEffect(() => {
+    let cancelled = false
+    const version = inputVersion.current
     const resolveInput = async () => {
       if (!value) {
         setResolvedAddress(null)
@@ -63,6 +66,7 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
               functionName: 'ownerOfId',
               args: [proquintId],
             })
+            if (cancelled || version !== inputVersion.current) return
             
             if (owner && owner !== '0x0000000000000000000000000000000000000000') {
               setResolvedAddress(owner as string)
@@ -72,7 +76,7 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
             } else {
               setResolveError('Proquint name not registered')
             }
-          } catch (err) {
+          } catch {
             setResolveError('Invalid proquint name')
           }
         }
@@ -83,13 +87,13 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
             const ensAddress = await mainnetClient.getEnsAddress({
               name: normalize(value),
             })
+            if (cancelled || version !== inputVersion.current) return
             
             if (ensAddress) {
               setResolvedAddress(ensAddress)
               if (onResolvedChange) onResolvedChange(ensAddress)
-            } else {
             }
-          } catch (err) {
+          } catch {
             setResolveError('Invalid ENS name')
           }
         }
@@ -102,19 +106,17 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
     }
 
     const timer = setTimeout(resolveInput, 500)
-    return () => clearTimeout(timer)
-  }, [value, localClient, mainnetClient])
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [value, localClient, mainnetClient, onResolvedChange])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newValue = e.target.value
+    inputVersion.current++
+    setResolvedAddress(null)
+    setResolveError(null)
+    setResolving(false)
+    onResolvedChange?.(null)
     onChange(newValue)
-    
-    // If resolved address exists and user is typing, use the resolved address
-    if (resolvedAddress && !newValue.startsWith('0x')) {
-      // Keep the resolved address in the background
-    } else {
-      setResolvedAddress(null)
-    }
   }
 
   // Use resolved address if available, otherwise use input value

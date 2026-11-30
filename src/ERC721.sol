@@ -12,7 +12,7 @@ interface IERC721Receiver {
 
 /**
  * @title ERC721
- * @notice Minimal, non-assembly ERC-721 per EIP-721 / EIP-165: ownership reads, approvals, and the
+ * @notice Minimal ERC-721 / EIP-165 surface: ownership reads, approvals, and the
  *         transfer surface with the receiver-side `expiry` fee and the primary transfer lock.
  * @dev Abstract component on `Config` — reads and writes the shared state mappings directly.
  */
@@ -69,6 +69,7 @@ abstract contract ERC721 is Config {
         // An unminted token has `owner_ == 0`, which can never match `msg.sender` and can
         // never hold an operator approval — the single auth check rejects it too.
         require(msg.sender == owner_ || _operatorApprovals[owner_][msg.sender], NotOwnerNorApproved());
+        require(to != owner_, ApprovalToCurrentOwner());
         _approvals[tokenId] = to;
         emit Approval(owner_, to, tokenId);
     }
@@ -87,7 +88,7 @@ abstract contract ERC721 is Config {
      *         `DEFAULT_TRANSFER_FEE` below `FEE_FREE_COUNT` owned IDs, then one day per ID —
      *         bounded at 255 days by the `MAX_IDS` balance cap, which stays below `GRACE_PERIOD`.
      *         A fee that lands `expiry` in the past puts the name on the normal
-     *         grace -> premium -> free path.
+     *         grace -> premium -> free path. Self-transfers revert rather than emit a no-op event.
      */
     function transferFrom(address from, address to, uint256 tokenId) public {
         address owner_ = _token[tokenId].owner;
@@ -98,32 +99,21 @@ abstract contract ERC721 is Config {
             msg.sender == from || _operatorApprovals[from][msg.sender] || msg.sender == _approvals[tokenId],
             NotOwnerNorApproved()
         );
+        require(from != to, TransferToSelf());
         require(_account[from].primary != tokenId, PrimaryLocked());
         uint64 exp = _token[tokenId].expiry;
         require(exp > block.timestamp, Expired());
 
-        // A self-transfer moves nothing — no fee, no balance churn.
-        if (from == to) {
-            delete _approvals[tokenId];
-            emit Transfer(from, to, tokenId);
-            return;
-        }
-
         uint256 count = _account[to].balance + 1;
         require(count <= MAX_IDS, TooManyIds());
-        // Pack `owner`+`expiry` into one slot store (two separate writes pay a second
-        // warm SSTORE on the same slot).
-        Token storage t = _token[tokenId];
-        uint256 slotValue = uint256(uint160(to)) | (uint256(exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days))) << 160);
+        uint64 newExpiry = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
         delete _approvals[tokenId];
         unchecked {
             --_account[from].balance;
             // forge-lint: disable-next-line(unsafe-typecast)
             _account[to].balance = uint16(count);
         }
-        assembly ("memory-safe") {
-            sstore(t.slot, slotValue)
-        }
+        _token[tokenId] = Token({owner: to, expiry: newExpiry});
         emit Transfer(from, to, tokenId);
     }
 

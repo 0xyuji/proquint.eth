@@ -21,9 +21,6 @@ contract MalformedDelegateResolver {
 }
 
 contract UniversalResolverTest is CoreFixture {
-
-
-
     bytes32 constant KEY_ADDR = keccak256("addr");
     bytes32 constant KEY_TEXT = keccak256("text");
     bytes4 constant CD_DECOMPRESS_SELECTOR = bytes4(keccak256("cdDecompress(bytes)"));
@@ -40,6 +37,7 @@ contract UniversalResolverTest is CoreFixture {
         _registerPrimary(alice, TEST_ID, TEST_SECRET);
         node = registry.getNode(TEST_ID);
     }
+
     function test_writeAndGet() public {
         vm.prank(alice);
         resolver.write(node, KEY_ADDR, abi.encode(alice));
@@ -111,6 +109,45 @@ contract UniversalResolverTest is CoreFixture {
         vm.prank(carol);
         vm.expectRevert(UniversalResolver.Unauthorized.selector);
         resolver.write(node, KEY_ADDR, abi.encode(carol));
+    }
+
+    function test_recordsPersistAcrossOwnershipChanges() public {
+        bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
+        vm.prank(alice);
+        resolver.write(node, keccak256(request), abi.encode(alice));
+
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.transferFrom(alice, bob, tokenId);
+        assertEq(_ownerByNode(node), bob);
+        assertEq(resolver.resolve("", request), abi.encode(alice), "old record remains served");
+        vm.prank(bob);
+        resolver.deleteRecord(node, keccak256(request));
+        assertEq(resolver.resolve("", request), "");
+    }
+
+    function test_permissionsAndDelegateReactivateOnReacquisition() public {
+        address carol = makeAddr("carol");
+        MockDelegateResolver delegate = new MockDelegateResolver();
+        bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
+        vm.startPrank(alice);
+        resolver.approve(node, carol, true);
+        resolver.setDelegate(node, address(delegate));
+        registry.clearPrimary();
+        uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
+        registry.transferFrom(alice, bob, tokenId);
+        vm.stopPrank();
+
+        assertFalse(resolver.isApproved(node, carol));
+        assertEq(resolver.resolve("", request), "");
+        vm.prank(bob);
+        registry.transferFrom(bob, alice, tokenId);
+        assertTrue(resolver.isApproved(node, carol), "old approval reactivated");
+        assertEq(resolver.resolve("", request), abi.encode(address(0xE11)), "old delegate reactivated");
+        vm.prank(carol);
+        resolver.write(node, KEY_TEXT, "still authorized");
     }
 
     function test_setDelegate() public {
@@ -441,6 +478,7 @@ contract UniversalResolverTest is CoreFixture {
         bytes32 arbitraryNode = keccak256(abi.encodePacked("example.eth"));
         assertEq(arbitraryNode, keccak256(abi.encodePacked("example.eth")));
     }
+
     function test_records_ownerScopedAfterTransfer() public {
         bytes32 key = keccak256("addr");
         vm.prank(alice);
@@ -470,5 +508,4 @@ contract SimpleContract {
     constructor(address owner_) {
         owner = owner_;
     }
-
 }

@@ -8,7 +8,9 @@ function getStoredTheme(): Theme {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored === 'light' || stored === 'dark') return stored
-  } catch {}
+  } catch {
+    // Storage may be unavailable.
+  }
   return 'dark'
 }
 
@@ -17,7 +19,9 @@ export function useTheme() {
 
   const setTheme = useCallback((t: Theme) => {
     setThemeState(t)
-    try { localStorage.setItem(STORAGE_KEY, t) } catch {}
+    try { localStorage.setItem(STORAGE_KEY, t) } catch {
+      // Theme still applies when storage is unavailable.
+    }
   }, [])
 
   const toggle = useCallback(() => {

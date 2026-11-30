@@ -14,9 +14,10 @@ export function ProquintInput({ value, onChange, showRandom = true, showBytes4 =
   const [hexInput, setHexInput] = useState('')
   const editingHex = useRef(false)
 
-  // Sync proquint halves + hex from external value changes (not from hex editing)
+  // Sync externally supplied values without remounting the focused inputs.
   useEffect(() => {
     const [a = '', b = ''] = value.split('-')
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFirst(a)
     setSecond(b)
     if (!editingHex.current && showBytes4) {

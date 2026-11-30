@@ -1,12 +1,12 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useAccount, useChainId, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useAccount, useChainId, usePublicClient, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { RegistrationSetup } from './RegistrationSetup'
 import { TransactionStatus } from './TransactionStatus'
 import { CommitmentWaiting } from './CommitmentWaiting'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
 import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { validateProquint, proquintToBytes4, calculatePrice, isTwin, bytes4ToProquint, generateRandomBytes } from '../../libs/proquint'
-import { createCommitment, saveCommitment, checkCommitmentAge, type CommitmentData } from '../../libs/commitment'
+import { createCommitment, checkCommitmentAge, savePendingReveal, loadPendingReveal, clearPendingReveal, type CommitmentData } from '../../libs/commitment'
 import { useAvailability } from '../../hooks/useAvailability'
 
 type Step = 'setup' | 'commit' | 'wait' | 'register'
@@ -14,6 +14,7 @@ type Step = 'setup' | 'commit' | 'wait' | 'register'
 export function RegisterForm() {
   const { address } = useAccount()
   const chainId = useChainId()
+  const publicClient = usePublicClient()
   const [proquint, setProquint] = useState('')
   const [years, setYears] = useState(1)
   const [receiver, setReceiver] = useState('')
@@ -36,7 +37,17 @@ export function RegisterForm() {
 
   const { availability } = useAvailability(proquint)
   const { writeContract, data: hash, isPending, error: writeError, reset } = useWriteContract()
-  const { isLoading: isConfirming, isSuccess, error: txError } = useWaitForTransactionReceipt({ hash })
+  const { data: receipt, isLoading: isConfirming, isSuccess, error: txError } = useWaitForTransactionReceipt({ hash })
+
+  // Persist the hash as soon as the wallet submits; a reload during confirmation must not
+  // lose the secret. Restoration only offers reveal after the commitment exists on-chain.
+  useEffect(() => {
+    if (step === 'commit' && hash && commitmentData && address) {
+      savePendingReveal(chainId, CONTRACTS.ProquintNFT, address, {
+        data: commitmentData, transactionHash: hash,
+      })
+    }
+  }, [step, hash, commitmentData, chainId, address])
 
   // Price in wei based on years and twin status
   const price = useMemo(() => {
@@ -142,18 +153,60 @@ export function RegisterForm() {
     }
   }, [step, commitTxConfirmed, commitmentData])
 
-  // Handle commit tx confirmation
+  // Restore only a confirmed, still-unconsumed commitment for this chain/deployment/wallet.
   useEffect(() => {
-    if (isSuccess && step === 'commit' && commitmentData && !commitTxConfirmed && hash) {
-      const confirmTime = Date.now()
-      const updatedCommitment = { ...commitmentData, timestamp: confirmTime }
-      setCommitmentData(updatedCommitment)
-      setCommitTxConfirmed(true)
-      setCommitTxHash(hash)
-      setStep('wait')
-      setError(null)
+    if (!address || !publicClient || step !== 'setup') return
+    const pending = loadPendingReveal(chainId, CONTRACTS.ProquintNFT, address)
+    if (!pending) return
+    let cancelled = false
+    const restore = async () => {
+      try {
+        const committedAt = await publicClient.readContract({
+          address: CONTRACTS.ProquintNFT, abi: REGISTRAR_ABI,
+          functionName: 'commitments', args: [pending.data.commitment],
+        }) as bigint
+        if (cancelled || committedAt === 0n) return
+        const id = `0x${pending.data.data.slice(4, 12)}` as `0x${string}`
+        setProquint(bytes4ToProquint(id))
+        setYears(parseInt(pending.data.data.slice(2, 4), 16))
+        setResolvedReceiver(pending.data.receiver || address)
+        setReceiver(pending.data.receiver || address)
+        setCommitmentData({ ...pending.data, timestamp: Number(committedAt) * 1000 })
+        setCommitTxHash(pending.transactionHash)
+        setCommitTxConfirmed(true)
+        setStep('wait')
+      } catch {
+        // RPC unavailable; retain the saved intent for a later retry/reload.
+      }
     }
-  }, [isSuccess, step, commitmentData, commitTxConfirmed, hash])
+    void restore()
+    return () => { cancelled = true }
+  }, [address, chainId, publicClient, step])
+
+  // Record the *block* timestamp, not the browser's receipt-observation time.
+  useEffect(() => {
+    if (!isSuccess || step !== 'commit' || !commitmentData || commitTxConfirmed || !hash || !receipt || !address || !publicClient) return
+    let cancelled = false
+    const confirm = async () => {
+      try {
+        const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber })
+        if (cancelled) return
+        const updated = { ...commitmentData, timestamp: Number(block.timestamp) * 1000 }
+        savePendingReveal(chainId, CONTRACTS.ProquintNFT, address, {
+          data: updated, transactionHash: hash,
+        })
+        setCommitmentData(updated)
+        setCommitTxConfirmed(true)
+        setCommitTxHash(hash)
+        setStep('wait')
+        setError(null)
+      } catch {
+        if (!cancelled) setError('Unable to read the commit block. Retry after refreshing.')
+      }
+    }
+    void confirm()
+    return () => { cancelled = true }
+  }, [isSuccess, step, commitmentData, commitTxConfirmed, hash, receipt, address, publicClient, chainId])
 
   // Handle errors
   useEffect(() => {
@@ -165,21 +218,33 @@ export function RegisterForm() {
           setStep('setup')
           setCommitmentData(null)
           setCommitTxConfirmed(false)
-        } else if (step === 'register') {
-          setStep('wait')
         }
       } else {
         setError('Transaction failed: ' + errorMsg.slice(0, 100))
       }
+      if (step === 'register') {
+        reset()
+        setStep('wait')
+      }
     }
-  }, [writeError, step])
+  }, [writeError, step, reset])
 
   useEffect(() => {
     if (txError) {
       setError('Transaction failed: ' + txError.message.slice(0, 100))
       if (step === 'commit') setStep('setup')
+      if (step === 'register') {
+        reset()
+        setStep('wait')
+      }
     }
-  }, [txError, step])
+  }, [txError, step, reset])
+
+  useEffect(() => {
+    if (step === 'register' && isSuccess && address) {
+      clearPendingReveal(chainId, CONTRACTS.ProquintNFT, address)
+    }
+  }, [step, isSuccess, address, chainId])
 
   // Auto-hide error after 5 seconds
   useEffect(() => {
@@ -190,6 +255,7 @@ export function RegisterForm() {
   }, [error])
 
   const resetToSetup = () => {
+    if (address) clearPendingReveal(chainId, CONTRACTS.ProquintNFT, address)
     setStep('setup')
     setProquint('')
     setCommitmentData(null)
@@ -246,8 +312,10 @@ export function RegisterForm() {
       receiver: finalReceiver as `0x${string}`,
       isReserve,
       isPremium,
+      wallet: address,
+      chainId,
+      contract: CONTRACTS.ProquintNFT,
     }
-    saveCommitment(commitment.commitment, commitmentWithReceiver)
     setCommitmentData(commitmentWithReceiver)
     setStep('commit')
   }
@@ -255,12 +323,38 @@ export function RegisterForm() {
   const handleRegister = async () => {
     if (!commitmentData) return
 
-    const { ready, expired } = checkCommitmentAge(commitmentData.timestamp)
+    if (!publicClient || !address) return
+    if (commitmentData.wallet?.toLowerCase() !== address.toLowerCase()
+      || commitmentData.chainId !== chainId
+      || commitmentData.contract?.toLowerCase() !== CONTRACTS.ProquintNFT.toLowerCase()) {
+      setError('Switch back to the wallet and deployment used for this commitment.')
+      return
+    }
+    // The contract, not the browser clock, decides the reveal window.
+    let committedAt: bigint
+    let chainTime: bigint
+    try {
+      committedAt = await publicClient.readContract({
+        address: CONTRACTS.ProquintNFT, abi: REGISTRAR_ABI,
+        functionName: 'commitments', args: [commitmentData.commitment],
+      }) as bigint
+      chainTime = (await publicClient.getBlock()).timestamp
+    } catch {
+      setError('Cannot check the commitment on-chain. Please retry.')
+      return
+    }
+    const { ready, expired } = committedAt === 0n
+      ? { ready: false, expired: true }
+      : {
+          ready: chainTime >= committedAt + BigInt(CONSTANTS.MIN_COMMITMENT_AGE),
+          expired: chainTime > committedAt + BigInt(CONSTANTS.MAX_COMMITMENT_AGE),
+        }
 
     if (expired) {
       setError('Commitment expired (25 min limit). Please start over.')
       setStep('setup')
       setCommitmentData(null)
+      clearPendingReveal(chainId, CONTRACTS.ProquintNFT, address)
       return
     }
 
@@ -401,7 +495,7 @@ export function RegisterForm() {
           receiverInput={receiver}
           userAddress={address}
           onRegister={handleRegister}
-          onCancel={() => { setStep('setup'); setCommitmentData(null); setCommitTxConfirmed(false); setCommitTxHash(null); }}
+          onCancel={() => { setStep('setup'); setCommitmentData(null); setCommitTxConfirmed(false); setCommitTxHash(null); if (address) clearPendingReveal(chainId, CONTRACTS.ProquintNFT, address) }}
         />
       )}
 
@@ -417,7 +511,7 @@ export function RegisterForm() {
           receiverAddress={resolvedReceiver && resolvedReceiver !== address ? resolvedReceiver : undefined}
           receiverInput={receiver}
           userAddress={address}
-          onCancel={() => { setStep('setup'); setCommitmentData(null); setCommitTxConfirmed(false); }}
+          onCancel={() => { setStep('wait'); reset() }}
           onViewName={proquint ? () => { window.location.href = `/${proquint}` } : undefined}
           onRegisterAnother={resetToSetup}
         />

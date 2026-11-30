@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useAccount } from 'wagmi'
 import { loadConfig, saveConfig, resetConfig, PRESETS, type AppConfig } from '../../libs/config'
+import { CONTRACTS } from '../../libs/contracts'
 import { monoStyle, inputStyle as sharedInputStyle } from '../utils/styles'
 import { clearCache } from '../../libs/eventCache'
 import { ToggleButtons } from '../utils/ToggleButtons'
-import { useThemeContext } from '../../hooks/ThemeContext'
-import { useEvents } from '../../hooks/EventIndexerContext'
+import { useThemeContext } from '../../hooks/useThemeContext'
+import { useEvents } from '../../hooks/useEvents'
 
 interface ConfigModalProps {
   open: boolean
@@ -50,39 +51,46 @@ const labelStyle: React.CSSProperties = {
 }
 
 export function ConfigModal({ open, onClose }: ConfigModalProps) {
+  if (!open) return null
+  return <ConfigModalContent onClose={onClose} />
+}
+
+function ConfigModalContent({ onClose }: { onClose: () => void }) {
   const [cfg, setCfg] = useState<AppConfig>(loadConfig)
   const [saved, setSaved] = useState(false)
+  const [configError, setConfigError] = useState('')
   const { theme, toggle } = useThemeContext()
   const { events, loading, lastBlock, refetch } = useEvents()
   const { address, chainId } = useAccount()
   const [cacheCleared, setCacheCleared] = useState(false)
   const [activeSection, setActiveSection] = useState<Section>(null)
 
-  useEffect(() => {
-    if (open) {
-      setCfg(loadConfig())
-      setSaved(false)
-      setCacheCleared(false)
-      setActiveSection(null)
-    }
-  }, [open])
-
   // Close on Escape
   useEffect(() => {
-    if (!open) return
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [open, onClose])
+  }, [onClose])
 
   const toggleSection = (s: Section) => setActiveSection(prev => prev === s ? null : s)
 
   const update = (patch: Partial<AppConfig>) => {
     setCfg(prev => ({ ...prev, ...patch }))
     setSaved(false)
+    setConfigError('')
+  }
+
+  const validNetwork = () => {
+    if (!Number.isSafeInteger(cfg.chainId) || cfg.chainId <= 0
+      || (cfg.chainId !== 1 && cfg.chainId !== 31337 && !/^https?:\/\/\S+$/.test(cfg.rpcUrl))) {
+      setConfigError('Set a valid chain ID and HTTP RPC endpoint for custom networks.')
+      return false
+    }
+    return true
   }
 
   const handleSaveAndReload = () => {
+    if (!validNetwork()) return
     saveConfig(cfg)
     window.location.reload()
   }
@@ -94,7 +102,14 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
   }
 
   const handleSave = () => {
+    if (!validNetwork()) return
+    const previous = loadConfig()
     saveConfig(cfg)
+    if (previous.chainId !== cfg.chainId || previous.rpcUrl !== cfg.rpcUrl
+      || previous.contractAddress.toLowerCase() !== cfg.contractAddress.toLowerCase()) {
+      window.location.reload()
+      return
+    }
     setSaved(true)
   }
 
@@ -108,8 +123,6 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
 
   const isAnvil = cfg.chainId === 31337
   const isMainnet = cfg.chainId === 1
-
-  if (!open) return null
 
   return (
     <div
@@ -223,6 +236,7 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
             </div>
 
             {/* Actions */}
+            {configError && <p role="alert" style={{ color: 'var(--danger)' }}>{configError}</p>}
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button onClick={handleSave} className="secondary" style={{ flex: 1, padding: '0.65rem', fontSize: '0.85rem' }}>
                 Save
@@ -295,7 +309,7 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
                 className="secondary"
                 onClick={() => {
                   if (address && chainId) {
-                    clearCache(address, chainId)
+                     clearCache(address, chainId, CONTRACTS.ProquintNFT)
                     setCacheCleared(true)
                     refetch() // Trigger re-fetch after clearing cache
                     setTimeout(() => setCacheCleared(false), 2000)

@@ -29,7 +29,6 @@ function useSlotMachine(intervalMs = 6000) {
     try { return proquintToBytes4(name) } catch { return '0x00000000' }
   })
   const targetRef = useRef<string[]>([])
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const startSpin = useCallback(() => {
     const name = generateRandomProquint()
@@ -79,7 +78,6 @@ function useSlotMachine(intervalMs = 6000) {
     return () => {
       clearTimeout(initialTimeout)
       clearInterval(id)
-      if (timerRef.current) clearTimeout(timerRef.current)
     }
   }, [startSpin, intervalMs])
 

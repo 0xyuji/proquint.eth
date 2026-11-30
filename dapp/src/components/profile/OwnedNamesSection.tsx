@@ -1,4 +1,5 @@
 import { LoadingState } from '../utils/LoadingState'
+import { useCurrentTime } from '../../hooks/useCurrentTime'
 
 interface OwnedNameLike {
   id: string
@@ -17,6 +18,7 @@ interface OwnedNamesSectionProps {
  * All names owned by an address — primary flagged, reserves listed with expiry.
  */
 export function OwnedNamesSection({ items, loading, onItemClick }: OwnedNamesSectionProps) {
+  const now = Math.floor(useCurrentTime() / 1000)
   if (items.length === 0 && !loading) return null
 
   return (
@@ -48,7 +50,6 @@ export function OwnedNamesSection({ items, loading, onItemClick }: OwnedNamesSec
             </thead>
             <tbody>
               {items.map((item) => {
-                const now = Math.floor(Date.now() / 1000)
                 const expiry = Number(item.expiry)
                 const isExpired = expiry > 0 && expiry <= now
                 const expiryLabel = expiry > 0

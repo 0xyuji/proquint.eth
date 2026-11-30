@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { txHashStyle } from '../utils/styles'
 import { explorerTxUrl } from '../../libs/config'
@@ -13,6 +13,11 @@ interface RejectModalProps {
 }
 
 export function RejectModal({ open, onClose, nameId, proquintName }: RejectModalProps) {
+  if (!open) return null
+  return <RejectModalContent onClose={onClose} nameId={nameId} proquintName={proquintName} />
+}
+
+function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalProps, 'open'>) {
   const [error, setError] = useState<string | null>(null)
 
   const { address } = useAccount()
@@ -20,14 +25,6 @@ export function RejectModal({ open, onClose, nameId, proquintName }: RejectModal
   const { isSuccess } = useWaitForTransactionReceipt({
     hash,
   })
-
-  useEffect(() => {
-    if (writeError) setError(writeError.message)
-  }, [writeError])
-
-  useEffect(() => {
-    if (!open) setError(null)
-  }, [open])
 
   const handleConfirm = () => {
     if (!address) {
@@ -43,8 +40,6 @@ export function RejectModal({ open, onClose, nameId, proquintName }: RejectModal
       args: [nameId],
     })
   }
-
-  if (!open) return null
 
   const overlayStyles: React.CSSProperties = {
     position: 'fixed',
@@ -125,8 +120,8 @@ export function RejectModal({ open, onClose, nameId, proquintName }: RejectModal
           grace/premium it must ride out the lifecycle.
         </div>
 
-        {error && (
-          <div style={errorStyles}>{error}</div>
+        {(error || writeError) && (
+          <div style={errorStyles}>{error || writeError?.message}</div>
         )}
 
         {hash && (

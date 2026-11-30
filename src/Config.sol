@@ -24,8 +24,10 @@ abstract contract Config {
     error InvalidOwner();
     error NonexistentToken();
     error NotOwnerNorApproved();
+    error ApprovalToCurrentOwner();
     error TransferFromIncorrectOwner();
     error TransferToZeroAddress();
+    error TransferToSelf();
     error UnsafeRecipient();
     error InvalidOperator();
     // Registrar / business

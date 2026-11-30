@@ -114,7 +114,9 @@ These mechanisms add economic friction and bound specific griefing surfaces. The
 of personhood or complete Sybil resistance**: an actor can use multiple addresses and transactions.
 See [`specs/scope.md`](specs/scope.md) for claims and pricing research requirements.
 
-- **Commit-reveal**: 25-second minimum delay prevents front-running. Commitments expire after 25 minutes.
+- **Commit-reveal**: a 25-second minimum delay and recipient-bound digest prevent a copied
+  reveal from redirecting a mint to the copier. Independent commitments can still compete for an
+  available name. Commitments expire after 25 minutes.
 - **Non-refundable commit fee**: 1 szabo per `commit`, swept by `withdraw()`.
 - **Transient no-batching guard**: commit and registration/re-entry points require `tload(0) == 0` then `tstore(0, 1)`, preserving the reveal delay. Transfers and renewals remain batchable.
 - **Reserve system**: transfers and reserve registrations land in the recipient's reserve. The recipient calls `setPrimary` to make one primary.
@@ -122,6 +124,9 @@ See [`specs/scope.md`](specs/scope.md) for claims and pricing research requireme
   - `count < 12`: flat **7 days**
   - `count >= 12`: **1 day per owned ID** — the `MAX_IDS = 255` balance cap bounds it at **255 days**
   The bound is below the 300-day grace, so a transfer can never consume more than the grace window — even in the worst case the name stays recoverable.
+- **No self-transfers**: `from == to` reverts `TransferToSelf` (including safe transfers);
+  approvals are not cleared by a rejected transfer. This intentional ERC-721 interoperability
+  restriction needs client/marketplace validation; see [`specs/core/edges.md`](specs/core/edges.md).
 - **Grace, not a second clock**: if a fee pushes `expiry` into the past, the name enters the normal 300-day grace → 65-day premium → available path. Since the fee cap (255d) is below grace (300d), at least ~45 days of grace always remain — a transfer can never make a name instantly available.
 - **One primary per address**: `register`/`registerPremium` enforce that the address has no existing primary (a pointer to a fully-lapsed name self-clears).
 - **Balance cap**: max 255 owned IDs per address (primary + reserve), enforced on registration and transfer.
@@ -171,8 +176,9 @@ The resolver accepts **any bytes32 namehash** — it's not specific to Proquint.
 
 ```shell
 forge build
-forge test -v                 # 295 tests: 285 unit + 10 fork
+forge test -v                 # 305 tests: 295 unit + 10 fork
 forge test --gas-report
+cd dapp && npm run lint && npm run build  # UI checks; no automated dapp tests yet
 ```
 
 ## License

@@ -8,7 +8,7 @@ Registrar, ERC721` over shared `Config`) with **no privileged add-on hook**, plu
 optional `NodeIndex` namehash-format adapter. Standard ERC-721 receiver callbacks, ETH
 refunds/withdrawal, and metadata generation remain external-call surfaces. The stake sidecar and
 bridge are retained composition experiments, not active scope or deployment requirements. The core is
-bytes4-only (no node state). 295 tests green (285 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 305 tests green (295 unit incl. a core state-machine invariant suite,
 6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -22,8 +22,9 @@ transfer rules, and the minimal resolver pointer. Preserve one registration-side
 transaction. Next work must be a core invariant, pricing/economic-abuse experiment, failure case,
 simplification, or controlled gas measurement. Per-address limits and transaction friction are not
 proof of unique humans; research must model address splitting and multi-transaction actors. Do not
-expand the stake/permanent-buy sidecar, bridge, dapp, governance, migration operations, or
-speculative add-ons in this pass. Existing optional modules remain in the tree as evidence only.
+expand the stake/permanent-buy sidecar, bridge, governance, migration operations, or
+speculative add-ons in this pass. The dapp is reviewed only as an existing integration surface;
+it does not change core scope. Existing optional modules remain in the tree as evidence only.
 The authoritative boundary and research order are in [`specs/scope.md`](specs/scope.md).
 
 **Attendance is paid renewal by anyone**, not annual owner authentication. The base price makes
@@ -58,7 +59,7 @@ they cannot hide the public ID or current ERC-721 owner.
       remain); `NULL_ID`/`CONTROL_ID` tombstones; commitment bound to deployment + chain.
 - [x] **Bytes4-only core**: `_idsByNode`/`ownerOfNode`/`resolverOfNode`/`setResolverForNode` removed;
       `getNode` kept as a pure convenience. Node reads via the adapter; writes via `setResolverForId`
-      (ABI break documented in `specs/design.md`).
+       (ABI break documented in `specs/core/registry.md`).
 
 ### Registrar / pricing
 - [x] Commit-reveal (25s–25min, 1 szabo fee); exponential `(2^yrs − 1) × 365 szabo`, 5× twins;
@@ -68,7 +69,7 @@ they cannot hide the public ID or current ERC-721 owner.
 
 ### Token / fee
 - [x] Receiver-side transfer fee (7d, then 1d/ID, cap 255d < grace); `MAX_IDS = 255`;
-      self-transfer short-circuit.
+      self-transfers revert `TransferToSelf` (intentional non-standard ERC-721 restriction).
 
 ### Deferred bridge artifact / active resolver compatibility
 - [x] One-way L1→L2 mirror; adapter gated to the manager; OP Stack framing; `L2Registry.setOwner`
@@ -88,7 +89,8 @@ they cannot hide the public ID or current ERC-721 owner.
       removed). Tier-1/2 micros.
       **Hot paths fully inline** (register/burn/renew/transfer/views/resolver): register −2,356,
       transferFrom −2,272, renew −2,394, burns −2,293 vs shared tails. Per-call `register` now
-      **89,866** (was 113,156); storage floor ≈ 44.2k (was 66.3k).
+      **90,209** with typed `Token` writes (raw-slot variant: 89,866); storage floor ≈ 44.2k.
+      Typed writes are a readability choice, not a gas win.
 
 ### Node adapter (details in `specs/compat/namehash.md`)
 - [x] `src/NodeIndex.sol`: permissionless `index`/`indexBatch` cache `namehash4(id) → id`;
@@ -120,6 +122,41 @@ they cannot hide the public ID or current ERC-721 owner.
 
 ## To do
 
+### Next review work (ordered; dapp is a client, not a core feature)
+- [ ] **P0: reserve/refund redesign decision** — settle recipient consent, self-only
+      premium primary, refund entitlement/formula/escrow and burn-to-premium timing
+      before changing live economics. See
+      [`specs/economics/reserve-refund-decision.md`](specs/economics/reserve-refund-decision.md).
+- [ ] **P0: transfer policy review** — self-transfers now revert `TransferToSelf`; verify
+      marketplace/ERC-721 integration assumptions and fuzz rollback of approval, balances and
+      expiry across owner/operator/safe entry points. See [`specs/core/edges.md`](specs/core/edges.md).
+- [ ] **P1: core and adapter cleanup decisions** — decide whether a fully-free primary should be
+      permissionlessly cleanable when the holder cannot clear it, and test resolver record and
+      approval/delegate behavior after transfer/reacquisition. Keep adapter policy outside core.
+- [ ] **P2: typed-write gas tradeoff** — retain packed `Token` typed assignments as requested;
+      do not count the historical raw-slot gas wins as current (+343 gas/fresh register,
+      +335 gas/non-self transfer max, +299 runtime bytes). New proposals need same-profile
+      Solc A/B and a concrete readability/correctness benefit.
+- [ ] **P1: exercise dapp registration recovery end to end** — add a UI test runner and simulate
+      commit → reload during/after confirmation → reveal, failed reveal → retry, wallet switch,
+      expired/consumed commitment, and unavailable localStorage. Verify on-chain block time and
+      that saved secrets never cross chain/deployment/wallet boundaries.
+- [ ] **P1: isolate client identity and input races** — test an address lookup finishing after
+      the user edits the field; test two configured contract addresses on the same chain with
+      cached history. Check indexer live-feed behavior and invalidation on chain/wallet changes.
+- [ ] **P2: lifecycle UX and transfers** — add UI tests for the receiver-side fee warning when
+      transfer moves expiry into grace (subtract from raw expiry, not remaining time), and for
+      `phase` versus the raw historical ERC-721 owner. Refresh the remaining date-sensitive
+      screens at lifecycle boundaries and re-quote premium immediately before reveal.
+- [ ] **P2: registration callbacks and independent competition** — fuzz refund callbacks from
+      `register*`/`renew` (renewal reentry is intentionally allowed), and test aged independent
+      commitments competing for a newly free ID. Do not describe copied-reveal protection as
+      general front-running prevention.
+- [ ] **P3: format and deployment checks** — add shared contract/client encoding vectors and
+      validate custom-chain RPC ID and configured contract bytecode before enabling writes.
+- [ ] **P3: research gates** — price/address-splitting sensitivity, sponsored abandoned names,
+      resolver record/reacquired-owner permissions, admin posture and external security review.
+
 ### Research (gates before freeze — `specs/design-review.md`)
 - [ ] **Pricing sensitivity refresh** — test base annual cost, exponential prepayment, twin
       multiplier, premium curve, commit fee, and transfer fee independently across ETH-price and
@@ -134,8 +171,9 @@ they cannot hide the public ID or current ERC-721 owner.
       swap overhead only at >=0.1 ETH balances; the exploit/depeg tail (12yr p5 = 0) exceeds the
       whole benefit. The result remains historical; yield is outside current scope.
 - [x] **Q3 commit-reveal MEV simulation** — `specs/research/q3-mev-sim.py`: recipient-bound
-      commitments make reveal front-running valueless; consumption griefing is 1000x
-      cost-asymmetric against the attacker and never loses the name. Not falsified. — is the 25s–25min window sufficient?
+       commitments prevent a copied reveal from redirecting ownership. Its consumption-griefing
+       model is not a model of independent competing commitments or all mempool strategies;
+       test those separately before claiming the 25s–25min window is sufficient.
 - [x] **Q4 small migration rehearsal** — `test/Migration.t.sol`: five cooperative names
       re-registered on a fresh core; owner reveals primary, operator reveals reserves in separate
       transactions after new-core opt-in, paying exact quotes. Checks owners, primary, balances, supply and terms
@@ -186,7 +224,8 @@ they cannot hide the public ID or current ERC-721 owner.
       primary; refund recipient's guarded commit reentry fails without storing its commitment.
       Broader callback interleaving fuzzing remains a pre-freeze research item.
 - [x] **Resolver `approval` hygiene** — decision: owner-scoped approvals are inert after transfer;
-      no clearing write/hook added. Documented in `specs/compat/resolver.md`.
+       they can reactivate if the same address reacquires the name. No clearing write/hook added.
+       Documented in `specs/compat/resolver.md`.
 
 ### Sidecar (optional follow-ups, `specs/deferred/stake.md` §8)
 - [x] **End-to-end sidecar test** — `test_fullLifecycle_registerRenewSell` (commit → staked
@@ -218,6 +257,6 @@ they cannot hide the public ID or current ERC-721 owner.
 ## Verification
 ```shell
 forge build
-forge test          # 295 tests (285 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 305 tests (295 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas/README.md §1)
 ```

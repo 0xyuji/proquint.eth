@@ -208,7 +208,9 @@ function safeDecodeBase64(value: string): string | null {
     }
   }
 
-  const nodeBuffer = (globalThis as Record<string, any>)?.Buffer
+  const nodeBuffer = (globalThis as typeof globalThis & {
+    Buffer?: { from: (value: string, encoding: string) => { toString: (encoding: string) => string } }
+  }).Buffer
   if (nodeBuffer) {
     try {
       return nodeBuffer.from(value, 'base64').toString('utf-8')

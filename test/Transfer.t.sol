@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {
+    ProquintBaseTest,
+    ERC721Acceptor,
+    ERC721Rejector,
+    BatchTransferCaller,
+    BatchRegistrarCaller
+} from "./ProquintBase.sol";
 import {IERC721Receiver} from "src/ERC721.sol";
 import {Proquint} from "src/Proquint.sol";
 import {Config} from "src/Config.sol";
@@ -110,8 +116,7 @@ contract TransferTest is ProquintBaseTest {
         assertEq(registry.expiry(ID), expiryBefore - DEFAULT_FEE, "receiver-side fee");
     }
 
-    function test_transferFrom_self() public {
-        // A self-transfer moves nothing: no time fee, no balance churn — just clears approval.
+    function test_transferFrom_revert_self() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint64 expiryBefore = registry.expiry(ID);
@@ -121,12 +126,42 @@ contract TransferTest is ProquintBaseTest {
         vm.prank(alice);
         registry.approve(bob, tokenId);
         vm.prank(alice);
+        vm.expectRevert(Config.TransferToSelf.selector);
         registry.transferFrom(alice, alice, tokenId);
 
         assertEq(registry.ownerOf(tokenId), alice);
         assertEq(registry.balanceOf(alice), 1);
-        assertEq(registry.expiry(ID), expiryBefore, "no fee on self-transfer");
-        assertEq(registry.getApproved(tokenId), address(0));
+        assertEq(registry.expiry(ID), expiryBefore, "reverted transfer leaves expiry unchanged");
+        assertEq(registry.getApproved(tokenId), bob, "reverted transfer retains approval");
+    }
+
+    function test_transferFrom_revert_self_approvedOperator() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.approve(bob, tokenId);
+        vm.prank(bob);
+        vm.expectRevert(Config.TransferToSelf.selector);
+        registry.transferFrom(alice, alice, tokenId);
+        assertEq(registry.getApproved(tokenId), bob);
+        assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_transferFrom_revert_self_primary() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        vm.expectRevert(Config.TransferToSelf.selector);
+        registry.transferFrom(alice, alice, tokenId);
+    }
+
+    function test_safeTransferFrom_revert_self() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        vm.expectRevert(Config.TransferToSelf.selector);
+        registry.safeTransferFrom(alice, alice, tokenId);
     }
 
     function test_transferFrom_revert_toZero() public {
@@ -274,7 +309,6 @@ contract TransferTest is ProquintBaseTest {
         registry.safeTransferFrom(alice, address(rejector), tokenId);
     }
 
-
     // ── Balance / approvals ─────────────────────────────────────────
 
     function test_balanceOf() public {
@@ -305,6 +339,24 @@ contract TransferTest is ProquintBaseTest {
         vm.prank(bob);
         vm.expectRevert(Config.NotOwnerNorApproved.selector);
         registry.approve(carol, tokenId);
+    }
+
+    function test_approve_revert_currentOwner() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        vm.expectRevert(Config.ApprovalToCurrentOwner.selector);
+        registry.approve(alice, tokenId);
+        assertEq(registry.getApproved(tokenId), address(0));
+    }
+
+    function test_approve_revert_currentOwner_fromOperator() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.setApprovalForAll(bob, true);
+        vm.prank(bob);
+        vm.expectRevert(Config.ApprovalToCurrentOwner.selector);
+        registry.approve(alice, tokenId);
+        assertEq(registry.getApproved(tokenId), address(0));
     }
 
     function test_isApprovedForAll() public {

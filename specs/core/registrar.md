@@ -13,7 +13,7 @@ transient storage.
 | Function | Behaviour |
 | --- | --- |
 | `makeCommitment(bytes4 id, bytes27 secret, address recipient) → bytes32` `view` | `keccak256(abi.encodePacked(normalize(id), secret, recipient, address(this), block.chainid))` — the contract and chain bind the digest to this deployment |
-| `commit(bytes32 commitment)` `payable noBatching` | `msg.value >= COMMIT_FEE` (`InsufficientCommitFee`); require the slot is free or its prior commit is older than `MAX_COMMITMENT_AGE` (`CommitmentExists`); store `commitments[commitment] = now`; refund excess; emit `Committed` |
+| `commit(bytes32 commitment)` `payable noBatching` | `msg.value >= COMMIT_FEE` (`InsufficientCommitFee`); require the slot is free or its prior commit is older than `MAX_COMMITMENT_AGE` (`CommitmentExists`); store `commitments[commitment] = now`; emit `Committed`; refund excess |
 | Reveal check (inline in each `register*`) | recompute the digest, require `committedAt != 0` (`CommitmentTooOld`) before the age checks, then `now <= committedAt + MAX_COMMITMENT_AGE` (`CommitmentTooOld`) and `now >= committedAt + MIN_COMMITMENT_AGE` (`CommitmentTooNew`); delete the commitment |
 
 Reveal window: **25 seconds – 25 minutes**. The commit fee is non-refundable and accrues to
@@ -54,7 +54,7 @@ of owner presence. See [`attendance.md`](../economics/attendance.md) for the tab
 
 Shared structure: decode → compute price → require payment → **availability gate**
 (`now >= _token[tokenId].expiry + PREMIUM_END`, `NameNotAvailable`) → consume commitment → reclaim a
-lapsed record in place → write `_token[]` `owner`/`expiry` as one packed-slot store (a fresh mint writes no resolver
+lapsed record in place → assign the packed `_token[]` `Token` struct (a fresh mint writes no resolver
 pointer; a reclaim deletes `_resolverOf`) → refund excess. No namehash index is written: the core is
 bytes4/tokenId-keyed, and node lookups are
 cached on demand in the optional `NodeIndex` adapter. The gate precedes the commitment consumption,
@@ -84,7 +84,7 @@ always takes this reclaim path, so it always deletes the pointer.
 
 `renew(bytes5)` `payable` — require `exp != 0 && exp != type(uint64).max` (`NotMinted`, no owner SLOAD) and
 `now <= _token[tokenId].expiry + GRACE_PERIOD` (`Expired`); compute `remaining`, price, and
-`newExpiry = _token[tokenId].expiry + yrs·PERIOD`; write it; refund excess; emit `Renewed`.
+`newExpiry = _token[tokenId].expiry + yrs·PERIOD`; write it; emit `Renewed`; refund excess.
 Anyone may pay; ownership is unchanged. The cap is checked on raw seconds.
 
 > **Renewal is anchored to `expiry`, not `now`** (ENS-standard). A renewal made during grace
@@ -113,7 +113,8 @@ holder acting.
 
 ## Admin
 
-`withdraw()` `onlyOwner` — sends the full balance to `_owner`.
+`withdraw()` `onlyOwner` — emits `FeesWithdrawn` then sends the full balance to `_owner`.
+The event precedes the external ETH callback (all state/event effects roll back if the send fails).
 
 ## Internal / quote surface
 

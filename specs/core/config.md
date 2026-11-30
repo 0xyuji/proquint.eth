@@ -54,8 +54,8 @@ optional `NodeIndex` adapter (`src/NodeIndex.sol`, its own storage).
 
 Shared/lifecycle: `ZeroAddress`, `Unauthorized`, `NotMinted`, `Expired`, `NotOwner`,
 `PrimaryLocked`, `HasPrimary`, `TooManyIds`.
-ERC-721: `InvalidOwner`, `NonexistentToken`, `NotOwnerNorApproved`, `TransferFromIncorrectOwner`,
-`TransferToZeroAddress`, `UnsafeRecipient`, `InvalidOperator`.
+ERC-721: `InvalidOwner`, `NonexistentToken`, `NotOwnerNorApproved`, `ApprovalToCurrentOwner`, `TransferFromIncorrectOwner`,
+`TransferToZeroAddress`, `TransferToSelf`, `UnsafeRecipient`, `InvalidOperator`.
 Registrar: `InvalidYears`, `NameNotAvailable`, `CommitmentExists`, `CommitmentTooNew`,
 `CommitmentTooOld`, `InsufficientPayment`, `InsufficientCommitFee`, `NotInPremiumPeriod`,
 `BatchedCallDisallowed`, `UnsolicitedReserve`.

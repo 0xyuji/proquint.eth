@@ -1,4 +1,5 @@
 import { CONSTANTS } from '../../libs/contracts'
+import { useCurrentTime } from '../../hooks/useCurrentTime'
 
 interface ExpiryDisplayProps {
   expiryTimestamp: bigint | undefined
@@ -13,10 +14,10 @@ export function ExpiryDisplay({
   showPremiumPeriod = false,
   compact = false 
 }: ExpiryDisplayProps) {
+  const now = useCurrentTime()
   if (!expiryTimestamp) return null
 
   const expiryDate = new Date(Number(expiryTimestamp) * 1000)
-  const now = Date.now()
   const isExpired = expiryDate.getTime() < now
 
   const dateStr = compact

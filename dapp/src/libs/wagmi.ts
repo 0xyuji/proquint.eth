@@ -31,8 +31,13 @@ const MAINNET_RPC_URLS = [
 
 export function buildWagmiConfig() {
   const cfg = loadConfig()
-  const chain: Chain = cfg.chainId === 31337 ? anvil : mainnet
   const customRpc = cfg.rpcUrl
+  const chain: Chain = cfg.chainId === 31337 ? anvil : cfg.chainId === 1 ? mainnet : {
+    id: cfg.chainId,
+    name: `Custom ${cfg.chainId}`,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: [customRpc] } },
+  }
 
   const connectors = connectorsForWallets(
     [
@@ -50,9 +55,9 @@ export function buildWagmiConfig() {
   // Build transport based on network
   let transport
   
-  if (chain.id === 31337) {
+  if (chain.id !== 1) {
     // Anvil: single RPC with batching (no fallback needed, local is fast)
-    transport = http(customRpc || 'http://localhost:8545', {
+    transport = http(customRpc || (chain.id === 31337 ? 'http://localhost:8545' : undefined), {
       batch: { batchSize: 64, wait: 16 }, // Enable JSON-RPC batching
     })
   } else {

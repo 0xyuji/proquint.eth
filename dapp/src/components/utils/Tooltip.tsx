@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useCallback } from 'react'
 
 interface TooltipProps {
   text: string
@@ -10,21 +10,16 @@ export function Tooltip({ text, children, position = 'top' }: TooltipProps) {
   const [visible, setVisible] = useState(false)
   const [coords, setCoords] = useState<{ top: boolean }>({ top: position === 'top' })
   const wrapperRef = useRef<HTMLSpanElement>(null)
-  const tipRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!visible || !wrapperRef.current || !tipRef.current) return
+  const measureTip = useCallback((tip: HTMLDivElement | null) => {
+    if (!tip || !wrapperRef.current) return
     const rect = wrapperRef.current.getBoundingClientRect()
-    const tipH = tipRef.current.offsetHeight
+    const tipH = tip.offsetHeight
     // Flip if not enough space above
-    if (position === 'top' && rect.top < tipH + 8) {
-      setCoords({ top: false })
-    } else if (position === 'bottom' && window.innerHeight - rect.bottom < tipH + 8) {
-      setCoords({ top: true })
-    } else {
-      setCoords({ top: position === 'top' })
-    }
-  }, [visible, position])
+    const top = position === 'top'
+      ? rect.top >= tipH + 8
+      : window.innerHeight - rect.bottom < tipH + 8
+    setCoords(previous => previous.top === top ? previous : { top })
+  }, [position])
 
   if (!text) return <>{children}</>
 
@@ -40,7 +35,7 @@ export function Tooltip({ text, children, position = 'top' }: TooltipProps) {
       {children}
       {visible && (
         <div
-          ref={tipRef}
+          ref={measureTip}
           style={{
             position: 'absolute',
             left: '50%',

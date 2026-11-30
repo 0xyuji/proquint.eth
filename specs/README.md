@@ -6,7 +6,7 @@ describe existing code or experiments, **not** additional deployment requirement
 
 | Directory | Contents |
 | --- | --- |
-| [`core/`](core/proquint.md) | Deployed `Proquint` and its shared `Config`, `Registry`, `Registrar`, `ERC721`, and utils: [`config`](core/config.md), [`registry`](core/registry.md), [`registrar`](core/registrar.md), [`erc721`](core/erc721.md), [`utils`](core/utils.md) |
+| [`core/`](core/proquint.md) | Deployed `Proquint` and its shared `Config`, `Registry`, `Registrar`, `ERC721`, and utils: [`config`](core/config.md), [`registry`](core/registry.md), [`registrar`](core/registrar.md), [`erc721`](core/erc721.md), [`utils`](core/utils.md); [edge review and cleanup plan](core/edges.md) |
 | [`economics/`](economics/attendance.md) | Paid attendance and checked renewal boundaries |
 | [`compat/`](compat/namehash.md) | Optional [`NodeIndex`/node format](compat/namehash.md) and [resolver](compat/resolver.md) |
 | [`gas/`](gas/README.md) | [Measurement method and applied work](gas/README.md); [dated A/B and rejected attempts](gas/2026-11-23.md) |

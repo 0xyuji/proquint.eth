@@ -70,7 +70,9 @@ function knownIdsFromEvents(events: CachedEvent[]): Set<bigint> {
     if (v === undefined) continue
     try {
       ids.add(BigInt(v))
-    } catch {}
+    } catch {
+      // Ignore malformed cached ids.
+    }
   }
   return ids
 }
@@ -100,8 +102,8 @@ export function useEventIndexer() {
   const persist = useCallback(
     (evts: CachedEvent[], block: number) => {
       if (!address || !chainId) return
-      saveCachedEvents(address, chainId, evts)
-      saveLastBlock(address, chainId, block)
+      saveCachedEvents(address, chainId, CONTRACTS.ProquintNFT, evts)
+      saveLastBlock(address, chainId, CONTRACTS.ProquintNFT, block)
     },
     [address, chainId]
   )
@@ -110,14 +112,14 @@ export function useEventIndexer() {
   const fetchEvents = useCallback(async () => {
     if (!address || !client || !chainId) return
 
-    const fetchKey = `${chainId}_${address}`
+    const fetchKey = `${chainId}_${CONTRACTS.ProquintNFT.toLowerCase()}_${address.toLowerCase()}`
     if (fetchedRef.current === fetchKey) return
     fetchedRef.current = fetchKey
 
     setLoading(true)
 
-    const cached = loadCachedEvents(address, chainId)
-    const cachedBlock = loadLastBlock(address, chainId)
+    const cached = loadCachedEvents(address, chainId, CONTRACTS.ProquintNFT)
+    const cachedBlock = loadLastBlock(address, chainId, CONTRACTS.ProquintNFT)
 
     if (cached.length > 0) {
       setEvents(cached)
@@ -291,7 +293,7 @@ export function useEventIndexer() {
     fetchedRef.current = null // reset so new address triggers fetch
     // Seed known ids from the cache immediately so the live Renewed watcher is
     // correctly scoped before the async fetch finishes.
-    knownIdsRef.current = knownIdsFromEvents(loadCachedEvents(address, chainId))
+    knownIdsRef.current = knownIdsFromEvents(loadCachedEvents(address, chainId, CONTRACTS.ProquintNFT))
     fetchEvents()
   }, [address, client, chainId, fetchEvents])
 
