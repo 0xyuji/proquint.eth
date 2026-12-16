@@ -11,7 +11,7 @@ or same-ID re-registration. `ownerOf(uint256)` likewise reports the stored
 holder after expiry, whereas `Registry.ownerOfId(bytes4)` returns zero once
 the name is not live. A voting strategy must **choose** whether to count
 stored tokens or only live names, and how to enumerate eligible IDs at the
-snapshot block. Historical ownership/expiry needs an archive-state read or
+snapshot block. Ownership/expiry at a snapshot block needs an archive-state read or
 an external event indexer; the core stores no vote checkpoints and
 `NodeIndex` is not needed for ID-keyed voting.
 

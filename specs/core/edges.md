@@ -20,8 +20,8 @@
 | Node adapter | `NodeIndex` caches `bytes32 node → bytes4 id`; indexing is permissionless. | Resolver records are owner-address-scoped; same-address reacquisition can reactivate old records (external policy). |
 | Deferred modules | Stake/bridge are optional research artifacts. | No core hooks; deleting them does not change core lifecycle or gas. |
 
-## Research gates before freeze
+## Open research questions
 
-1. Decide format bit-order/versioning and resolver ownership/epoch policy externally.
-2. Finish adversarial callback/commitment models and low-timestamp documented assumptions.
-3. External security review and admin posture/timelock decision.
+- Format bit-order decision and resolver ownership/epoch policy.
+- Adversarial callback/commitment tests and low-timestamp assumption.
+- Admin posture and external review.

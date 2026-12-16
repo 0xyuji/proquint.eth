@@ -116,7 +116,6 @@ contract BridgeTest is Test {
         manager.setChain(L2_CHAIN_ID, address(opAdapter), L2_TARGET, MIN_GAS_LIMIT);
     }
 
-
     function _deployL2() internal returns (L2Registry l2Registry, MockL2Messenger l2Messenger, L2Bridge l2Bridge) {
         l2Registry = new L2Registry(deployer);
         l2Messenger = new MockL2Messenger();
@@ -369,9 +368,7 @@ contract BridgeTest is Test {
         manager.bridge(raw, L2_CHAIN_ID, alice);
         assertEq(
             l1Messenger.lastMessage(),
-            abi.encodeWithSelector(
-                bytes4(keccak256("onL1Message(bytes)")), abi.encode(uint8(0), canonical, alice)
-            )
+            abi.encodeWithSelector(bytes4(keccak256("onL1Message(bytes)")), abi.encode(uint8(0), canonical, alice))
         );
     }
 
@@ -411,7 +408,9 @@ contract BridgeTest is Test {
         vm.expectRevert(L2Bridge.ZeroAddress.selector);
         new L2Bridge(address(0), address(l2Messenger), address(manager), address(l2Registry), 1);
         vm.expectRevert(L2Bridge.ChainIdOverflow.selector);
-        new L2Bridge(deployer, address(l2Messenger), address(manager), address(l2Registry), uint256(type(uint64).max) + 1);
+        new L2Bridge(
+            deployer, address(l2Messenger), address(manager), address(l2Registry), uint256(type(uint64).max) + 1
+        );
         vm.expectRevert(L2Bridge.NotAContract.selector);
         new L2Bridge(deployer, alice, address(manager), address(l2Registry), 1);
 

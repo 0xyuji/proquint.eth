@@ -92,5 +92,4 @@ abstract contract CoreFixture is Test {
         index.index(ID);
         return _tokenId(ID);
     }
-
 }

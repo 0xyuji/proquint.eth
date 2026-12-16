@@ -24,14 +24,11 @@ contract CommitWorkTest is Test {
     bytes27 internal constant RESERVE_SECRET = bytes27(uint216(0x5e7));
     bytes27 internal constant PREMIUM_SETUP_SECRET = bytes27(uint216(0x1391));
     bytes27 internal constant PREMIUM_SECRET = bytes27(uint216(0x124));
-    bytes32 internal constant PRIMARY_COMMITMENT =
-        0x92fed8b7ed9b5dc7641588da98761c7d662ebff2d2aa37fbf630a276158733b8;
-    bytes32 internal constant RESERVE_COMMITMENT =
-        0xa06678a1c20f6bc375ec4b0daefc633ed5ccb8d9f17b853da1a3c3e0c8dc95df;
+    bytes32 internal constant PRIMARY_COMMITMENT = 0x92fed8b7ed9b5dc7641588da98761c7d662ebff2d2aa37fbf630a276158733b8;
+    bytes32 internal constant RESERVE_COMMITMENT = 0xa06678a1c20f6bc375ec4b0daefc633ed5ccb8d9f17b853da1a3c3e0c8dc95df;
     bytes32 internal constant PREMIUM_SETUP_COMMITMENT =
         0x8a03dc824b7da56a36d5c371e807419ef3df10cd7def408e350648172ce1dfb5;
-    bytes32 internal constant PREMIUM_COMMITMENT =
-        0xbde6a6f9a61cd51f357bfd3b445a3edf742e0511d4aa523880bfca7e5fa64603;
+    bytes32 internal constant PREMIUM_COMMITMENT = 0xbde6a6f9a61cd51f357bfd3b445a3edf742e0511d4aa523880bfca7e5fa64603;
 
     Proquint internal core;
     Registrar internal registrar;
@@ -50,15 +47,10 @@ contract CommitWorkTest is Test {
         vm.deal(CAROL, 100 ether);
     }
 
-    function _vector(bytes4 id, bytes27 secret, address recipient, address sender, bytes32 commitment)
-        internal
-        view
-    {
+    function _vector(bytes4 id, bytes27 secret, address recipient, address sender, bytes32 commitment) internal view {
         assertEq(registrar.makeCommitment(id, secret, recipient), commitment, "commitment preimage changed");
         assertEq(
-            uint256(keccak256(abi.encodePacked(commitment, sender))) >> 244,
-            0,
-            "sender work does not meet 12 bits"
+            uint256(keccak256(abi.encodePacked(commitment, sender))) >> 244, 0, "sender work does not meet 12 bits"
         );
     }
 

@@ -66,7 +66,6 @@ contract NodeIndex is INodeSource {
         return ID == bytes4(0) ? address(0) : core.resolverOfId(ID);
     }
 
-
     function isApprovedForAll(address owner_, address operator) external view override returns (bool) {
         return core.isApprovedForAll(owner_, operator);
     }

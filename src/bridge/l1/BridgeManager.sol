@@ -105,8 +105,7 @@ contract BridgeManager {
         require(to != address(0), ZeroAddress());
         Chain memory c = chains[chainId];
         require(c.adapter != address(0), UnknownChain(chainId));
-        return IBridgeAdapter(c.adapter).quote(
-            chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(LibProquint.normalize(id), to)
-        );
+        return IBridgeAdapter(c.adapter)
+            .quote(chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(LibProquint.normalize(id), to));
     }
 }

@@ -137,5 +137,4 @@ abstract contract Registry is Config {
         // `namehash4` encodes via the normalized halves, so an explicit normalize is redundant.
         return LibProquint.namehash4(id);
     }
-
 }

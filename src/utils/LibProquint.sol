@@ -151,28 +151,16 @@ library LibProquint {
             ok := and(
                 eq(byte(5, input), 0x2d),
                 and(
+                    and(and(1, shr(byte(0, input), c)), and(1, shr(byte(2, input), c))),
                     and(
-                        and(1, shr(byte(0, input), c)),
-                        and(1, shr(byte(2, input), c))
-                    ),
-                    and(
+                        and(and(1, shr(byte(4, input), c)), and(1, shr(byte(6, input), c))),
                         and(
-                            and(1, shr(byte(4, input), c)),
-                            and(1, shr(byte(6, input), c))
-                        ),
-                        and(
-                            and(
-                                and(1, shr(byte(8, input), c)),
-                                and(1, shr(byte(10, input), c))
-                            ),
+                            and(and(1, shr(byte(8, input), c)), and(1, shr(byte(10, input), c))),
                             and(
                                 and(1, shr(byte(1, input), v)),
                                 and(
                                     and(1, shr(byte(3, input), v)),
-                                    and(
-                                        and(1, shr(byte(7, input), v)),
-                                        and(1, shr(byte(9, input), v))
-                                    )
+                                    and(and(1, shr(byte(7, input), v)), and(1, shr(byte(9, input), v)))
                                 )
                             )
                         )

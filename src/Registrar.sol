@@ -51,10 +51,7 @@ abstract contract Registrar is Config {
     function commit(bytes32 commitment) external noBatching {
         uint8 bits = minCommitmentBits;
         if (bits != maxCommitmentBits) bits = _settledBits();
-        require(
-            uint256(keccak256(abi.encodePacked(commitment, msg.sender))) >> (256 - bits) == 0,
-            InsufficientWork()
-        );
+        require(uint256(keccak256(abi.encodePacked(commitment, msg.sender))) >> (256 - bits) == 0, InsufficientWork());
         require(block.timestamp > commitments[commitment] + MAX_COMMITMENT_AGE, CommitmentExists());
         commitments[commitment] = block.timestamp;
         emit Committed(commitment, msg.sender);
@@ -85,8 +82,7 @@ abstract contract Registrar is Config {
         // Availability first: a doomed reveal (twin or still taken) must not burn the commitment.
         Token memory tok = _token[ID];
         require(
-            !LibProquint.isTwin(ID)
-                && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
+            !LibProquint.isTwin(ID) && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
             NameNotAvailable()
         );
         uint256 tokenId = uint256(uint32(ID));
@@ -175,8 +171,7 @@ abstract contract Registrar is Config {
 
         Token memory tok = _token[ID];
         require(
-            !LibProquint.isTwin(ID)
-                && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
+            !LibProquint.isTwin(ID) && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
             NameNotAvailable()
         );
         uint256 tokenId = uint256(uint32(ID));
@@ -344,7 +339,11 @@ abstract contract Registrar is Config {
         unchecked {
             remaining = exp > block.timestamp ? exp - block.timestamp : 0;
         }
-        require(yrs > 0 && yrs <= MAX_YEARS && remaining <= uint256(MAX_YEARS) * REGISTRATION_PERIOD - uint256(yrs) * REGISTRATION_PERIOD, InvalidYears());
+        require(
+            yrs > 0 && yrs <= MAX_YEARS
+                && remaining <= uint256(MAX_YEARS) * REGISTRATION_PERIOD - uint256(yrs) * REGISTRATION_PERIOD,
+            InvalidYears()
+        );
         uint256 price;
         unchecked {
             uint256 floored = remaining / REGISTRATION_PERIOD;
@@ -399,9 +398,7 @@ abstract contract Registrar is Config {
             _token[ID] = Token({
                 owner: address(0),
                 expiry: uint64(
-                    block.timestamp + BURN_WAIT > GRACE_PERIOD
-                        ? block.timestamp + BURN_WAIT - GRACE_PERIOD
-                        : 1
+                    block.timestamp + BURN_WAIT > GRACE_PERIOD ? block.timestamp + BURN_WAIT - GRACE_PERIOD : 1
                 )
             });
         }

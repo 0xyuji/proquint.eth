@@ -185,7 +185,6 @@ contract BridgeForkTest is Test {
         assertEq(l2reg.ownerOfId(id), to);
     }
 
-
     /// A lapsed name reclaimed by a new owner can bridge again; the L2 mirror follows.
     function test_fork_lifecycle_reclaim_mirrorsNewOwner() public onlyFork {
         bytes4 id = bytes4(uint32(0x10203040));

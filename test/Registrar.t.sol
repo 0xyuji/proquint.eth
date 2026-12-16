@@ -158,8 +158,8 @@ contract RegistrarTest is Test {
         t = uint8(bound(uint256(t), 1, 11));
         k = uint8(bound(uint256(k), 1, 12 - t));
         uint256 upfront = registrar.exposed_priceWei(t + k);
-        uint256 split = registrar.exposed_priceWei(t)
-            + registrar.exposed_renewPriceWei(k, uint256(t) * REGISTRATION_PERIOD);
+        uint256 split =
+            registrar.exposed_priceWei(t) + registrar.exposed_renewPriceWei(k, uint256(t) * REGISTRATION_PERIOD);
         assertEq(split, upfront);
     }
 
