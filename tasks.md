@@ -8,7 +8,7 @@ Registrar, ERC721` over shared `Config`) with **no privileged add-on hook**, plu
 optional `NodeIndex` namehash-format adapter. Standard ERC-721 receiver callbacks, ETH
 refunds/withdrawal, and metadata generation remain external-call surfaces. The stake sidecar and
 bridge are retained composition experiments, not active scope or deployment requirements. The core is
-bytes4-only (no node state). 305 tests green (295 unit incl. a core state-machine invariant suite,
+bytes4-only (no node state). 365 tests green (355 unit incl. a core state-machine invariant suite,
 6 `NodeIndex` tests and 13 sidecar tests; 10 fork tests that skip without
 `L1_RPC_URL`/`L2_RPC_URL`). Design is **pre-research**: see
 [`specs/design-review.md`](specs/design-review.md) for what is proven vs assumed and the gates
@@ -53,33 +53,36 @@ they cannot hide the public ID or current ERC-721 owner.
 
 ### Lifecycle / registry
 - [x] Single `expiry` deadline drives ACTIVE/GRACE/PREMIUM/FREE; primary = transfer lock;
-      reserve = owned-but-not-primary; permissionless `cleanReserve`.
-- [x] Consent gate (`setAcceptsReserves`) on all mint-to-others paths; no inbox machinery.
+      reserve = owned-but-not-primary; holder-only `burn` (no cleanup call).
+- [x] Remove reserve opt-in flag; paid `registerTo` can mint to others without
+      setting primary, while premium registration is self-only. No inbox machinery.
 - [x] No non-standard overloads (standard `safeTransferFrom` 3/4-arg and unambiguous `expiry`
       remain); `NULL_ID`/`CONTROL_ID` tombstones; commitment bound to deployment + chain.
-- [x] **Bytes4-only core**: `_idsByNode`/`ownerOfNode`/`resolverOfNode`/`setResolverForNode` removed;
+- [x] **Bytes4-only core/state**: internal `_token`/`_approvals`/`_resolverOf`/`_account.primary` keyed by normalized `bytes4`; ERC-721 `uint256` boundary guarded; `MAX_SUPPLY` exposed;  `_idsByNode`/`ownerOfNode`/`resolverOfNode`/`setResolverForNode` removed;
       `getNode` kept as a pure convenience. Node reads via the adapter; writes via `setResolverForId`
        (ABI break documented in `specs/core/registry.md`).
 
 ### Registrar / pricing
-- [x] Commit-reveal (25s–25min, 1 szabo fee); exponential `(2^yrs − 1) × 365 szabo`, 5× twins;
+- [x] Commit-reveal (25s–25min, nonpayable PoW); exponential `(2^yrs − 1) × 365 szabo`; twin IDs unregisterable, `MAX_SUPPLY = 2^31 − 2^15`;
       premium decays 65 ETH → 0 over 65d (no split); `noBatching` on commit/register only.
-- [x] Public, pure quotes `priceWei` / `renewPriceWei` (clients and the sidecar never replicate
-      pricing).
+- [x] Public, pure quotes `priceWei(uint8)` / `renewPriceWei(uint8,uint256)` (clients and the sidecar never replicate pricing).
 
 ### Token / fee
 - [x] Receiver-side transfer fee (7d, then 1d/ID, cap 255d < grace); `MAX_IDS = 255`;
       self-transfers revert `TransferToSelf` (intentional non-standard ERC-721 restriction).
+- [x] 2026-12-16 heavy-function pass: single-slot token/account caches, inline commitment/pricing,
+      static-difficulty fast paths, bounded unchecked math, `renewPriceWei` overflow guard;
+      measured A/B in [`specs/rethink-2026-12-16.md`](specs/rethink-2026-12-16.md).
 
 ### Deferred bridge artifact / active resolver compatibility
 - [x] One-way L1→L2 mirror; adapter gated to the manager; OP Stack framing; `L2Registry.setOwner`
       rejects both reserved tombstones (`0` and `0xffffffff`). OP adapter rejects nonzero `msg.value`
       (`NonZeroValue`) because the L2 entry point is non-payable; generic messenger still forwards a
       documented transport fee. Test: `test_bridge_ownerPushesSetOwner`.
-- [x] Resolver: stale-delegate fix, EOA/self-delegate rejection (`InvalidDelegate`), batch decode
+- [x] Resolver: stale-delegate fix, EOA/self-delegate burn (`InvalidDelegate`), batch decode
       guard, decompress fallback, node-0 multicall cache; `phase`/`available` are `Registry` views,
       not resolver methods.
-- [x] Resolver pointer hygiene: `_resolverOf` is cleared on reclaim and both burns, fresh mints
+- [x] Resolver pointer hygiene: `_resolverOf` is cleared on reclaim and holder burn, fresh mints
       write nothing, and `resolverOfId` falls back to the live `defaultResolver`. Tests:
       `test_resolver_clearedOnBurn_andReregister`, `test_resolver_clearedOnReclaim`,
       `test_resolver_reclaimFollowsCurrentDefault`.
@@ -107,13 +110,13 @@ they cannot hide the public ID or current ERC-721 owner.
       `setStakeVault`, the five claim/draw hook sites, `pendingPayee` entitlement, and the four
       stETH test suites. Core now has no pointer, no hook, no disabled-feature gas.
 - [x] `src/stake/ReputationStake.sol`: plain-ETH credit per ID; first depositor sets
-      `creditOwner`, and only that owner may top up/withdraw; `registerWithStake` (requires
-      `setAcceptsReserves(true)`); permissionless `renewWithStake` checks the **raw** owner (so it
+      `creditOwner`, and only that owner may top up/withdraw; `registerWithStake`
+      needs no reserve opt-in; permissionless `renewWithStake` checks the **raw** owner (so it
       works in grace), stops once the name is sold, and limits non-owner keepers to 1 year
       (`KeeperLimitedToOneYear`) while the credit owner may choose any term; events emit normalized
       IDs; `weightOf` = credit.
 - [x] `test/ReputationStake.t.sol` — 13 tests (credit-owner only deposit/withdraw, second-funder
-      rejection, staked registration + consent + insufficient credit, keeper autopay, grace
+      burn, staked registration + consent + insufficient credit, keeper autopay, grace
       renewal, keeper 1-year limit, sale guard, unregistered ID, full lifecycle, two fuzz tests).
 - [x] Core invariant suite retained: `test/CoreInvariant.t.sol` (6 invariants; `runs = 64`,
       `depth = 40` ⇒ 2,560 handler calls total, not per run).
@@ -123,16 +126,27 @@ they cannot hide the public ID or current ERC-721 owner.
 ## To do
 
 ### Next review work (ordered; dapp is a client, not a core feature)
-- [ ] **P0: reserve/refund redesign decision** — settle recipient consent, self-only
-      premium primary, refund entitlement/formula/escrow and burn-to-premium timing
-      before changing live economics. See
+- [x] **Reserve refund + burn lifecycle** — implemented simply: burn pays
+      `min(max(30, remainingDays) × PRICE_PER_DAY, balance)` (best effort, no escrow), and the
+      burned record uses `owner = 0` + a back-dated expiry to express the 15-day wait and
+      65-day premium window. No permissionless cleanup entry point exists. See
       [`specs/economics/reserve-refund-decision.md`](specs/economics/reserve-refund-decision.md).
+- [ ] **P1: refund funding decision** — the current payout is balance-funded and can be
+      underfunded after `withdraw()`. Decide whether to keep that, add a pull-credit path for
+      contracts that cannot receive ETH, or introduce a funded liability (per-ID escrow) later.
+      Also model recipient gas and cap-fill spam under open `registerTo`.
+- [x] **Premium entry point simplified** — `registerPremium(bytes32)` is self-only by
+      signature; dapp ABI, commitments, and caller-primary checks use the new shape.
+- [ ] **P1: evaluate optional view surface only** — `getNode` (pure format helper),
+      `phase`/`available` (lifecycle convenience) and raw `resolver(uint256)` can live
+      in clients/adapters, but removing them breaks current ABI/UX and does not change
+      Sybil economics. Do not remove `MAX_IDS`, commit/noBatching,
+      paid renewal, or the primary pointer merely to reduce bytecode.
 - [ ] **P0: transfer policy review** — self-transfers now revert `TransferToSelf`; verify
       marketplace/ERC-721 integration assumptions and fuzz rollback of approval, balances and
       expiry across owner/operator/safe entry points. See [`specs/core/edges.md`](specs/core/edges.md).
-- [ ] **P1: core and adapter cleanup decisions** — decide whether a fully-free primary should be
-      permissionlessly cleanable when the holder cannot clear it, and test resolver record and
-      approval/delegate behavior after transfer/reacquisition. Keep adapter policy outside core.
+- [ ] **P1: core and adapter cleanup decisions** — test resolver record and approval/delegate behavior after transfer/reacquisition.
+      A fully-free primary stays counted until re-registration; keep adapter policy outside core.
 - [ ] **P2: typed-write gas tradeoff** — retain packed `Token` typed assignments as requested;
       do not count the historical raw-slot gas wins as current (+343 gas/fresh register,
       +335 gas/non-self transfer max, +299 runtime bytes). New proposals need same-profile
@@ -158,8 +172,8 @@ they cannot hide the public ID or current ERC-721 owner.
       resolver record/reacquired-owner permissions, admin posture and external security review.
 
 ### Research (gates before freeze — `specs/design-review.md`)
-- [ ] **Pricing sensitivity refresh** — test base annual cost, exponential prepayment, twin
-      multiplier, premium curve, commit fee, and transfer fee independently across ETH-price and
+- [ ] **Pricing sensitivity refresh** — test base annual cost, exponential prepayment, twin-ID
+      reservation, premium curve, commit PoW, and transfer fee independently across ETH-price and
       demand ranges. Include address splitting; do not report a “Sybil-proof” aggregate score.
 - [ ] **Concentration/adversary model** — quantify how many names one actor can sustain across
       addresses and transactions, including third-party renewal of abandoned names. Distinguish
@@ -176,14 +190,14 @@ they cannot hide the public ID or current ERC-721 owner.
        test those separately before claiming the 25s–25min window is sufficient.
 - [x] **Q4 small migration rehearsal** — `test/Migration.t.sol`: five cooperative names
       re-registered on a fresh core; owner reveals primary, operator reveals reserves in separate
-      transactions after new-core opt-in, paying exact quotes. Checks owners, primary, balances, supply and terms
+      transactions, paying exact quotes. Checks owners, primary, balances, supply and terms
       (within one year). The apparent `CommitmentTooOld` anomaly was a `vm.prank` consumed by
       an external price quote in the call's value expression.
 - [ ] **Q4 large migration gate** — no privileged state-copy API exists. 1k/5k throughput,
       competition for names, resolver reconfiguration and credit withdrawals need an operational
       rehearsal or a separately approved migration design; do not call this a record copy.
 - [ ] **Q5 resolver records across ownership changes** — adversarial reads + ENSIP-10 checks.
-- [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + `cleanReserve` simulation.
+- [ ] **Q6 reserve griefing within `MAX_IDS`** — unsolicited transfers + holder-burn/reclaim simulation.
 - [x] **Archived bridge lifecycle fork test** — `test_fork_lifecycle_reclaim_mirrorsNewOwner` (lapse →
       re-register → bridge → real relayed frame updates the L2 mirror).
 - [ ] **Stake adoption work** — deferred until core pricing is stable and a separate composition
@@ -207,17 +221,25 @@ they cannot hide the public ID or current ERC-721 owner.
       reads preserved via `NodeIndex`; indexing is permissionless.
 - [x] **Indexer decision** — documented: operator `indexBatch` or user indexing; either is safe.
 - [x] **L2 node reads** — decision: `L2Registry` keeps its bridge-local node cache.
+- [x] **Bridge edge pass** — canonical ID normalization on L1/L2, adapter contract check,
+  L2Bridge registry event + setter contract guards, L2Registry rejects all twin IDs; added
+  Bridge.t.sol admin/normalization/revert coverage (30 unit tests) and Resolver edge tests
+  (45 tests). Compaction/risk notes live in `specs/deferred/bridge.md`.
 
 ### Core
-- [x] **Resolver `records`** — decision: persist across re-registration (owner-scoped writes; no
-      clearing write on the core path). Documented in `specs/compat/resolver.md`.
-- [x] **Payout policy** — documented in `specs/core/registrar.md`: fees accrue, `withdraw()` sends the
-      full balance and emits `FeesWithdrawn(owner, amount)`; excess refunds are immediate and a
-      rejecting recipient reverts.
+- [x] **Resolver `records`** — reads/writes scoped to the current live owner;
+      a different owner reads blank records, with no clearing write on core paths.
+      Same-address reacquisition revives earlier records. See `specs/compat/resolver.md`.
+- [x] **Payout policy** — documented in `specs/core/registrar.md`: `withdraw()` sends only
+      the whole balance and emits `FeesWithdrawn(owner, amount)`; burn refunds are paid
+      from that balance (best effort); excess registration overpayment is immediate and a
+      burning recipient reverts.
 - [x] **Fuzzing** — `CoreInvariant` (state machine), `EdgeFuzz` (pricing/marginal identity, commit
-      window, lifecycle seams, renew cap, node adapter, credit conservation), plus the existing
-      fee/premium boundary units.
-- [x] **Registration batching rejected** — restored `noBatching` to `commit` and every
+      window, lifecycle seams, renew cap, node adapter, credit conservation), plus edge/revert
+      coverage in Registration/Lifecycle/Transfer/Views/Registrar/NodeIndex/ReputationStake
+      (low-timestamp fresh slot, reclaim-primary clear, self re-registration, premium dead
+      primary, zero-treasury/low-timestamp burn, ERC-721 wrong receiver, stake overflow/zeros).
+- [x] **Registration batching burned** — restored `noBatching` to `commit` and every
       `register*` path; even pre-committed reveals require separate transactions. Tests assert
       a second reveal in one transaction reverts atomically.
 - [x] **External-callback regression coverage** — receiver reads final accounting/expiry and sets
@@ -257,6 +279,6 @@ they cannot hide the public ID or current ERC-721 owner.
 ## Verification
 ```shell
 forge build
-forge test          # 305 tests (295 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
+forge test          # 365 tests (355 unit + 10 fork; fork skips without L1_RPC_URL / L2_RPC_URL)
 forge test --gas-report   # medians are noisy across suites; use per-test A/B (specs/gas/README.md §1)
 ```

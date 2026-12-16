@@ -20,7 +20,7 @@ Only the immutable naming core and the minimum compatibility boundary are active
 1. canonical ID and label behavior;
 2. ownership, primary/reserve state, transfer, expiry, grace, premium, reclaim, and burns;
 3. commit/reveal registration and its transaction constraint;
-4. registration, renewal, premium, twin, and transfer-fee economics;
+4. registration, renewal, premium, and transfer-fee economics (twin IDs unregisterable);
 5. public pricing quotes and paid renewal by anyone;
 6. storage/code-size/gas optimization that preserves those semantics;
 7. lifecycle, accounting, pricing, and adversarial invariants;
@@ -40,13 +40,13 @@ The core raises the cost of bulk acquisition; it does not prove that one address
 | --- | --- | --- |
 | recipient/deployment/chain-bound commit/reveal | prevents reveal theft and cross-context replay | stop many independent commitments |
 | `noBatching` on `commit` and `register*` | permits at most one successful guarded call per transaction per core deployment | stop bots, bundles, many transactions, or calls to other deployments |
-| non-refundable commit fee | prices commitment spam | establish unique identity |
+| configurable commit PoW (0–32 leading bits) | adds computational friction to commitments | establish unique identity or prevent storage spam |
 | annual base cost + exponential prepaid terms | makes long passive lock-up progressively expensive | prevent yearly renewal of many names |
 | permissionless paid renewal | proves someone returned and paid the quote; preserves the name without privileged access | prove owner activity, identity, or intent; a sponsor can renew an abandoned name |
 | premium re-registration | prices early competition for lapsed names | guarantee fair allocation |
-| 5× twin price | prices the small symmetric-label set | measure general name desirability |
+| twin IDs unregisterable (`P1 == P2`) | keeps the 65,536 symmetric labels out of the registerable supply (max `2^31 − 2^15`) | measure general name desirability or provide a separate twin market |
 | receiver-side expiry fee and `MAX_IDS` | adds friction to concentration in one account | stop splitting inventory across addresses |
-| consent gate + `cleanReserve` | limits reserve-cap griefing | stop standard unsolicited ERC-721 transfers |
+| paid reserve registration + balance-funded `burn` refund | makes unsolicited reserve mints costly to the sender and pays the holder a best-effort 30-day-floor quote | prevent cap spam, eliminate recipient gas cost, or guarantee a refund after the treasury withdraws |
 
 “Sybil resistance” in this repository therefore means measurable economic friction and bounded
 griefing surfaces. Claims of Sybil-proof identity require an external identity or reputation system
@@ -104,7 +104,7 @@ claim.
 - test annual attendance cost against hoarding at realistic ETH prices and user demand;
 - model third-party sponsorship of abandoned names; paid activity need not be owner activity;
 - compare the exponential prepaid curve with flat and capped alternatives;
-- test the 5× twin multiplier, premium start/decay, commit fee, and transfer fee independently;
+- test twin-ID reservation, premium start/decay, commit PoW, and transfer fee independently;
 - model address splitting explicitly: per-address caps are not global concentration limits;
 - report sensitivity ranges and failure conditions, not a single “Sybil-proof” score.
 
@@ -118,6 +118,10 @@ claim.
 - choose an Ethereum/L2 authority model before further bridge design;
 - revisit stake, auto-pay, or permanent-buy experiments only after core pricing is stable;
 - keep privacy, identity, governance, migration, yield, and bridge policy external.
+
+Off-chain Snapshot-style voting is only a possible future reader of ERC-721
+ownership/expiry; `sqrt(balance)` would be computed outside the core, not
+stored as voting power. See [`deferred/voting.md`](deferred/voting.md).
 
 ## Freeze gates
 

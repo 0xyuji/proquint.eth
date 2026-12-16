@@ -20,6 +20,21 @@ contract MalformedDelegateResolver {
     }
 }
 
+contract GoodBatchDelegateResolver {
+    function resolve(bytes calldata, bytes calldata data) external pure returns (bytes memory) {
+        (bytes32 node, bytes32[] memory keys) = abi.decode(data, (bytes32, bytes32[]));
+        bytes[] memory out = new bytes[](keys.length);
+        for (uint256 i; i < keys.length; ++i) out[i] = abi.encode(node, keys[i]);
+        return abi.encode(out);
+    }
+}
+
+contract RevertingDelegateResolver {
+    function resolve(bytes calldata, bytes calldata) external pure returns (bytes memory) {
+        revert("delegate reverted");
+    }
+}
+
 contract UniversalResolverTest is CoreFixture {
     bytes32 constant KEY_ADDR = keccak256("addr");
     bytes32 constant KEY_TEXT = keccak256("text");
@@ -111,7 +126,7 @@ contract UniversalResolverTest is CoreFixture {
         resolver.write(node, KEY_ADDR, abi.encode(carol));
     }
 
-    function test_recordsPersistAcrossOwnershipChanges() public {
+    function test_recordsScopedToOwnerAfterTransfer() public {
         bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
         vm.prank(alice);
         resolver.write(node, keccak256(request), abi.encode(alice));
@@ -122,19 +137,27 @@ contract UniversalResolverTest is CoreFixture {
         vm.prank(alice);
         registry.transferFrom(alice, bob, tokenId);
         assertEq(_ownerByNode(node), bob);
-        assertEq(resolver.resolve("", request), abi.encode(alice), "old record remains served");
+        assertEq(resolver.resolve("", request), "", "new owner sees blank records");
+        assertEq(resolver.records(node, keccak256(request)), "");
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = keccak256(request);
+        assertEq(resolver.readBatch(node, keys)[0], "", "batch read is also owner-scoped");
+        (bool ok, bytes memory fallbackResult) = address(resolver).staticcall(request);
+        assertTrue(ok);
+        assertEq(fallbackResult, "", "fallback read is also owner-scoped");
         vm.prank(bob);
-        resolver.deleteRecord(node, keccak256(request));
-        assertEq(resolver.resolve("", request), "");
+        resolver.write(node, keccak256(request), abi.encode(bob));
+        assertEq(resolver.resolve("", request), abi.encode(bob));
     }
 
-    function test_permissionsAndDelegateReactivateOnReacquisition() public {
+    function test_permissionsAndRecordsReviveOnSameOwnerReacquisition() public {
         address carol = makeAddr("carol");
         MockDelegateResolver delegate = new MockDelegateResolver();
         bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
         vm.startPrank(alice);
         resolver.approve(node, carol, true);
         resolver.setDelegate(node, address(delegate));
+        resolver.write(node, keccak256(request), abi.encode(alice));
         registry.clearPrimary();
         uint256 tokenId = uint256(uint32(LibProquint.normalize(TEST_ID)));
         registry.transferFrom(alice, bob, tokenId);
@@ -144,8 +167,9 @@ contract UniversalResolverTest is CoreFixture {
         assertEq(resolver.resolve("", request), "");
         vm.prank(bob);
         registry.transferFrom(bob, alice, tokenId);
-        assertTrue(resolver.isApproved(node, carol), "old approval reactivated");
-        assertEq(resolver.resolve("", request), abi.encode(address(0xE11)), "old delegate reactivated");
+        assertTrue(resolver.isApproved(node, carol), "old approval revives");
+        assertEq(resolver.resolve("", request), abi.encode(address(0xE11)), "old delegate revives");
+        assertEq(resolver.records(node, keccak256(request)), abi.encode(alice), "old record revives");
         vm.prank(carol);
         resolver.write(node, KEY_TEXT, "still authorized");
     }
@@ -205,7 +229,7 @@ contract UniversalResolverTest is CoreFixture {
         resolver.write(node, keccak256(request), abi.encode(bob));
 
         assertEq(resolver.resolve("", request), abi.encode(bob));
-        assertEq(resolver.delegates(node), address(evil), "pointer retained");
+        assertEq(resolver.delegates(node), address(evil), "pointer retained but inactive");
         assertEq(resolver.delegateSetBy(node), alice, "setter retained");
     }
 
@@ -499,6 +523,84 @@ contract UniversalResolverTest is CoreFixture {
 
         // Until overwritten, the old value is readable — documented persistence policy.
         assertEq(resolver.records(node, key), abi.encode(bob));
+    }
+
+    function test_supportsInterface() public view {
+        assertTrue(resolver.supportsInterface(0x01ffc9a7));
+        assertTrue(resolver.supportsInterface(0x9061b923));
+        assertFalse(resolver.supportsInterface(0xdeadbeef));
+    }
+
+    function test_constructor_reverts() public {
+        vm.expectRevert(UniversalResolver.ZeroAddress.selector);
+        new UniversalResolver(address(0));
+        vm.expectRevert(UniversalResolver.NotAContract.selector);
+        new UniversalResolver(alice);
+    }
+
+    function test_approve_revert_zeroOperator() public {
+        vm.prank(alice);
+        vm.expectRevert(UniversalResolver.ZeroAddress.selector);
+        resolver.approve(node, address(0), true);
+    }
+
+    function test_setDelegate_zeroClears() public {
+        MockDelegateResolver delegate = new MockDelegateResolver();
+        vm.startPrank(alice);
+        resolver.setDelegate(node, address(delegate));
+        assertEq(resolver.delegates(node), address(delegate));
+        resolver.setDelegate(node, address(0));
+        vm.stopPrank();
+        assertEq(resolver.delegates(node), address(0));
+    }
+
+    function test_resolve_revert_invalidRequest() public {
+        vm.expectRevert(UniversalResolver.InvalidRequest.selector);
+        resolver.resolve("", hex"1234");
+    }
+
+    function test_fallback_revert_invalidRequest() public {
+        (bool ok, bytes memory ret) = address(resolver).call(hex"1234");
+        assertFalse(ok);
+        assertEq(bytes4(ret), UniversalResolver.InvalidRequest.selector);
+    }
+
+    function test_readBatch_delegateValidAndMismatch() public {
+        GoodBatchDelegateResolver delegate = new GoodBatchDelegateResolver();
+        vm.prank(alice);
+        resolver.setDelegate(node, address(delegate));
+        bytes32[] memory keys = new bytes32[](2);
+        keys[0] = KEY_ADDR;
+        keys[1] = KEY_TEXT;
+        bytes[] memory out = resolver.readBatch(node, keys);
+        assertEq(out.length, 2);
+        assertEq(out[0], abi.encode(node, keys[0]));
+        assertEq(out[1], abi.encode(node, keys[1]));
+    }
+
+    function test_multicall_delegatePath() public {
+        MockDelegateResolver delegate = new MockDelegateResolver();
+        vm.prank(alice);
+        resolver.setDelegate(node, address(delegate));
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeWithSignature("addr(bytes32)", node);
+        calls[1] = abi.encodeWithSignature("text(bytes32,string)", node, "email");
+        bytes[] memory results = resolver.multicall(calls);
+        assertEq(results.length, 2);
+        assertEq(results[0], abi.encode(address(0xE11)));
+        assertEq(results[1], abi.encode(address(0xE11)));
+    }
+
+    function test_delegateRevert_returnsEmpty() public {
+        RevertingDelegateResolver delegate = new RevertingDelegateResolver();
+        vm.prank(alice);
+        resolver.setDelegate(node, address(delegate));
+        bytes memory request = abi.encodeWithSignature("addr(bytes32)", node);
+        assertEq(resolver.resolve("", request), "");
+        bytes[] memory calls = new bytes[](1);
+        calls[0] = request;
+        bytes[] memory results = resolver.multicall(calls);
+        assertEq(results[0], "");
     }
 }
 

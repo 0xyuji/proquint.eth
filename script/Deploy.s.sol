@@ -11,6 +11,8 @@ contract ProquintDeploy is Script {
     function run() external {
         vm.startBroadcast();
         Proquint proquint = new Proquint(msg.sender);
+        // Dynamic difficulty is opt-in: equal base/max keeps the static 12-bit policy.
+        proquint.setCommitmentDifficulty(12, 12);
         NodeIndex index = new NodeIndex(address(proquint));
         UniversalResolver resolver = new UniversalResolver(address(index));
         proquint.setDefaultResolver(address(resolver));

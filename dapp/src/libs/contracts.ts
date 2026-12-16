@@ -15,8 +15,6 @@ export const CONTRACTS = {
 export const CONSTANTS = {
   // Registrar pricing
   PRICE_PER_YEAR: 365_000_000_000_000n,       // 0.000365 ETH (1 szabo/day)
-  TWIN_MULTIPLIER: 5n,
-  COMMIT_FEE: 1_000_000_000_000n,             // 1 szabo, non-refundable
   PREMIUM_START: 65_000_000_000_000_000_000n, // 65 ETH decaying premium
   MIN_COMMITMENT_AGE: 25,                     // 25 seconds
   MAX_COMMITMENT_AGE: 25 * 60,                // 25 minutes
@@ -27,6 +25,7 @@ export const CONSTANTS = {
   PREMIUM_PERIOD: 65 * 24 * 60 * 60,         // 65 days
   GRACE_PLUS_PREMIUM: 365 * 24 * 60 * 60,    // 365 days
   MAX_YEARS: 12,
+  MAX_SUPPLY: 2_147_450_880n,                // non-twin canonical IDs (2^31 - 2^15)
 
   // Movement fee (receiver-side, deducted from expiry on every transfer)
   MAX_IDS: 255,                               // hard cap on owned IDs per address

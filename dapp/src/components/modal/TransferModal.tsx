@@ -85,7 +85,7 @@ function TransferModalContent({ onClose, nameId, onBurnRequest, proquintName, ex
 
     if (isZeroAddress) {
       if (!onBurnRequest) {
-        setError('Transfers to the zero address are not supported — burn via Reject instead')
+        setError('Transfers to the zero address are not supported — burn via Burn instead')
         return
       }
       onClose()
@@ -205,10 +205,13 @@ function TransferModalContent({ onClose, nameId, onBurnRequest, proquintName, ex
             ) : (
               <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Confirming…</div>
             )}
-            <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer"
-              style={txHashStyle}>
-              {hash}
-            </a>
+            {explorerTxUrl(hash) ? (
+              <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer" style={txHashStyle}>
+                {hash}
+              </a>
+            ) : (
+              <div style={txHashStyle}>{hash}</div>
+            )}
           </div>
         )}
 

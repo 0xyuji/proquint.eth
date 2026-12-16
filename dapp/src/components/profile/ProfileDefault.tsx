@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { useNavigate } from 'react-router-dom'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
@@ -14,6 +14,7 @@ import { OwnedNamesSection } from './OwnedNamesSection'
 import { ActionButtons } from '../utils/ActionButtons'
 import { LoadingState } from '../utils/LoadingState'
 import { bytes4ToProquint } from '../../libs/proquint'
+import { ResolverSection } from './ResolverSection'
 import { formatTimeRemaining } from '../utils/time'
 
 const ZERO_ID = '0x00000000'
@@ -26,7 +27,7 @@ export function ProfileDefault() {
 
   const navigate = useNavigate()
 
-  // Primary tokenId (0 if none) — bytes4 id = uint32(tokenId)
+  // Primary canonical ID (0x00000000 if none)
   const { data: primaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
@@ -35,11 +36,8 @@ export function ProfileDefault() {
     query: { enabled: !!connectedAddress },
   })
 
-  const tokenId = primaryTokenId ? BigInt(primaryTokenId as bigint) : 0n
-  const hasPrimary = tokenId !== 0n
-  const primaryId = hasPrimary
-    ? (`0x${tokenId.toString(16).padStart(8, '0')}` as `0x${string}`)
-    : (ZERO_ID as `0x${string}`)
+  const hasPrimary = !!primaryTokenId && primaryTokenId !== '0x00000000'
+  const primaryId = hasPrimary ? (primaryTokenId as `0x${string}`) : (ZERO_ID as `0x${string}`)
   const primaryProquint = hasPrimary ? bytes4ToProquint(primaryId).toUpperCase() : null
 
   // Clear primary → demotes to reserve, releases the transfer lock
@@ -62,29 +60,6 @@ export function ProfileDefault() {
     args: hasPrimary ? [primaryId] : undefined,
     query: { enabled: hasPrimary },
   })
-
-  // Recipient consent — opt in to names minted to you by others
-  const { data: acceptsReserves, refetch: refetchAccepts } = useReadContract({
-    address: CONTRACTS.ProquintNFT,
-    abi: PROQUINT_ABI,
-    functionName: 'acceptsReserves',
-    args: connectedAddress ? [connectedAddress] : undefined,
-    query: { enabled: !!connectedAddress },
-  })
-  const { writeContract: writeAccepts, data: acceptsHash, isPending: isTogglingAccepts } = useWriteContract()
-  const { isSuccess: acceptsSuccess } = useWaitForTransactionReceipt({ hash: acceptsHash })
-  useEffect(() => {
-    if (acceptsSuccess) refetchAccepts()
-  }, [acceptsSuccess, refetchAccepts])
-
-  const handleToggleAccepts = () => {
-    writeAccepts({
-      address: CONTRACTS.ProquintNFT,
-      abi: PROQUINT_ABI,
-      functionName: 'setAcceptsReserves',
-      args: [!(acceptsReserves ?? false)],
-    })
-  }
 
   if (!connectedAddress) {
     return (
@@ -146,29 +121,9 @@ export function ProfileDefault() {
           )}
         </div>
 
-        {/* Recipient consent — gates unsolicited registerReserve / registerPremium mints */}
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem',
-          marginTop: '1rem', padding: '0.75rem 1rem',
-          backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px',
-        }}>
-          <div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Accept reserves</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-              Allow others to mint names to your address (reserve or premium).
-            </div>
-          </div>
-          <button
-            onClick={handleToggleAccepts}
-            disabled={isTogglingAccepts}
-            className={acceptsReserves ? '' : 'secondary'}
-            style={{ minWidth: '110px' }}
-          >
-            {isTogglingAccepts ? '…' : acceptsReserves ? 'On' : 'Off'}
-          </button>
-        </div>
+        {hasPrimary && <ResolverSection nameId={primaryId} isOwner />}
 
-        {/* Primary actions — primary is transfer-locked; clear it to transfer/reject */}
+        {/* Primary actions — primary is transfer-locked; clear it to transfer/burn */}
         {hasPrimary && (
           <>
             <ActionButtons actions={[

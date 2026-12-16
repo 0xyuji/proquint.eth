@@ -1,44 +1,27 @@
-# Core edge review and cleanup plan
+# Core edge review — compact register
 
-**Status: research alpha, not an audit or deployment approval.** This catalog distinguishes
-reachable behavior from product decisions and unverified risks. The active boundary is
-[`../scope.md`](../scope.md); deferred sidecars and bridges are not required core components.
-Tests prove the checked scenarios, not the absence of other defects.
+**Status: research alpha, not an audit or deployment claim.** Scope: [`../scope.md`](../scope.md).
 
-## Confirmed behavior and decisions
+## Confirmed behavior
 
-| Surface | Edge / condition | Current treatment |
+| Area | Edge / condition | Current behavior |
 | --- | --- | --- |
-| `Config` | `NULL_ID`/`CONTROL_ID` have max expiry; owner controls resolver default, metadata generator, fee withdrawal and ownership handoff. | Tombstones are unmintable. Admin is immediate single-owner; timelock/renounce is a pre-freeze decision, not a claim of current protection. |
-| `Registry` | Live means `expiry > now`; raw owner and resolver pointers remain readable through grace/free until burn or reclaim. A dead primary pointer can self-clear on registration. | Do not treat a historical ERC-721 owner or stored resolver pointer as active authorization. `setResolverForId` requires live ownership. |
-| `Registrar` | Independent aged commitments may compete; revealing another person's commitment mints to its bound recipient. Grace renewal extends *old* expiry and anyone can pay. Raw-seconds cap and whole-year price cliffs matter. | `commit`/all `register*` remain `noBatching` per deployment/transaction; `renew` is permissionless and batchable. See [`../economics/attendance.md`](../economics/attendance.md). |
-| `Registrar` | `cleanReserve` rejects a fully-free **primary**. A holder who never clears that pointer may leave one stale balance slot until reclaim. | Known limit of permissionless cleanup; a core policy change would need a separate decision (see below). |
-| `ERC721` | Authorized self-transfers now revert `TransferToSelf`; even `safeTransferFrom` cannot use a no-op transfer to clear an approval or trigger a receiver callback. | Intentional non-standard ERC-721 restriction; callers should use `approve(tokenId, 0)` to clear an approval. Tests cover owner, approved operator, primary and safe transfer. |
-| `ERC721` | Fee subtracts from the **raw timestamp**, not from time remaining: a late transfer can enter grace, but cannot instantly become free on current-timestamp chains (255d fee < 300d grace). | Typed `Token` assignments retain a packed storage slot, at a measured gas cost versus manual `sstore`; see [`../gas/2026-11-23.md`](../gas/2026-11-23.md). |
-| `Proquint` / payment paths | `tokenURI` calls an owner-replaceable generator; safe transfers call receivers, and payment paths may refund ETH. | External calls can fail or reenter other public methods. `Committed`, `Renewed`, and `FeesWithdrawn` now emit before ETH callbacks to preserve log order; refund-callback burn tests pin commit/renew ordering. There is no privileged add-on callback. |
-| `LibProquint` / metadata | Current low-bit-first encoding differs from the format-only original-proquint proposal. | Do not switch encoding or claim proposal conformance without resolving [`../../docs/format-compat.md`](../../docs/format-compat.md); namehash, labels and artwork would change. |
-| `NodeIndex` / `UniversalResolver` | An unindexed ID has no node lookup; resolver records persist across owners, and old owner-address approvals/delegates can reactivate if that address reacquires the name. `resolve(name, request)` routes by the request node without validating the DNS name. | External integration risks, not core storage bugs. Transfer/reacquisition tests now demonstrate the stale record/permission behavior; policy still needs a decision. See [`../compat/namehash.md`](../compat/namehash.md) and [`../compat/resolver.md`](../compat/resolver.md). |
-| Deferred bridge / stake | Bridge mirror can be stale or overwritten by an older message; prepaid stake credit is finite. | Research artifacts only; neither changes core lifecycle rules. See [`../deferred/`](../deferred/bridge.md). |
+| IDs | Normalization aliases reversed halves; twins (`P1 == P2`) are unregisterable, including tombstones. | Core state keyed by normalized `bytes4`; ERC-721 boundary `uint256(uint32(ID))` guarded by `_idOf` (no truncation). |
+| Availability | Fresh slot (`expiry == 0`) or `now >= expiry + PREMIUM_END`; twins never available. | `available(twin)=false`, `phase(twin)=Reserved`; fresh slots work even on low-timestamp chains. |
+| Lifecycle seams | Grace includes exact `expiry + GRACE`; premium is half-open `(grace, grace + premium)`; free at exact `expiry + PREMIUM_END`. | `renew` inclusive through grace; `registerPremium` strict after grace and before premium end; `phase`/`available` agree with gates. |
+| Burn wait | `burn` allowed only active or fully free; backdated expiry expresses 15-day wait then 65-day premium. | Known limitation: chains initialized before ~285 days (timestamp arithmetic fallback to expiry `1`); modern chains unaffected. |
+| Transfers | Receiver-side fee subtracts from raw expiry; primary locked; self-transfer reverts; resolver travels with token until burn/reclaim. | Fee bounded by `MAX_IDS` days < grace; expired tokens still show raw `ownerOf` but `ownerOfId` is live-only. |
+| Burn/refund | Refund quote uses ceiling days, 30-day floor, min with contract balance. | No escrow; `withdraw()` can underfund; ETH-refusing contract reverts nonzero burn payout. |
+| Lapsed balances | Fully-free records stay in holder balance until burn or same-ID reclaim. | No permissionless cleanup; holder at `MAX_IDS` cannot free capacity by waiting alone. |
+| Reserve delivery | `registerTo` can mint to anyone; no consent gate; premium is self-only. | Attacker pays per name; recipient can burn active/free junk (refund best effort). |
+| Twin views | Non-tombstone twin `expiry(bytes4)` returns `0`. | Clients must check `available`/`phase` (`expiry=0` alone is not availability for twins). |
+| Difficulty | Dynamic windows: ≥100 adds bit, ≤25 removes, extra windows decay, clamped to admin base/ceiling. | Static `base == max` skips difficulty writes; changing bounds starts a fresh window. |
+| Callbacks | Refunds/withdraw/safe transfers/tokenURI are external call surfaces. | State-before-callback; `noBatching` limits commit/register reentry per deployment; renew may be batched. |
+| Node adapter | `NodeIndex` caches `bytes32 node → bytes4 id`; indexing is permissionless. | Resolver records are owner-address-scoped; same-address reacquisition can reactivate old records (external policy). |
+| Deferred modules | Stake/bridge are optional research artifacts. | No core hooks; deleting them does not change core lifecycle or gas. |
 
-## Next actions, by priority
+## Research gates before freeze
 
-1. **P0 — verify the changed transfer policy:** keep owner/operator/safe self-transfer regression
-   tests, fuzz preservation of owner, approval, balances and expiry on rejection, and check
-   client/marketplace expectations of EIP-721 self-transfers before any freeze. Do not silently
-   characterize this as a standard ERC-721 requirement.
-2. **P1 — reconcile `cleanReserve` and primary slot accounting:** test a fully-free primary held
-   by an inaccessible address at `MAX_IDS`; quantify whether the single stranded slot matters.
-   Decide whether permissionless clearing is worth changing the primary lock or whether the
-   present rule is intentional. Do not bypass premium/grace gates.
-3. **P1 — resolver integration:** test stale record reads on transfer/reclaim and reactivation of
-   owner-address approvals/delegation on reacquisition. Decide owner/epoch semantics externally;
-   do not attach unbounded resolver cleanup to core registration.
-4. **P1 — callbacks and competing commitments:** fuzz `register*`/`renew` refund reentry and
-   receiver callbacks, and model independent aged commitments, not just copied reveals.
-5. **P2 — optimization:** typed writes are chosen for readability/layout safety despite a
-   +343 fresh-register / +335 non-self transfer-max gas cost in the controlled Solc comparison.
-   Investigate alternatives only with same-profile A/B, runtime size and semantic tests; do not
-   reintroduce hand-packed slots without an explicit maintainability tradeoff.
-6. **P2 — product decisions:** settle format bit order, price sensitivity/address splitting,
-   admin posture, and node-indexing operations. A full external security review and these open
-   research gates precede any deployment claim.
+1. Decide format bit-order/versioning and resolver ownership/epoch policy externally.
+2. Finish adversarial callback/commitment models and low-timestamp documented assumptions.
+3. External security review and admin posture/timelock decision.

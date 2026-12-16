@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {IL2CrossDomainMessenger} from "../common/OPStackInterfaces.sol";
 import {L2Registry} from "./L2Registry.sol";
 import {BridgeMessage} from "../common/BridgeMessage.sol";
+import {LibProquint} from "../../utils/LibProquint.sol";
 
 /**
  * @title L2Bridge
@@ -30,6 +31,7 @@ contract L2Bridge {
     event MessengerUpdated(address indexed previousMessenger, address indexed newMessenger);
     event L1SenderUpdated(address indexed previousSender, address indexed newSender);
     event L1ChainIdUpdated(uint256 indexed previousChainId, uint256 indexed newChainId);
+    event RegistryUpdated(address indexed previousRegistry, address indexed newRegistry);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
     event MessageApplied(uint8 indexed op, bytes4 indexed id, address to);
 
@@ -61,6 +63,7 @@ contract L2Bridge {
 
     function setMessenger(address newMessenger) external onlyOwner {
         require(newMessenger != address(0), ZeroAddress());
+        require(newMessenger.code.length != 0, NotAContract());
         emit MessengerUpdated(l2Messenger, newMessenger);
         l2Messenger = newMessenger;
     }
@@ -79,7 +82,10 @@ contract L2Bridge {
 
     function setRegistry(address newRegistry) external onlyOwner {
         require(newRegistry != address(0), ZeroAddress());
+        require(newRegistry.code.length != 0, NotAContract());
+        address previous = address(registry);
         registry = L2Registry(newRegistry);
+        emit RegistryUpdated(previous, newRegistry);
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
@@ -105,7 +111,8 @@ contract L2Bridge {
     function _apply(bytes calldata payload) internal {
         (uint8 op, bytes4 id, address to) = BridgeMessage.decode(payload);
         require(op == BridgeMessage.OP_SET_OWNER, BadOp());
-        registry.setOwner(id, to);
-        emit MessageApplied(op, id, to);
+        bytes4 canonicalId = LibProquint.normalize(id);
+        registry.setOwner(canonicalId, to);
+        emit MessageApplied(op, canonicalId, to);
     }
 }

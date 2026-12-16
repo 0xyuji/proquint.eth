@@ -8,6 +8,8 @@ interface ProfileActivityProps {
   events: CachedEvent[]
   loading: boolean
   lastBlock: number
+  /** Explains whose logs this is; the indexer is connected-wallet scoped, not name-wide. */
+  scope?: string
 }
 
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000'
@@ -38,9 +40,9 @@ function describeEvent(e: CachedEvent): { label: string; proquintName: string | 
       return { label: 'Transfer', proquintName: name, extra: `${shortAddr(from)} → ${shortAddr(to)}`, color: 'var(--primary)' }
     }
     case 'PrimarySet': {
-      const tokenId = e.args.tokenId as string || '0'
-      if (tokenId === '0') return { label: 'Primary Cleared', proquintName: null, extra: null, color: 'var(--text-dim)' }
-      return { label: 'Primary Set', proquintName: toPqName(tokenId), extra: null, color: 'var(--success)' }
+      const id = e.args.id as string || '0x00000000'
+      if (id === '0x00000000') return { label: 'Primary Cleared', proquintName: null, extra: null, color: 'var(--text-dim)' }
+      return { label: 'Primary Set', proquintName: toPqName(id), extra: null, color: 'var(--success)' }
     }
     case 'Renewed': {
       const id = e.args.id as string || '0x00000000'
@@ -55,16 +57,19 @@ function describeEvent(e: CachedEvent): { label: string; proquintName: string | 
   }
 }
 
-export function ProfileActivity({ events, loading, lastBlock }: ProfileActivityProps) {
+export function ProfileActivity({ events, loading, lastBlock, scope }: ProfileActivityProps) {
   const navigate = useNavigate()
   const recentEvents = [...events].reverse().slice(0, 50)
 
   return (
     <div className="card">
-      <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem' }}>
+      <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.25rem' }}>
         Activity
         {loading && <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)', fontWeight: 400, marginLeft: '0.5rem' }}>syncing...</span>}
       </h3>
+      {scope && (
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginBottom: '0.75rem' }}>{scope}</div>
+      )}
 
       {lastBlock > 0 && (
         <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '0.75rem', ...monoStyle }}>
@@ -97,7 +102,7 @@ export function ProfileActivity({ events, loading, lastBlock }: ProfileActivityP
                   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
                 })
                 const shortTxHash = `${e.transactionHash.slice(0, 10)}…`
-                const txUrl = explorerTxUrl(e.transactionHash) || `https://etherscan.io/tx/${e.transactionHash}`
+                const txUrl = explorerTxUrl(e.transactionHash)
                 return (
                   <tr key={`${e.transactionHash}-${e.logIndex}-${idx}`} style={{ borderTop: '1px solid var(--border)' }}>
                     <td data-label="Type" style={{ padding: '0.5rem 0.6rem' }}>
@@ -137,14 +142,18 @@ export function ProfileActivity({ events, loading, lastBlock }: ProfileActivityP
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{dateStr}</div>
                     </td>
                     <td data-label="Tx" style={{ padding: '0.5rem 0.6rem' }}>
-                      <a
-                        href={txUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ ...txHashStyle, fontSize: '0.7rem', textDecoration: 'underline', textUnderlineOffset: '2px' }}
-                      >
-                        {shortTxHash}
-                      </a>
+                      {txUrl ? (
+                        <a
+                          href={txUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ ...txHashStyle, fontSize: '0.7rem', textDecoration: 'underline', textUnderlineOffset: '2px' }}
+                        >
+                          {shortTxHash}
+                        </a>
+                      ) : (
+                        <span style={{ ...txHashStyle, fontSize: '0.7rem' }}>{shortTxHash}</span>
+                      )}
                     </td>
                   </tr>
                 )

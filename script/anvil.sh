@@ -14,7 +14,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 ANVIL_PORT=${ANVIL_PORT:-8545}
 ANVIL_CHAIN_ID=${ANVIL_CHAIN_ID:-31337}
 DEPLOYER_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-RPC_URL="http://localhost:${ANVIL_PORT}"
+RPC_URL="http://127.0.0.1:${ANVIL_PORT}"
 ANVIL_PID=""
 
 cleanup() {
@@ -115,9 +115,11 @@ echo "  Chain ID:   ${ANVIL_CHAIN_ID}"
 echo "  Contract:   ${CONTRACT_ADDR}"
 echo "  Explorer:   n/a (local)"
 echo ""
-echo "  DApp Config Page → http://localhost:5173/config"
-echo "    Set RPC to:      ${RPC_URL}"
-echo "    Set Contract to: ${CONTRACT_ADDR}"
+echo "  DApp → http://localhost:5173 → Settings (⚙)"
+echo "    Choose Anvil preset or set:"
+echo "      RPC:      ${RPC_URL}"
+echo "      Contract: ${CONTRACT_ADDR}"
+echo "      Chain ID: ${ANVIL_CHAIN_ID}"
 echo "═══════════════════════════════════════════"
 echo ""
 echo "Anvil running. Press Ctrl+C to stop."

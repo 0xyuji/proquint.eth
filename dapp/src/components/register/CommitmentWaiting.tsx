@@ -161,14 +161,18 @@ export function CommitmentWaiting({
       {commitTxHash && (
         <div style={{ marginTop: '1.5rem', padding: '0.75rem 1rem', fontSize: '0.85rem', opacity: 0.7 }}>
           <span style={{ color: 'var(--text-dim)' }}>Commit tx: </span>
-          <a
-            href={explorerTxUrl(commitTxHash)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ ...monoStyle, color: 'var(--accent)', wordBreak: 'break-all' }}
-          >
-            {commitTxHash}
-          </a>
+          {explorerTxUrl(commitTxHash) ? (
+            <a
+              href={explorerTxUrl(commitTxHash)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ ...monoStyle, color: 'var(--accent)', wordBreak: 'break-all' }}
+            >
+              {commitTxHash}
+            </a>
+          ) : (
+            <span style={{ ...monoStyle, wordBreak: 'break-all' }}>{commitTxHash}</span>
+          )}
         </div>
       )}
     </div>

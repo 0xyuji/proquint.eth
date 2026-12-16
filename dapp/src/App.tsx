@@ -10,6 +10,7 @@ import { ConfigModal } from './components/modal/ConfigModal'
 import { Footer } from './components/Footer'
 import { EventIndexerProvider } from './hooks/EventIndexerContext'
 import { IconButton } from './components/utils/IconButton'
+import { NetworkGuard } from './components/utils/NetworkGuard'
 import './App.css'
 
 function HeaderActions({ onConfigOpen }: { onConfigOpen: () => void }) {
@@ -74,6 +75,8 @@ function AppContent() {
           </div>
         </div>
       </header>
+
+      <NetworkGuard />
 
       <main>
         <Routes>

@@ -6,11 +6,52 @@ import {ReputationStake} from "src/stake/ReputationStake.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 
 contract ReputationStakeTest is CoreFixture {
+    function test_constructor_revert_zeroAndNonContract() public {
+        vm.expectRevert(ReputationStake.ZeroAddress.selector);
+        new ReputationStake(address(0));
+        vm.expectRevert(ReputationStake.NotAContract.selector);
+        new ReputationStake(alice);
+    }
+
+    function test_depositWithdraw_revert_zeroAndInsufficient() public {
+        vm.prank(alice);
+        vm.expectRevert(ReputationStake.ZeroAmount.selector);
+        stake.deposit{value: 0}(TEST_ID);
+        vm.prank(alice);
+        vm.expectRevert(ReputationStake.ZeroAmount.selector);
+        stake.withdraw(TEST_ID, 0);
+        vm.prank(alice);
+        stake.deposit{value: 0.01 ether}(TEST_ID);
+        vm.prank(alice);
+        vm.expectRevert(ReputationStake.InsufficientCredit.selector);
+        stake.withdraw(TEST_ID, 0.02 ether);
+    }
+
+    function test_deposit_revert_overflow() public {
+        uint256 max = type(uint128).max;
+        vm.deal(alice, uint256(max) + 1);
+        vm.prank(alice);
+        stake.deposit{value: max}(TEST_ID);
+        vm.prank(alice);
+        vm.expectRevert(ReputationStake.ZeroAmount.selector);
+        stake.deposit{value: 1}(TEST_ID);
+    }
+
+    function test_registerWithStake_revert_notCreditOwner() public {
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        _commit(ID, TEST_SECRET, bob);
+        vm.prank(bob);
+        stake.deposit{value: 0.05 ether}(ID);
+        vm.prank(alice);
+        vm.expectRevert(ReputationStake.NotCreditOwner.selector);
+        stake.registerWithStake(_input(ID, TEST_SECRET, 1));
+    }
+
     function test_deposit_withdraw_onlyCreditOwner() public {
         vm.prank(alice);
         stake.deposit{value: 0.05 ether}(TEST_ID);
         assertEq(stake.weightOf(TEST_ID), 0.05 ether);
-        assertEq(stake.creditOwner(uint32(LibProquint.normalize(TEST_ID))), alice);
+        assertEq(stake.creditOwner(LibProquint.normalize(TEST_ID)), alice);
 
         vm.prank(bob);
         vm.expectRevert(ReputationStake.NotCreditOwner.selector);
@@ -24,7 +65,6 @@ contract ReputationStakeTest is CoreFixture {
 
     function test_registerWithStake_usesCredit() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        _acceptReserves(alice);
         _commit(ID, TEST_SECRET, alice);
         vm.prank(alice);
         stake.deposit{value: 0.05 ether}(ID);
@@ -36,22 +76,21 @@ contract ReputationStakeTest is CoreFixture {
         assertEq(registry.ownerOfId(ID), alice);
         assertEq(stake.weightOf(ID), 0.05 ether - price);
         assertEq(address(stake).balance, 0.05 ether - price);
-        assertEq(registry.primaryOf(alice), 0);
+        assertEq(registry.primaryOf(alice), bytes4(0));
     }
 
-    function test_registerWithStake_requiresConsent() public {
+    function test_registerWithStake_needsNoConsent() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         _commit(ID, TEST_SECRET, alice);
         vm.prank(alice);
         stake.deposit{value: 0.05 ether}(ID);
         vm.prank(alice);
-        vm.expectRevert(ReputationStake.RecipientNotOptedIn.selector);
         stake.registerWithStake(_input(ID, TEST_SECRET, 1));
+        assertEq(registry.ownerOfId(ID), alice);
     }
 
     function test_registerWithStake_insufficientCredit() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        _acceptReserves(alice);
         _commit(ID, TEST_SECRET, alice);
         vm.prank(alice);
         stake.deposit{value: 1}(ID);
@@ -65,7 +104,7 @@ contract ReputationStakeTest is CoreFixture {
         vm.prank(alice);
         stake.deposit{value: 0.05 ether}(TEST_ID);
         uint64 exp = registry.expiry(tokenId);
-        uint256 price = registry.renewPriceWei(1, uint256(exp) - block.timestamp, LibProquint.isTwin(TEST_ID));
+        uint256 price = registry.renewPriceWei(1, uint256(exp) - block.timestamp);
 
         uint256 before = stake.weightOf(TEST_ID);
         vm.prank(bob);
@@ -103,7 +142,7 @@ contract ReputationStakeTest is CoreFixture {
     function test_secondFunder_cannotDepositOrWithdraw() public {
         vm.prank(alice);
         stake.deposit{value: 0.02 ether}(TEST_ID);
-        assertEq(stake.creditOwner(uint32(LibProquint.normalize(TEST_ID))), alice);
+        assertEq(stake.creditOwner(LibProquint.normalize(TEST_ID)), alice);
 
         // A third party can neither top up nor withdraw the bucket.
         vm.prank(bob);
@@ -148,7 +187,6 @@ contract ReputationStakeTest is CoreFixture {
 
     function test_fullLifecycle_registerRenewSell() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        _acceptReserves(alice);
         _commit(ID, TEST_SECRET, alice);
         vm.prank(alice);
         stake.deposit{value: 0.05 ether}(ID);
@@ -172,7 +210,7 @@ contract ReputationStakeTest is CoreFixture {
         vm.prank(alice);
         stake.withdraw(ID, left);
         assertEq(stake.weightOf(ID), 0);
-        assertEq(stake.creditOwner(uint32(ID)), alice);
+        assertEq(stake.creditOwner(ID), alice);
     }
 
     function testFuzz_depositWithdraw_roundTrip(uint96 amount) public {
@@ -193,7 +231,7 @@ contract ReputationStakeTest is CoreFixture {
         stake.deposit{value: credit}(TEST_ID);
 
         uint64 exp = registry.expiry(tokenId);
-        uint256 price = registry.renewPriceWei(1, uint256(exp) - block.timestamp, LibProquint.isTwin(TEST_ID));
+        uint256 price = registry.renewPriceWei(1, uint256(exp) - block.timestamp);
 
         if (credit < price) {
             vm.prank(bob);

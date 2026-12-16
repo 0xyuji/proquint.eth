@@ -33,19 +33,15 @@ contract MaliciousCore {
         return uint64(block.timestamp + 365 days);
     }
 
-    function priceWei(uint8, bool) external pure returns (uint256) {
+    function priceWei(uint8) external pure returns (uint256) {
         return 1;
     }
 
-    function renewPriceWei(uint8, uint256, bool) external pure returns (uint256) {
+    function renewPriceWei(uint8, uint256) external pure returns (uint256) {
         return 1;
     }
 
-    function acceptsReserves(address) external pure returns (bool) {
-        return true;
-    }
-
-    function registerReserve(bytes32, address) external payable {}
+    function registerTo(bytes32, address) external payable {}
 
     function renew(bytes5 input) external payable returns (uint64) {
         if (!reentered) {

@@ -26,7 +26,7 @@ Proquint
 | --- | --- |
 | `name() → string` | `"Proquint Name System"` |
 | `symbol() → string` | `"PROQUINT"` |
-| `tokenURI(uint256 tokenId) → string` | reverts `NotMinted` if unminted; else `tokenURIGenerator.tokenURI(tokenId, owner)` (on-chain SVG + JSON) |
+| `tokenURI(uint256 tokenId) → string` | reverts `NotMinted` if unminted; else `tokenURIGenerator.tokenURI(ID, owner)` (on-chain SVG + JSON) |
 | `setTokenURI(address)` | `onlyOwner`; non-zero; emit `TokenURIUpdated` |
 
 `tokenURIGenerator` is the only replaceable metadata dependency; it is set by the owner and

@@ -26,7 +26,6 @@ abstract contract CoreFixture is Test {
     bytes4 internal constant TEST_ID = bytes4(0x00010002);
     bytes27 internal constant TEST_SECRET = bytes27(uint216(42));
 
-    uint256 internal constant COMMIT_FEE = 1e12; // 1 szabo
     uint256 internal constant MIN_COMMITMENT_AGE = 25;
     uint256 internal constant MAX_COMMITMENT_AGE = 25 minutes;
     uint256 internal constant FLOOR = 0.000365 ether; // 1 szabo/day
@@ -34,7 +33,6 @@ abstract contract CoreFixture is Test {
     uint64 internal constant GRACE_PERIOD = 300 days;
     uint64 internal constant PREMIUM_PERIOD = 65 days;
     uint256 internal constant MAX_YEARS = 12;
-    uint256 internal constant TWIN_MULTIPLIER = 5;
 
     function setUp() public virtual {
         vm.warp(1_700_000_000);
@@ -66,24 +64,23 @@ abstract contract CoreFixture is Test {
 
     /* ── pricing ──────────────────────────────────────────────────── */
 
-    function _estimateFee(uint8 yrs, bytes4 id) internal pure returns (uint256 fee) {
+    function _estimateFee(uint8 yrs, bytes4) internal pure returns (uint256 fee) {
         fee = ((uint256(1) << yrs) - 1) * FLOOR;
-        if (LibProquint.isTwin(LibProquint.normalize(id))) fee *= TWIN_MULTIPLIER;
     }
 
-    function _price(uint8 yrs, bytes4 id) internal view returns (uint256) {
-        return registry.priceWei(yrs, LibProquint.isTwin(LibProquint.normalize(id)));
+    function _price(uint8 yrs, bytes4) internal view returns (uint256) {
+        return registry.priceWei(yrs);
     }
 
-    function _renewPrice(bytes4 id, uint256 remaining) internal view returns (uint256) {
-        return registry.renewPriceWei(1, remaining, LibProquint.isTwin(LibProquint.normalize(id)));
+    function _renewPrice(bytes4, uint256 remaining) internal view returns (uint256) {
+        return registry.renewPriceWei(1, remaining);
     }
 
     /* ── registration ─────────────────────────────────────────────── */
 
     function _commit(bytes4 id, bytes27 secret, address recipient) internal {
         bytes4 ID = LibProquint.normalize(id);
-        registrar.commit{value: COMMIT_FEE}(registrar.makeCommitment(ID, secret, recipient));
+        registrar.commit(registrar.makeCommitment(ID, secret, recipient));
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
     }
 
@@ -96,17 +93,4 @@ abstract contract CoreFixture is Test {
         return _tokenId(ID);
     }
 
-    function _registerReserve(address sender, address receiver, bytes4 id, bytes27 secret) internal {
-        bytes4 ID = LibProquint.normalize(id);
-        _commit(ID, secret, receiver);
-        _acceptReserves(receiver);
-        vm.prank(sender);
-        registrar.registerReserve{value: _estimateFee(1, ID) + 0.05 ether}(_input(ID, secret, 1), receiver);
-        index.index(ID);
-    }
-
-    function _acceptReserves(address who) internal {
-        vm.prank(who);
-        registry.setAcceptsReserves(true);
-    }
 }

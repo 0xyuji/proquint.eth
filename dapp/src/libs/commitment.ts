@@ -6,7 +6,7 @@ export interface CommitmentData {
   timestamp: number
   /** Registration recipient — reserve/premium commitments are bound to this address. */
   receiver?: `0x${string}`
-  /** Mint as reserve (registerReserve) rather than the caller's primary (register). */
+  /** Mint as reserve (registerTo) rather than the caller's primary (register). */
   isReserve?: boolean
   /** Premium-window re-registration (registerPremium). */
   isPremium?: boolean
@@ -58,7 +58,7 @@ export function clearPendingReveal(chainId: number, contract: string, wallet: st
 
 /**
  * Pack registration input: bytes1(yrs) ++ bytes4(id) ++ bytes27(secret) = bytes32
- * Matches `Registrar._decodeInput` in the deployed `Proquint` core.
+ * Matches the inline packed-input decoding in the `Proquint` registrar.
  */
 export function packRegistrationData(
   years: number,
@@ -100,6 +100,27 @@ export function createCommitment(
     commitment,
     timestamp: Date.now(),
   }
+}
+
+/** Search the 27-byte secret space; yield periodically so the UI stays responsive. */
+export async function mineCommitment(
+  years: number, id: `0x${string}`, recipient: `0x${string}`,
+  contract: `0x${string}`, chainId: number, sender: `0x${string}`, bits: number
+): Promise<CommitmentData> {
+  if (!Number.isInteger(bits) || bits < 0 || bits > 32) throw new Error('Unsupported commitment difficulty')
+  const prefix = BigInt(bits) === 0n ? 0n : ((1n << BigInt(bits)) - 1n) << BigInt(256 - bits)
+  const mask = (1n << 216n) - 1n
+  const random = crypto.getRandomValues(new Uint8Array(27))
+  let candidate = BigInt(`0x${Array.from(random, b => b.toString(16).padStart(2, '0')).join('')}`)
+  for (let i = 0; i < 2 ** 32; i++) {
+    const secret = `0x${candidate.toString(16).padStart(54, '0')}` as `0x${string}`
+    const result = createCommitment(years, id, secret, recipient, contract, chainId)
+    const work = keccak256(encodePacked(['bytes32', 'address'], [result.commitment, sender]))
+    if ((BigInt(work) & prefix) === 0n) return result
+    candidate = (candidate + 1n) & mask
+    if (i % 4096 === 4095) await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  throw new Error('Could not find a valid commitment; please retry')
 }
 
 export function checkCommitmentAge(timestamp: number): { ready: boolean; expired: boolean; waitTime?: number } {

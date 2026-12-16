@@ -36,21 +36,28 @@ abstract contract Registrar is Config {
         return _commitmentOf(LibProquint.normalize(id), secret, recipient);
     }
 
-    /// @dev Digest for an already-normalized id. Kept as the single source of truth: duplicating
-    ///      this expression per call site risks a domain-separation divergence.
+    /// @dev Digest for an already-normalized id. The two address fields are distinct:
+    ///      `recipient` is the mint target; `address(this)` is the deployment domain. Do not
+    ///      remove either — the first prevents redirecting a reserve reveal, the second prevents
+    ///      replay against another deployment. `commit` separately binds the work to `msg.sender`.
     function _commitmentOf(bytes4 ID, bytes27 secret, address recipient) internal view returns (bytes32) {
         // forge-lint: disable-next-line(asm-keccak256)
         return keccak256(abi.encodePacked(ID, secret, recipient, address(this), block.chainid));
     }
 
-    /// @notice Commit to a registration. The commit fee is non-refundable and accrues to
-    ///         `withdraw()`; any overpayment is refunded.
-    function commit(bytes32 commitment) external payable noBatching {
-        require(msg.value >= COMMIT_FEE, InsufficientCommitFee());
+    /// @notice Commit a deployment- and chain-bound digest meeting the current PoW difficulty.
+    /// @dev The check is at submission, not reveal: later difficulty changes do not invalidate
+    ///      aged commitments. No ETH is accepted by this entry point.
+    function commit(bytes32 commitment) external noBatching {
+        uint8 bits = minCommitmentBits;
+        if (bits != maxCommitmentBits) bits = _settledBits();
+        require(
+            uint256(keccak256(abi.encodePacked(commitment, msg.sender))) >> (256 - bits) == 0,
+            InsufficientWork()
+        );
         require(block.timestamp > commitments[commitment] + MAX_COMMITMENT_AGE, CommitmentExists());
         commitments[commitment] = block.timestamp;
         emit Committed(commitment, msg.sender);
-        _refundExcess(msg.value, COMMIT_FEE);
     }
 
     /* ────────────────────────────── Register ──────────────────────────────── */
@@ -61,100 +68,135 @@ abstract contract Registrar is Config {
      * @dev A slot is free once `now >= expiry + PREMIUM_END` — `0` (fresh or burned) and `max`
      *      (tombstone) expirations fall out of the same comparison. A lapsed record is reclaimed
      *      in place — its approval and the old owner's pointer/balance are cleared — then the
-     *      record is overwritten. Everything here is inline: this is the hot path.
+     *      record is overwritten. The commitment check, availability gate, reclaim and
+     *      pricing are inline: this is the hot path.
      */
     function register(bytes32 input) external payable noBatching {
         uint8 yrs = uint8(bytes1(input));
         bytes4 ID = LibProquint.normalize(bytes4(input << 8));
         bytes27 secret = bytes27(input << 40);
-        uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
+        require(yrs > 0 && yrs <= MAX_YEARS, InvalidYears());
+        uint256 price;
+        unchecked {
+            price = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
+        }
         require(msg.value >= price, InsufficientPayment());
 
+        // Availability first: a doomed reveal (twin or still taken) must not burn the commitment.
+        Token memory tok = _token[ID];
+        require(
+            !LibProquint.isTwin(ID)
+                && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
+            NameNotAvailable()
+        );
         uint256 tokenId = uint256(uint32(ID));
-        // Availability first: a doomed reveal must not burn the commitment.
-        require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, NameNotAvailable());
 
         // The caller's primary must be free before the commitment is consumed (a doomed reveal
-        // must not burn it); a fully-lapsed pointer self-clears.
-        uint256 p = _account[msg.sender].primary;
+        // must not burn it); a fully-lapsed pointer self-clears in memory.
+        Account memory acct = _account[msg.sender];
+        bytes4 p = acct.primary;
         if (p != 0 && block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END) {
-            _account[msg.sender].primary = 0;
+            acct.primary = 0;
             p = 0;
         }
         require(p == 0, HasPrimary());
 
-        _consumeCommitment(ID, secret, msg.sender);
+        unchecked {
+            bytes32 c = _commitmentOf(ID, secret, msg.sender);
+            uint256 committedAt = commitments[c];
+            require(committedAt != 0 && block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+            delete commitments[c];
+        }
 
         // Reclaim in place (or index a fresh slot).
-        address prev_ = _token[tokenId].owner;
+        address prev_ = tok.owner;
+        uint256 newBal = acct.balance;
         if (prev_ == address(0)) {
             unchecked {
                 ++_totalSupply;
+                ++newBal;
             }
         } else {
-            delete _approvals[tokenId];
-            if (_account[prev_].primary == tokenId) {
-                _account[prev_].primary = 0;
-                emit PrimarySet(prev_, 0);
-            }
-            unchecked {
-                --_account[prev_].balance;
+            delete _approvals[ID];
+            if (prev_ != msg.sender) {
+                Account memory prevAcct = _account[prev_];
+                if (prevAcct.primary == ID) {
+                    prevAcct.primary = 0;
+                    emit PrimarySet(prev_, 0);
+                }
+                unchecked {
+                    _account[prev_] = Account({balance: prevAcct.balance - 1, primary: prevAcct.primary});
+                    ++newBal;
+                }
             }
             emit Transfer(prev_, address(0), tokenId);
         }
 
-        // Balance cap, then write the record once.
-        uint256 bal = _account[msg.sender].balance;
-        require(bal < MAX_IDS, TooManyIds());
+        // Balance cap, then write the account and record once each.
+        if (prev_ != msg.sender) require(newBal <= MAX_IDS, TooManyIds());
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _account[msg.sender] = Account({balance: uint16(newBal), primary: ID});
+        uint64 newExpiry;
         unchecked {
             // forge-lint: disable-next-line(unsafe-typecast)
-            _account[msg.sender].balance = uint16(bal + 1);
+            newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId] = Token({owner: msg.sender, expiry: newExpiry});
+        _token[ID] = Token({owner: msg.sender, expiry: newExpiry});
         // `0` means "use `defaultResolver`"; a fresh mint writes nothing, a reclaim only resets a
         // custom pointer (saves a cold SSTORE in the common case).
         if (prev_ != address(0)) {
             // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
             // and this cannot leak a prior owner's resolver into a fresh registration.
-            delete _resolverOf[tokenId];
+            delete _resolverOf[ID];
         }
         emit Transfer(address(0), msg.sender, tokenId);
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _account[msg.sender].primary = uint32(tokenId);
-        emit PrimarySet(msg.sender, tokenId);
+        emit PrimarySet(msg.sender, ID);
+        if (minCommitmentBits != maxCommitmentBits) _recordRegistration();
 
         _refundExcess(msg.value, price);
     }
 
     /// @notice Register a name into `to`'s reserve (non-primary). Same free-slot gate as
     ///         `register`, minus the primary pointer.
-    /// @dev Minting to someone else requires that address to have opted in
-    ///      (`Registry.setAcceptsReserves`), so a balance cannot be filled with unsolicited
-    ///      reserves to exhaust the `MAX_IDS` cap.
-    function registerReserve(bytes32 input, address to) external payable noBatching {
+    /// @dev Anyone can pay to mint a reserve to `to`; this does not set `to`'s primary.
+    ///      The recipient can burn a reserve; lapsed records are cleared on re-registration.
+    function registerTo(bytes32 input, address to) external payable noBatching {
         require(to != address(0), ZeroAddress());
-        require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
         uint8 yrs = uint8(bytes1(input));
         bytes4 ID = LibProquint.normalize(bytes4(input << 8));
         bytes27 secret = bytes27(input << 40);
-        uint256 price = priceWei(yrs, LibProquint.isTwin(ID));
+        require(yrs > 0 && yrs <= MAX_YEARS, InvalidYears());
+        uint256 price;
+        unchecked {
+            price = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
+        }
         require(msg.value >= price, InsufficientPayment());
 
+        Token memory tok = _token[ID];
+        require(
+            !LibProquint.isTwin(ID)
+                && (tok.expiry == 0 || block.timestamp >= uint256(tok.expiry) + PREMIUM_END),
+            NameNotAvailable()
+        );
         uint256 tokenId = uint256(uint32(ID));
-        require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, NameNotAvailable());
 
-        _consumeCommitment(ID, secret, to);
+        unchecked {
+            bytes32 c = _commitmentOf(ID, secret, to);
+            uint256 committedAt = commitments[c];
+            require(committedAt != 0 && block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+            delete commitments[c];
+        }
 
-        address prev_ = _token[tokenId].owner;
+        address prev_ = tok.owner;
         if (prev_ == address(0)) {
             unchecked {
                 ++_totalSupply;
             }
         } else {
-            delete _approvals[tokenId];
-            if (_account[prev_].primary == tokenId) {
+            delete _approvals[ID];
+            if (_account[prev_].primary == ID) {
                 _account[prev_].primary = 0;
                 emit PrimarySet(prev_, 0);
             }
@@ -170,40 +212,41 @@ abstract contract Registrar is Config {
             // forge-lint: disable-next-line(unsafe-typecast)
             _account[to].balance = uint16(bal + 1);
         }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId] = Token({owner: to, expiry: newExpiry});
+        uint64 newExpiry;
+        unchecked {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
+        }
+        _token[ID] = Token({owner: to, expiry: newExpiry});
         if (prev_ != address(0)) {
             // Reset a custom pointer by clearing it: `0` resolves to the live `defaultResolver`,
             // and this cannot leak a prior owner's resolver into a fresh registration.
-            delete _resolverOf[tokenId];
+            delete _resolverOf[ID];
         }
         emit Transfer(address(0), to, tokenId);
+        if (minCommitmentBits != maxCommitmentBits) _recordRegistration();
 
         _refundExcess(msg.value, price);
     }
 
     /// @notice Premium path: replace a name inside its post-grace premium window and make it
-    ///         `to`'s primary. The window check implies the slot is occupied and lapsed, so the
-    ///         reclaim is unconditional — no free-slot gate is needed here.
+    ///         the caller's primary. A burned name is unowned; other lapsed records are
+    ///         reclaimed. No free-slot gate is needed here.
     /// @dev The window is half-open: `(expiry + GRACE, expiry + GRACE + PREMIUM)`. At exactly
     ///      `expiry + GRACE` the name is still in grace, so only `renew` is accepted.
-    ///      Minting to someone else requires that address to have opted in
-    ///      (`Registry.setAcceptsReserves`), exactly as `registerReserve` does — this path is
-    ///      strictly stronger, since it also points `to`'s primary at the name, so an
-    ///      unsolicited mint here would let a payer claim a name *and* a reverse record on
-    ///      another address's behalf.
-    function registerPremium(bytes32 input, address to) external payable noBatching {
-        require(to != address(0), ZeroAddress());
-        require(to == msg.sender || _account[to].accepts, UnsolicitedReserve());
+    ///      A premium registration always sets the caller's primary; third parties cannot
+    ///      target another address (they can use `registerTo` once the name is free).
+    function registerPremium(bytes32 input) external payable noBatching {
+        address to = msg.sender;
         uint8 yrs = uint8(bytes1(input));
         bytes4 ID = LibProquint.normalize(bytes4(input << 8));
         bytes27 secret = bytes27(input << 40);
 
+        Token memory tok = _token[ID];
+        uint64 prev = tok.expiry;
+        address prev_ = tok.owner;
+        require(prev != 0 && prev <= block.timestamp, NameNotAvailable());
         uint256 tokenId = uint256(uint32(ID));
-        uint64 prev = _token[tokenId].expiry;
-        address prev_ = _token[tokenId].owner;
-        require(prev_ != address(0) && prev <= block.timestamp, NameNotAvailable());
 
         // Premium surcharge (inline window + decay).
         uint256 premiumStart = uint256(prev) + GRACE_PERIOD;
@@ -212,45 +255,67 @@ abstract contract Registrar is Config {
         unchecked {
             premium = (PREMIUM_START * (premiumStart + PREMIUM_PERIOD - block.timestamp)) / PREMIUM_PERIOD;
         }
-        uint256 totalPrice = priceWei(yrs, LibProquint.isTwin(ID)) + premium;
+        require(yrs > 0 && yrs <= MAX_YEARS, InvalidYears());
+        uint256 totalPrice;
+        unchecked {
+            totalPrice = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR + premium;
+        }
         require(msg.value >= totalPrice, InsufficientPayment());
 
         // `to`'s primary must be free before the commitment is consumed: self re-registration or
-        // a fully-lapsed pointer self-clears.
-        uint256 p = _account[to].primary;
-        if (p != 0 && (p == tokenId || block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END)) {
-            _account[to].primary = 0;
+        // a fully-lapsed pointer self-clears in memory.
+        Account memory acct = _account[to];
+        bytes4 p = acct.primary;
+        if (p != 0 && (p == ID || block.timestamp >= uint256(_token[p].expiry) + PREMIUM_END)) {
+            acct.primary = 0;
             p = 0;
         }
         require(p == 0, HasPrimary());
 
-        _consumeCommitment(ID, secret, to);
-
-        // Reclaim (unconditional on this path).
-        delete _approvals[tokenId];
-        if (_account[prev_].primary == tokenId) {
-            _account[prev_].primary = 0;
-            emit PrimarySet(prev_, 0);
-        }
         unchecked {
-            --_account[prev_].balance;
+            bytes32 c = _commitmentOf(ID, secret, to);
+            uint256 committedAt = commitments[c];
+            require(committedAt != 0 && block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
+            require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
+            delete commitments[c];
         }
-        emit Transfer(prev_, address(0), tokenId);
 
-        uint256 bal = _account[to].balance;
-        require(bal < MAX_IDS, TooManyIds());
+        uint256 newBal = acct.balance;
+        // Reclaim an owned lapsed record, or mint after a zero-owner burn.
+        if (prev_ != address(0)) {
+            delete _approvals[ID];
+            if (prev_ != to) {
+                Account memory prevAcct = _account[prev_];
+                if (prevAcct.primary == ID) {
+                    prevAcct.primary = 0;
+                    emit PrimarySet(prev_, 0);
+                }
+                unchecked {
+                    _account[prev_] = Account({balance: prevAcct.balance - 1, primary: prevAcct.primary});
+                    ++newBal;
+                }
+            }
+            emit Transfer(prev_, address(0), tokenId);
+        } else {
+            unchecked {
+                ++_totalSupply;
+                ++newBal;
+            }
+        }
+
+        if (prev_ != to) require(newBal <= MAX_IDS, TooManyIds());
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _account[to] = Account({balance: uint16(newBal), primary: ID});
+        uint64 newExpiry;
         unchecked {
             // forge-lint: disable-next-line(unsafe-typecast)
-            _account[to].balance = uint16(bal + 1);
+            newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
         }
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 newExpiry = uint64(block.timestamp + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId] = Token({owner: to, expiry: newExpiry});
-        delete _resolverOf[tokenId];
+        _token[ID] = Token({owner: to, expiry: newExpiry});
+        if (prev_ != address(0)) delete _resolverOf[ID];
         emit Transfer(address(0), to, tokenId);
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _account[to].primary = uint32(tokenId);
-        emit PrimarySet(to, tokenId);
+        emit PrimarySet(to, ID);
+        if (minCommitmentBits != maxCommitmentBits) _recordRegistration();
 
         _refundExcess(msg.value, totalPrice);
     }
@@ -267,72 +332,96 @@ abstract contract Registrar is Config {
         uint8 yrs = uint8(bytes1(input[0]));
         // forge-lint: disable-next-line(unsafe-typecast)
         bytes4 ID = LibProquint.normalize(bytes4(input << 8));
-        uint256 tokenId = uint256(uint32(ID));
-        uint64 exp = _token[tokenId].expiry;
+        Token memory tok = _token[ID];
+        uint64 exp = tok.expiry;
 
-        // `exp` alone distinguishes live (`0 < exp < max`) from burned/never-minted (`0`) and
-        // tombstones (`max`), so the owner SLOAD is not needed here.
-        require(exp != 0 && exp != type(uint64).max, NotMinted());
+        // The owner check also rejects zero-owner burned records, whose back-dated
+        // expiry is nonzero; zero and max expiry exclude empty slots and tombstones.
+        require(exp != 0 && exp != type(uint64).max && tok.owner != address(0), NotMinted());
         require(block.timestamp <= uint256(exp) + GRACE_PERIOD, Expired());
 
-        uint256 remaining = exp > block.timestamp ? exp - block.timestamp : 0;
-        uint256 price = renewPriceWei(yrs, remaining, LibProquint.isTwin(ID));
-
+        uint256 remaining;
+        unchecked {
+            remaining = exp > block.timestamp ? exp - block.timestamp : 0;
+        }
+        require(yrs > 0 && yrs <= MAX_YEARS && remaining <= uint256(MAX_YEARS) * REGISTRATION_PERIOD - uint256(yrs) * REGISTRATION_PERIOD, InvalidYears());
+        uint256 price;
+        unchecked {
+            uint256 floored = remaining / REGISTRATION_PERIOD;
+            price = (((uint256(1) << yrs) - 1) << floored) * PRICE_PER_YEAR;
+        }
         require(msg.value >= price, InsufficientPayment());
-        // forge-lint: disable-next-line(unsafe-typecast)
-        newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
-        _token[tokenId].expiry = newExpiry;
+        unchecked {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            newExpiry = uint64(uint256(exp) + uint256(yrs) * REGISTRATION_PERIOD);
+        }
+        _token[ID] = Token({owner: tok.owner, expiry: newExpiry});
 
         emit Renewed(ID, newExpiry);
         _refundExcess(msg.value, price);
     }
 
-    /* ─────────────────────────── Reserve burns ────────────────────────────── */
+    /* ─────────────────────────────── Burn ─────────────────────────────────── */
 
-    /// @notice Burn a reserve ID you own (reject a delivery). No refund: the receiver paid nothing.
+    /// @notice Burn an owned reserve. Pays a balance-funded base-day quote with a 30-day floor,
+    ///         forfeiting grace and entering a 15-day wait followed by the premium window.
     ///         Only active or fully-free names can be burned — during grace/premium the name must
     ///         ride out the lifecycle (renew or let it lapse) so the premium window can't be skipped.
-    function rejectReserve(bytes4 id) external {
+    function burn(bytes4 id) external {
         bytes4 ID = LibProquint.normalize(id);
         uint256 tokenId = uint256(uint32(ID));
-        require(_token[tokenId].owner == msg.sender, NotOwner());
-        require(_account[msg.sender].primary != tokenId, PrimaryLocked());
-        uint64 exp = _token[tokenId].expiry;
+        Token memory tok = _token[ID];
+        require(tok.owner == msg.sender, NotOwner());
+        Account memory acct = _account[msg.sender];
+        require(acct.primary != ID, PrimaryLocked());
+        uint64 exp = tok.expiry;
         require(exp > block.timestamp || block.timestamp >= uint256(exp) + PREMIUM_END, Expired());
+        // Quote from the expiry already loaded above; avoid a second normalization/owner lookup.
+        uint256 remaining;
+        uint256 refund;
+        unchecked {
+            remaining = exp > block.timestamp ? exp - block.timestamp : 0;
+            uint256 daysDue = (remaining + 1 days - 1) / 1 days;
+            refund = (daysDue < 30 ? 30 : daysDue) * PRICE_PER_DAY;
+        }
+        uint256 available = address(this).balance;
+        if (refund > available) refund = available;
 
         // Burn inline: clear the owner and deadline together.
-        delete _approvals[tokenId];
-        delete _resolverOf[tokenId];
+        delete _approvals[ID];
+        delete _resolverOf[ID];
         unchecked {
-            --_account[msg.sender].balance;
+            _account[msg.sender] = Account({balance: acct.balance - 1, primary: acct.primary});
             --_totalSupply;
+            // Keep a zero-owner record whose back-dated expiry makes the name unavailable for
+            // `BURN_WAIT`, then priced for `PREMIUM_PERIOD`, with the standard lifecycle math.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _token[ID] = Token({
+                owner: address(0),
+                expiry: uint64(
+                    block.timestamp + BURN_WAIT > GRACE_PERIOD
+                        ? block.timestamp + BURN_WAIT - GRACE_PERIOD
+                        : 1
+                )
+            });
         }
-        delete _token[tokenId];
         emit Transfer(msg.sender, address(0), tokenId);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        emit Burned(ID, msg.sender, refund, uint64(block.timestamp + BURN_WAIT));
+        if (refund != 0) SafeTransferLib.safeTransferETH(msg.sender, refund);
     }
 
-    /// @notice Burn any fully-free reserve, callable by anyone. A name past `expiry +
-    ///         PREMIUM_END` is already re-registrable, so the token is a lapsed record with no
-    ///         remaining claim: burning it only releases the holder's `MAX_IDS` balance slot.
-    ///         This is the self-healing counterpart to `rejectReserve`, so a balance filled with
-    ///         lapsed junk (e.g. pushed by transfers) can be cleared without the holder acting.
-    /// @dev Not allowed on a primary (the holder clears it with `Registry.clearPrimary` first).
-    function cleanReserve(bytes4 id) external {
+    /// @notice Refund due for an owner-initiated burn. Zero for unowned names.
+    function refundQuote(bytes4 id) public view returns (uint256) {
         bytes4 ID = LibProquint.normalize(id);
-        uint256 tokenId = uint256(uint32(ID));
-        address owner_ = _token[tokenId].owner;
-        require(owner_ != address(0), NotMinted());
-        require(_account[owner_].primary != tokenId, PrimaryLocked());
-        require(block.timestamp >= uint256(_token[tokenId].expiry) + PREMIUM_END, Expired());
-
-        delete _approvals[tokenId];
-        delete _resolverOf[tokenId];
+        Token memory tok = _token[ID];
+        if (tok.owner == address(0)) return 0;
+        uint256 exp = tok.expiry;
         unchecked {
-            --_account[owner_].balance;
-            --_totalSupply;
+            uint256 remaining = exp > block.timestamp ? exp - block.timestamp : 0;
+            uint256 daysDue = (remaining + 1 days - 1) / 1 days;
+            return (daysDue < 30 ? 30 : daysDue) * PRICE_PER_DAY;
         }
-        delete _token[tokenId];
-        emit Transfer(owner_, address(0), tokenId);
     }
 
     /* ─────────────────────────────── Admin ────────────────────────────────── */
@@ -344,25 +433,78 @@ abstract contract Registrar is Config {
         SafeTransferLib.safeTransferAllETH(msg.sender);
     }
 
-    /* ───────────────────────────── Internal ───────────────────────────────── */
+    /* ────────────────────────────── Difficulty ────────────────────────────── */
 
-    /// @dev Shared commitment validation/consumption; callers check availability and recipient
-    ///      eligibility before this step. A reverted registration rolls back consumption.
-    function _consumeCommitment(bytes4 ID, bytes27 secret, address recipient) internal {
-        bytes32 c = _commitmentOf(ID, secret, recipient);
-        uint256 committedAt = commitments[c];
-        require(committedAt != 0, CommitmentTooOld());
-        require(block.timestamp <= committedAt + MAX_COMMITMENT_AGE, CommitmentTooOld());
-        require(block.timestamp >= committedAt + MIN_COMMITMENT_AGE, CommitmentTooNew());
-        delete commitments[c];
+    /// @notice Current commit difficulty after any pending slow adjustment.
+    /// @dev Difficulty is persisted between windows: a busy window raises it by one bit, a quiet
+    ///      window lowers it by one bit, and idle windows decay it one bit each, never below the
+    ///      owner-set base or above the ceiling. It is not reset to the base each hour.
+    function commitmentBits() public view returns (uint8) {
+        return _settledBits();
     }
 
-    /// @dev Exponential rent: `(2^yrs - 1) * PRICE_PER_YEAR`, x5 for twins.
-    function priceWei(uint8 yrs, bool isTwin) public pure returns (uint256 weiAmount) {
+    /// @notice Registrations recorded in the current window.
+    function registrationsThisHour() public view returns (uint256) {
+        if (block.timestamp >= uint256(_rateWindowStart) + RATE_WINDOW) return 0;
+        return _rateCount;
+    }
+
+    /// @dev Apply completed-window adjustments without writing state.
+    function _settledBits() internal view returns (uint8) {
+        uint8 baseBits = minCommitmentBits;
+        uint8 maxBits = maxCommitmentBits;
+        if (maxBits == baseBits) return baseBits;
+        uint256 bits = _currentCommitmentBits;
+        uint64 start = _rateWindowStart;
+        if (start == 0) return _clampBits(bits, baseBits, maxBits);
+
+        uint256 elapsed = block.timestamp - uint256(start);
+        if (elapsed < RATE_WINDOW) return _clampBits(bits, baseBits, maxBits);
+
+        uint256 windows = elapsed / RATE_WINDOW;
+        uint32 count = _rateCount;
+        if (count >= RATE_HIGH) {
+            bits += RATE_ADJUST_BITS;
+        } else if (count <= RATE_LOW && bits > 0) {
+            bits -= RATE_ADJUST_BITS;
+        }
+        // Every fully idle window after the observed one also decays one step.
+        if (windows > 1) {
+            uint256 idleDecay = (windows - 1) * RATE_ADJUST_BITS;
+            bits = bits > idleDecay ? bits - idleDecay : 0;
+        }
+        return _clampBits(bits, baseBits, maxBits);
+    }
+
+    function _clampBits(uint256 bits, uint8 baseBits, uint8 maxBits) internal pure returns (uint8) {
+        if (bits < baseBits) return baseBits;
+        if (bits > maxBits) return maxBits;
+        return uint8(bits);
+    }
+
+    /// @dev Persist the settled difficulty and start a new observation window. Static difficulty
+    ///      skips the write entirely.
+    function _recordRegistration() internal {
+        if (maxCommitmentBits == minCommitmentBits) return;
+        _currentCommitmentBits = _settledBits();
+        uint64 start = _rateWindowStart;
+        if (start == 0 || block.timestamp >= uint256(start) + RATE_WINDOW) {
+            _rateWindowStart = uint64(block.timestamp);
+            _rateCount = 1;
+        } else {
+            unchecked {
+                ++_rateCount;
+            }
+        }
+    }
+
+    /* ───────────────────────────── Internal ───────────────────────────────── */
+
+    /// @dev Exponential rent: `(2^yrs - 1) * PRICE_PER_YEAR`.
+    function priceWei(uint8 yrs) public pure returns (uint256 weiAmount) {
         require(yrs > 0 && yrs <= MAX_YEARS, InvalidYears());
         unchecked {
             weiAmount = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
-            if (isTwin) weiAmount *= TWIN_MULTIPLIER;
         }
     }
 
@@ -374,16 +516,16 @@ abstract contract Registrar is Config {
     ///      treated as paid attendance and charged only the marginal `~PRICE_PER_YEAR` per year,
     ///      so an N-year name kept alive by yearly renewals costs `~N * PRICE_PER_YEAR` instead of
     ///      the upfront `(2^N - 1) * PRICE_PER_YEAR`. Long-term prepayment is *not* discounted.
-    function renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) public pure returns (uint256 weiAmount) {
-        require(
-            yrs > 0 && remaining + uint256(yrs) * REGISTRATION_PERIOD <= uint256(MAX_YEARS) * REGISTRATION_PERIOD,
-            InvalidYears()
-        );
+    function renewPriceWei(uint8 yrs, uint256 remaining) public pure returns (uint256 weiAmount) {
         unchecked {
+            require(
+                yrs > 0 && yrs <= MAX_YEARS
+                    && remaining <= uint256(MAX_YEARS) * REGISTRATION_PERIOD - uint256(yrs) * REGISTRATION_PERIOD,
+                InvalidYears()
+            );
             uint256 floored = remaining / REGISTRATION_PERIOD;
             // (2^(floored + yrs) - 2^floored) == (2^yrs - 1) * 2^floored.
             weiAmount = (((uint256(1) << yrs) - 1) << floored) * PRICE_PER_YEAR;
-            if (isTwin) weiAmount *= TWIN_MULTIPLIER;
         }
     }
 

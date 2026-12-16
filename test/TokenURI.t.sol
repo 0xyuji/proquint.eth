@@ -58,7 +58,7 @@ contract TokenURITest is Test {
     function _writeSVG(string memory filename, bytes4 id, address owner) internal {
         bytes4 ID = LibProquint.normalize(id);
         uint256 tokenId = uint256(uint32(ID));
-        string memory uri = gen.tokenURI(tokenId, owner);
+        string memory uri = gen.tokenURI(ID, owner);
 
         // Log the full data URI
         emit log_named_string(filename, uri);
@@ -92,7 +92,7 @@ contract TokenURITest is Test {
 
     function test_tokenURI_returnsValidJSON() public view {
         bytes4 ID = LibProquint.normalize(ID1);
-        string memory uri = gen.tokenURI(uint256(uint32(ID)), ALICE);
+        string memory uri = gen.tokenURI(ID, ALICE);
         // Should start with data:application/json,
         assertTrue(bytes(uri).length > 50);
     }
@@ -100,8 +100,8 @@ contract TokenURITest is Test {
     function test_tokenURI_differentOwners_differentBlockies() public {
         bytes4 ID = LibProquint.normalize(ID1);
         uint256 tokenId = uint256(uint32(ID));
-        string memory uri1 = gen.tokenURI(tokenId, ALICE);
-        string memory uri2 = gen.tokenURI(tokenId, BOB);
+        string memory uri1 = gen.tokenURI(ID, ALICE);
+        string memory uri2 = gen.tokenURI(ID, BOB);
         // Same name, different owner → different SVG (different blockies)
         assertTrue(keccak256(bytes(uri1)) != keccak256(bytes(uri2)));
 

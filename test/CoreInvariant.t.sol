@@ -43,18 +43,18 @@ contract CoreHandler is Test {
         uint256 id = _pick(seed);
         bytes4 ID = bytes4(uint32(id));
         bytes32 c = p.makeCommitment(ID, SECRET, a);
-        try p.commit{value: 1e12}(c) {
+        try p.commit(c) {
             hasCommitment[id] = true;
         } catch {}
     }
 
-    function registerReserve(uint256 seed, uint8 yrs) external {
+    function registerTo(uint256 seed, uint8 yrs) external {
         uint256 id = _pick(seed);
         if (!hasCommitment[id]) return;
         yrs = uint8(bound(yrs, 1, 12));
         bytes4 ID = bytes4(uint32(id));
         bytes32 input = bytes32(abi.encodePacked(yrs, ID, SECRET));
-        try p.registerReserve{value: 1 ether}(input, a) {
+        try p.registerTo{value: 1 ether}(input, a) {
             hasCommitment[id] = false;
         } catch {}
         // reset commitments each action so subsequent warps do not expire them silently
@@ -116,10 +116,9 @@ contract CoreHandler is Test {
         bytes4 ID = bytes4(uint32(id));
         // Anything may be used; bad preconditions just no-op.
         vm.prank(owner);
-        try p.rejectReserve(ID) {
+        try p.burn(ID) {
             return;
         } catch {}
-        try p.cleanReserve(ID) {} catch {}
     }
 
     /// @dev Commit in a separate transaction; the tstore guard forbids a same-tx reveal.
@@ -140,7 +139,7 @@ contract CoreHandler is Test {
             try p.clearPrimary() {} catch {} // free the HasPrimary precondition
             vm.deal(a, a.balance + 200 ether); // the prank caller pays the reclaim
             bytes32 c = p.makeCommitment(ID, SECRET, a);
-            try p.commit{value: 1e12}(c) {
+            try p.commit(c) {
                 pendingPremiumId = id;
                 pendingPremiumYears = yrs;
             } catch {}
@@ -155,7 +154,7 @@ contract CoreHandler is Test {
         bytes4 ID = bytes4(uint32(id));
         bytes32 input = bytes32(abi.encodePacked(pendingPremiumYears, ID, SECRET));
         vm.prank(a);
-        try p.registerPremium{value: 100 ether}(input, a) {
+        try p.registerPremium{value: 100 ether}(input) {
             premiumReclaims++;
         } catch {}
     }
@@ -210,15 +209,14 @@ contract CoreInvariantTest is Test {
         // Seed live records so every invariant is meaningful from the first handler call.
         vm.deal(address(this), 10 ether);
         vm.prank(alice);
-        p.setAcceptsReserves(true);
         uint256 t = block.timestamp;
         for (uint256 i; i < ids.length; ++i) {
             bytes4 ID = bytes4(uint32(ids[i]));
             bytes32 input = bytes32(abi.encodePacked(uint8(1), ID, bytes27(uint216(7))));
-            p.commit{value: 1e12}(p.makeCommitment(ID, bytes27(uint216(7)), alice));
+            p.commit(p.makeCommitment(ID, bytes27(uint216(7)), alice));
             t += 26;
             vm.warp(t);
-            p.registerReserve{value: 1 ether}(input, alice);
+            p.registerTo{value: 1 ether}(input, alice);
         }
 
         for (uint256 i; i < ids.length; ++i) {
@@ -249,9 +247,9 @@ contract CoreInvariantTest is Test {
     function invariant_primaryPointsAtExistingToken() public view {
         address[3] memory who = [alice, bob, carol];
         for (uint256 i; i < 3; ++i) {
-            uint256 primary = p.primaryOf(who[i]);
-            if (primary != 0) {
-                assertEq(p.ownerOf(primary), who[i], "primary owner matches");
+            bytes4 primary = p.primaryOf(who[i]);
+            if (primary != bytes4(0)) {
+                assertEq(p.ownerOf(uint256(uint32(primary))), who[i], "primary owner matches");
             }
         }
     }
@@ -283,7 +281,8 @@ contract CoreInvariantTest is Test {
     }
 
     /// @dev Live ownership is exactly "record exists and is not lapsed".
-    function invariant_liveOwnerConsistency() public view {        for (uint256 i; i < ids.length; ++i) {
+    function invariant_liveOwnerConsistency() public view {
+        for (uint256 i; i < ids.length; ++i) {
             uint256 id = ids[i];
             bytes4 ID = bytes4(uint32(id));
             address liveOwner = p.ownerOfId(ID);

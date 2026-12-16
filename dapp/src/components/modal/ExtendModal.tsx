@@ -28,10 +28,9 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   })
 
   const proquintName = bytes4ToProquint(nameId).toUpperCase()
-  const isTwin = proquintName.split('-')[0] === proquintName.split('-')[1]
   const expiry = currentExpiry || expiryTs || 0n
   const remaining = expiry ? Math.max(0, Number(expiry) - Math.floor(Date.now() / 1000)) : 0
-  const price = calculateRenewPrice(years, remaining, isTwin)
+  const price = calculateRenewPrice(years, remaining)
 
   // `renew` is only valid while the name is active or inside its grace window
   // (Registrar: `block.timestamp <= expiry + GRACE_PERIOD`). The `expiry(bytes4)` view
@@ -181,12 +180,6 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
               </>
             )}
             
-            {isTwin && (
-              <>
-                <span style={{ color: 'var(--text-dim)' }}>Twin Multiplier</span>
-                <span style={{ color: 'var(--warning)' }}>5×</span>
-              </>
-            )}
           </div>
         )}
 

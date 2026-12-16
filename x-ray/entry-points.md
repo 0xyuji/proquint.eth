@@ -1,5 +1,8 @@
 # Entry Point Map
 
+> **Archived snapshot:** entry points here predate the current open-reserve and
+> self-only premium APIs. See `src/Registrar.sol` and `specs/core/registrar.md`.
+
 > Proquint Name System | 31 entry points | 15 permissionless | 6 role-gated | 10 admin-only
 
 ---
@@ -45,12 +48,12 @@
 
 | Aspect | Detail |
 |--------|--------|
-| Visibility | external payable, `noBatching` |
+| Visibility | external nonpayable, `noBatching` |
 | Caller | User |
 | Parameters | `commitment` (user-controlled) |
-| Call chain | → `_refundExcess()` → `SafeTransferLib.safeTransferETH()` |
+| Call chain | → leading-zero PoW check on `keccak256(commitment, msg.sender)` |
 | State modified | `commitments[commitment]` |
-| Value flow | in (COMMIT_FEE = 1 szabo) |
+| Value flow | none |
 | Reentrancy guard | no (tstore noBatching prevents batching only) |
 
 ### `Registrar.register()`

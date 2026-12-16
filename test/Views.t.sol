@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {
+    ProquintBaseTest,
+    ERC721Acceptor,
+    ERC721Rejector,
+    BatchTransferCaller,
+    BatchRegistrarCaller
+} from "./ProquintBase.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
 import {TokenURI} from "src/utils/TokenURI.sol";
@@ -19,6 +25,39 @@ contract ViewsTest is ProquintBaseTest {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         assertEq(_ownerById(ID), alice);
         assertEq(_ownerByNode(registry.getNode(ID)), alice);
+    }
+
+    function test_nftIdIsNormalizedUint32_notNamehash() public {
+        uint256 tokenId = _commitAndRegister(alice, bytes4(0x00020001), 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(bytes4(0x00020001));
+        bytes32 node = registry.getNode(ID);
+        assertEq(tokenId, uint256(uint32(ID)));
+        assertEq(registry.ownerOf(tokenId), alice);
+        assertEq(index.ownerOfNode(node), alice);
+        assertGt(uint256(node), type(uint32).max);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(uint256(node));
+    }
+
+    function test_erc721_outOfRangeTokenId_cannotAliasCanonicalId() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        uint256 high = tokenId | (uint256(1) << 32);
+        assertTrue(high > type(uint32).max);
+        assertEq(registry.expiry(high), 0);
+        assertEq(registry.resolver(high), address(0));
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.ownerOf(high);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.getApproved(high);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.approve(bob, high);
+        vm.expectRevert(Config.NotMinted.selector);
+        registry.tokenURI(high);
+        vm.prank(alice);
+        vm.expectRevert(Config.NonexistentToken.selector);
+        registry.transferFrom(alice, bob, high);
+        // The canonical ID remains untouched.
+        assertEq(registry.ownerOf(tokenId), alice);
     }
 
     function test_recordExists() public {
@@ -131,7 +170,6 @@ contract ViewsTest is ProquintBaseTest {
         registry.tokenURI(_tokenId(TEST_ID));
     }
 
-
     // ── Premium ─────────────────────────────────────────────────────
 
     function test_registerPremium() public {
@@ -140,22 +178,19 @@ contract ViewsTest is ProquintBaseTest {
         uint64 exp = registry.expiry(ID);
         vm.warp(exp + GRACE_PERIOD + 1); // start of premium
 
-        // The recipient of a non-self mint must have opted in.
-        _acceptReserves(bob);
-
         bytes27 secret = bytes27(uint216(77));
         bytes32 input = _makeInput(1, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
         vm.prank(bob);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         uint256 aliceBefore = alice.balance;
         uint256 registrarBefore = address(registrar).balance;
         vm.prank(bob);
-        registrar.registerPremium{value: 80 ether}(input, bob);
+        registrar.registerPremium{value: 80 ether}(input);
         assertEq(registry.ownerOf(_tokenId(ID)), bob);
-        assertEq(registry.primaryOf(bob), _tokenId(ID));
+        assertEq(registry.primaryOf(bob), ID);
         // The reclaim moves the slot: alice's balance is released, supply is unchanged.
         assertEq(registry.balanceOf(alice), 0);
         assertEq(registry.balanceOf(bob), 1);
@@ -168,25 +203,23 @@ contract ViewsTest is ProquintBaseTest {
     function test_registerPremium_revert_stillActive() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        _acceptReserves(bob);
 
         bytes27 secret = bytes27(uint216(77));
         bytes32 input = _makeInput(1, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
         vm.prank(bob);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.prank(bob);
         vm.expectRevert(Config.NameNotAvailable.selector);
-        registrar.registerPremium{value: 70 ether}(input, bob);
+        registrar.registerPremium{value: 70 ether}(input);
     }
 
     function test_registerPremium_revert_inGrace_notYetPremium() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint64 exp = registry.expiry(ID);
-        _acceptReserves(bob);
 
         // Expired but still in grace — premium window hasn't started
         vm.warp(exp + 1 days);
@@ -195,19 +228,18 @@ contract ViewsTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
         vm.prank(bob);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.prank(bob);
         vm.expectRevert(Config.NotInPremiumPeriod.selector);
-        registrar.registerPremium{value: 70 ether}(input, bob);
+        registrar.registerPremium{value: 70 ether}(input);
     }
 
     function test_registerPremium_revert_atGraceBoundary() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint64 exp = registry.expiry(ID);
-        _acceptReserves(bob);
 
         bytes27 secret = bytes27(uint216(77));
         bytes32 input = _makeInput(1, ID, secret);
@@ -215,20 +247,19 @@ contract ViewsTest is ProquintBaseTest {
         // Commit just before the boundary so the reveal lands exactly on `expiry + GRACE`.
         vm.warp(uint256(exp) + GRACE_PERIOD - MIN_COMMITMENT_AGE - 1);
         vm.prank(bob);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(uint256(exp) + GRACE_PERIOD);
 
         // The premium window is half-open — at the exact boundary the name is still in grace.
         vm.prank(bob);
         vm.expectRevert(Config.NotInPremiumPeriod.selector);
-        registrar.registerPremium{value: 80 ether}(input, bob);
+        registrar.registerPremium{value: 80 ether}(input);
     }
 
     function test_registerPremium_revert_afterPremium() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint64 exp = registry.expiry(ID);
-        _acceptReserves(bob);
 
         // Past grace + premium the name reads as available (expiry == 0) — the premium path no
         // longer applies; a plain `register` is the correct call.
@@ -239,52 +270,35 @@ contract ViewsTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
         vm.prank(bob);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.prank(bob);
         vm.expectRevert(Config.NotInPremiumPeriod.selector);
-        registrar.registerPremium{value: 70 ether}(input, bob);
+        registrar.registerPremium{value: 70 ether}(input);
     }
 
-    /// @dev An unsolicited premium mint must revert: this path also points the recipient's
-    ///      primary at the name, so allowing it would let a payer claim a name — and a reverse
-    ///      record — on another address's behalf.
-    function test_registerPremium_revert_unsolicited() public {
+    /// @dev Premium registration is self-only by signature: there is no recipient argument,
+    ///      so the caller always becomes the owner and primary.
+    function test_registerPremium_callerBecomesPrimary() public {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
-        // Track time in a local accumulator: via_ir hoists/CSEs TIMESTAMP reads, so
-        // `vm.warp(block.timestamp + x)` twice in one function would rewind.
         uint256 t = uint256(registry.expiry(ID)) + GRACE_PERIOD + 1; // start of premium
         vm.warp(t);
 
         bytes27 secret = bytes27(uint216(77));
         bytes32 input = _makeInput(1, ID, secret);
-        bytes32 commitment = registrar.makeCommitment(ID, secret, bob);
-        // carol pays, targeting bob — an unsolicited mint to a third party.
+        bytes32 commitment = registrar.makeCommitment(ID, secret, carol);
         vm.prank(carol);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         t += MIN_COMMITMENT_AGE + 1;
         vm.warp(t);
 
-        assertFalse(registry.acceptsReserves(bob), "bob has not opted in");
         vm.prank(carol);
-        vm.expectRevert(Config.UnsolicitedReserve.selector);
-        registrar.registerPremium{value: 80 ether}(input, bob);
-        // Nothing changed: alice still holds it and bob has no primary.
-        assertEq(registry.ownerOf(_tokenId(ID)), alice);
-        assertEq(registry.primaryOf(bob), 0);
-
-        // Minting to yourself never needs consent.
-        bytes32 selfCommitment = registrar.makeCommitment(ID, secret, alice);
-        vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(selfCommitment);
-        t += MIN_COMMITMENT_AGE + 1;
-        vm.warp(t);
-        vm.prank(alice);
-        registrar.registerPremium{value: 80 ether}(input, alice);
-        assertEq(registry.ownerOf(_tokenId(ID)), alice);
-        assertEq(registry.primaryOf(alice), _tokenId(ID));
+        registrar.registerPremium{value: 80 ether}(input);
+        assertEq(registry.ownerOf(_tokenId(ID)), carol);
+        assertEq(registry.primaryOf(carol), ID);
+        assertEq(registry.primaryOf(bob), bytes4(0));
     }
 
     // ── Registrar admin ─────────────────────────────────────────────
@@ -304,6 +318,12 @@ contract ViewsTest is ProquintBaseTest {
         vm.prank(alice);
         vm.expectRevert(Config.Unauthorized.selector);
         registrar.withdraw();
+    }
+
+    function test_setDefaultResolver_revert_zeroAddress() public {
+        vm.prank(deployer);
+        vm.expectRevert(Config.ZeroAddress.selector);
+        registry.setDefaultResolver(address(0));
     }
 
     function test_setDefaultResolver_revert_notControlOwner() public {
@@ -345,9 +365,10 @@ contract ViewsTest is ProquintBaseTest {
         vm.prank(alice);
         registry.clearPrimary();
         vm.prank(alice);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         assertEq(registry.resolverOfId(ID), address(0), "burned record has no resolver");
 
+        vm.warp(uint256(registry.expiry(uint256(uint32(ID)))) + registrar.PREMIUM_END() + 1);
         _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
         assertEq(_resolverById(ID), address(resolver), "re-registration falls back to default");
     }

@@ -29,7 +29,7 @@ not to the token.
 ## 1. Principles
 
 1. **Nothing in the core changes.** Registration and renewal pricing are exactly as documented; the
-   sidecar is just another caller of `registerReserve` / `renew`.
+   sidecar is just another caller of `registerTo` / `renew`.
 2. **No new trust surface.** No custody of yield-bearing assets, no stETH, no swaps, no oracle. The
    worst a broken sidecar can do is fail its own calls.
 3. **Credit is prepaid rent, not a claim on the name.** Selling the name does not transfer credit;
@@ -41,12 +41,12 @@ not to the token.
 ```
 Proquint (immutable core: names, ownership, expiry, pricing quotes)
   └── called by ── ReputationStake (external sidecar: plain-ETH credit per ID)
-                     ├── registerReserve{value: price}(input, msg.sender)
+                     ├── registerTo{value: price}(input, msg.sender)
                      └── renew{value: price}(input)        (permissionless)
 ```
 
 The sidecar consumes a minimal core surface (`IProquintCore`): `priceWei`, `renewPriceWei`,
-`registerReserve`, `renew`, `ownerOf`/`ownerOfId`, `acceptsReserves`, `expiry(uint256)`. All are
+`registerTo`, `renew`, `ownerOf`/`ownerOfId`, `expiry(uint256)`. All are
 public or permissionless on the core, so the sidecar needs no privilege, role, or wiring. `core` is
 `immutable` and set at construction (zero address reverts `ZeroAddress`). No core function knows the
 sidecar's address.
@@ -60,8 +60,8 @@ contract ReputationStake is ReentrancyGuardTransient {
     // credit
     function deposit(bytes4 id) external payable;
     function withdraw(bytes4 id, uint256 amount) external;
-    function creditOf(uint32 id) external view returns (uint128);
-    function creditOwner(uint32 id) external view returns (address);
+    function creditOf(bytes4 id) external view returns (uint128);
+    function creditOwner(bytes4 id) external view returns (address);
 
     // lifecycle entries
     function registerWithStake(bytes32 input) external;
@@ -73,8 +73,7 @@ contract ReputationStake is ReentrancyGuardTransient {
 ```
 
 All `id` inputs are normalized with `LibProquint.normalize`, so `dabab-babab` and `babab-dabab`
-address the same credit bucket. `uint32(ID)` (the normalized id as a `uint32`) is the key for both
-mappings.
+address the same credit bucket. The normalized `bytes4` ID is the key for both mappings.
 
 ### Credit
 
@@ -93,18 +92,15 @@ mappings.
 
 `input` is `(uint8 yrs ‖ bytes4 id ‖ bytes27 secret)`, the same layout the core's reveal expects.
 
-1. Normalize the ID, decode `yrs` / twin-ness.
+1. Normalize the ID and decode `yrs`.
 2. Require `msg.sender == creditOwner[id]` (`NotCreditOwner`).
-3. Require `core.acceptsReserves(msg.sender)` (`RecipientNotOptedIn`). The caller must have called
-   `proquint.setAcceptsReserves(true)`. The core only enforces consent when minting to a third
-   party; the sidecar enforces it unconditionally as an explicit opt-in to the reserve flow.
-4. Quote `core.priceWei(yrs, isTwin)` and debit the credit (`InsufficientCredit` if short).
-5. `core.registerReserve{value: price}(input, msg.sender)` — the name is minted **to the depositor**
+3. Quote `core.priceWei(yrs)` and debit the credit (`InsufficientCredit` if short).
+4. `core.registerTo{value: price}(input, msg.sender)` — the name is minted **to the depositor**
    as a reserve (no primary is set), so the commitment must already have been made by the caller
    through the core's normal `commit` path.
-6. Emit `StakedRegister(id, msg.sender, price)`.
+5. Emit `StakedRegister(id, msg.sender, price)`.
 
-Any core revert (missing/expired commitment, availability, `MAX_IDS`, twin pricing…) bubbles up
+Any core revert (missing/expired commitment, availability, twin ID, `MAX_IDS`…) bubbles up
 unchanged and the whole call — including the debit — reverts. There is no partial spend.
 
 ### `renewWithStake(bytes5 input)`
@@ -123,7 +119,7 @@ unchanged and the whole call — including the debit — reverts. There is no pa
   `type(uint64).max` (tombstone), else `NotRegistered`. This is defensive: the raw-owner guard
   already fails on a free or tombstoned slot (owner is `0`), so in practice `NotRegistered` is
   unreachable today.
-- Quotes `core.renewPriceWei(yrs, remaining, isTwin)` where
+- Quotes `core.renewPriceWei(yrs, remaining)` where
   `remaining = expiry > now ? expiry − now : 0`, debits the credit, then calls
   `core.renew{value: price}(input)`.
 - Returns / emits the core's new expiry: `StakedRenew(id, price, newExpiry)`, with the normalized ID.
@@ -147,7 +143,6 @@ weight.
 | `ZeroAmount` | `deposit` of 0, `withdraw` of 0, overflow past `uint128`, or the ETH payout failing |
 | `NotCreditOwner` | third-party `deposit`/`withdraw`, or `registerWithStake` from an address that is not `creditOwner[id]` |
 | `InsufficientCredit` | debit larger than the bucket (withdraw or either lifecycle entry) |
-| `RecipientNotOptedIn` | `registerWithStake` while `core.acceptsReserves(caller)` is false |
 | `NotDepositorsName` | `renewWithStake` with no credit owner, or the raw core owner differs |
 | `KeeperLimitedToOneYear` | a non-credit-owner calls `renewWithStake` with `yrs != 1` |
 | `NotRegistered` | `renewWithStake` on a free slot or a max-expiry tombstone (defensive; the raw-owner guard fires first today) |
@@ -174,9 +169,8 @@ core's ownership events.
 - **Auto-pay only runs while ownership matches.** The guard is checked per call against the raw
   `core.ownerOf`, so a sale takes effect immediately and grace-period renewal still works. Because
   ERC-721 transfers are also possible while the name is owned, no stale-owner window exists.
-- **Staked registration mints to the depositor.** No third-party mint, so the core's
-  `UnsolicitedReserve` consent question never arises; the sidecar's own opt-in check is a stricter,
-  uniform gate.
+- **Staked registration mints to the depositor.** There is no reserve-consent flag;
+  the sidecar's credit-owner guard determines who can spend that credit.
 - **Only the credit owner can fund or spend.** The first deposit fixes `creditOwner`; later
   `deposit`/`withdraw` calls are credit-owner-only. `registerWithStake` is credit-owner-only;
   `renewWithStake` is permissionless but always draws the depositor's bucket for the depositor's
@@ -184,7 +178,7 @@ core's ownership events.
 - **Unregistered credit is inert.** Credit may be deposited for any ID, including one nobody owns;
   `renewWithStake` then reverts `NotDepositorsName` and the depositor can withdraw. Credit is never
   lost to the sidecar.
-- **No hooks means no lifetime coupling.** `rejectReserve` / `cleanReserve` / `transferFrom` /
+- **No hooks means no lifetime coupling.** `burn` / `transferFrom` /
   premium reclaims know nothing about the sidecar; leftover credit stays withdrawable by its owner.
 
 ## 6. Security notes
@@ -217,7 +211,7 @@ core's ownership events.
 1. `test_deposit_withdraw_onlyCreditOwner` — credit-owner deposit/withdraw, third-party withdraw
    reverts `NotCreditOwner`, balance accounting.
 2. `test_registerWithStake_usesCredit` — spends credit, mints a reserve (no primary).
-3. `test_registerWithStake_requiresConsent` — reverts `RecipientNotOptedIn` without opt-in.
+3. `test_registerWithStake_needsNoConsent` — succeeds without a reserve opt-in flag.
 4. `test_registerWithStake_insufficientCredit` — reverts `InsufficientCredit` on a 1-wei bucket.
 5. `test_renewWithStake_permissionlessAutopay` — non-owner keeper extends expiry and debits the quote.
 6. `test_renewWithStake_stopsAfterSale` — `NotDepositorsName` after transfer; seller withdraws.
@@ -242,7 +236,7 @@ sidecar adds no core invariants because it changes no core state beyond ordinary
   releases. That requires the *full* deposit to be converted to ETH before it can pay `renew`
   (Lido withdrawals are queued, DEX swaps add slippage), i.e. it trades an external dependency for
   yield. Archived; revive only with a measured case that yield actually covers rent (Q2).
-- **Credit that rides the token**: entitlement follows the name via core hooks. Rejected — it
+- **Credit that rides the token**: entitlement follows the name via core hooks. Burned — it
   re-couples the core for a product preference; a buyer who wants credit can be funded directly.
 - **`autoRenew` / keeper incentives**: not built. `renewWithStake` is already permissionless, so a
   keeper market can exist without protocol code; a bounty would be a new economic surface.

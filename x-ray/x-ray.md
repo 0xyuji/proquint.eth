@@ -1,5 +1,9 @@
 # X-Ray Report
 
+> **Archived snapshot (16/09/26, commit `61601ee`).** This report predates open reserve
+> delivery and the balance-funded rejection policy. Its entry points and invariants are
+> not a specification for the current contracts; use `specs/scope.md` and `src/` instead.
+
 > Proquint Name System | 1281 nSLOC | 61601ee (`bridge`) | Foundry | 16/09/26
 
 ---

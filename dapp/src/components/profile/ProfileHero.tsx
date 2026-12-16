@@ -35,7 +35,10 @@ export function ProfileHero({
 
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem', width: '100%' }}>
         <Identicon address={identiconAddress} proquintId={identiconId} size={identiconSize} />
-        <a href={`/${ownerAddress}`} style={{ ...addressStyle, textDecoration: 'none', width: '100%' }}>
+        <a
+          href={`/${ownerAddress}`}
+          style={{ ...addressStyle, textDecoration: 'none', width: '100%', wordBreak: 'normal', overflowWrap: 'anywhere' }}
+        >
           {ownerAddress}
         </a>
       </div>

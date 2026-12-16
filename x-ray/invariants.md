@@ -1,5 +1,8 @@
 # Invariant Map
 
+> **Archived snapshot:** consent and refund claims here may not describe current code.
+> See `specs/core/edges.md` and `specs/economics/reserve-refund-decision.md`.
+
 > Proquint Name System | 24 guards | 15 inferred | 3 not enforced on-chain
 
 ---
@@ -9,7 +12,7 @@
 Per-call preconditions. Heading IDs below (`G-N`) are anchor targets from x-ray.md attack surfaces.
 
 #### G-1
-`require(msg.value >= COMMIT_FEE, InsufficientCommitFee())` · `Registrar.commit` · Ensures every commitment pays the non-refundable 1 szabo fee, preventing commitment spam
+`require(uint256(keccak256(abi.encodePacked(commitment, msg.sender))) >> (256 - minCommitmentBits) == 0, InsufficientWork())` · `Registrar.commit` · Configurable computational friction; zero difficulty disables it and PoW cannot prevent storage spam
 
 #### G-2
 `require(block.timestamp > commitments[commitment] + MAX_COMMITMENT_AGE, CommitmentExists())` · `Registrar.commit` · Prevents overwriting a live commitment — must wait until expiry before re-committing same hash
@@ -298,7 +301,7 @@ On-chain: **No**
 
 On-chain: **Yes**
 
-> Total protocol revenue = Σ registration fees + Σ premium surcharges + Σ renewal fees + Σ commit fees. All fee paths go through `Registrar._refundExcess`, so contract balance = total collected minus `withdraw()` transfers. No ETH is created or destroyed in the contract.
+> Total protocol revenue = Σ registration fees + Σ premium surcharges + Σ renewal fees. Paid registration/renewal paths refund excess; commits are nonpayable. Contract balance can also include unsolicited ETH and is reduced by refunds, rejection payouts, and `withdraw()`.
 
 **Follows from** — `I-1` (conservation of token supply) + `I-4` (bounded duration → bounded price) + `I-11` (premium pricing formula).
 

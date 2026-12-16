@@ -3,7 +3,7 @@ import { useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
 import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
 import { TransferModal } from '../modal/TransferModal'
-import { RejectModal } from '../modal/RejectModal'
+import { BurnModal } from '../modal/BurnModal'
 import { ExtendModal } from '../modal/ExtendModal'
 import { bytes4ToProquint } from '../../libs/proquint'
 import { monoStyle, compactButtonStyle } from '../utils/styles'
@@ -29,7 +29,7 @@ function formatDate(ts: number): string {
  *   setPrimary   — promote to primary (swap if one exists)
  *   extend       — renew/extend expiry (anyone can renew any name)
  *   transfer     — sends to another address as reserve (time fee applies)
- *   rejectReserve — burn, no refund
+ *   burn — burn for a balance-funded, best-effort base-day refund
  */
 export function ReserveActionsSection({
   nameId,
@@ -38,7 +38,7 @@ export function ReserveActionsSection({
   expiryTimestamp,
 }: ReserveStatusSectionProps) {
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
-  const [showRejectModal, setShowRejectModal] = useState(false)
+  const [showBurnModal, setShowBurnModal] = useState(false)
   const [showExtendModal, setShowExtendModal] = useState(false)
   const { writeContract, data: hash, isPending } = useWriteContract()
   const { isSuccess } = useWaitForTransactionReceipt({ hash })
@@ -46,11 +46,11 @@ export function ReserveActionsSection({
   const proquintName = bytes4ToProquint(nameId).toUpperCase()
   const expiry = expiryTimestamp ? Number(expiryTimestamp) : 0
   // `expiryTimestamp` is the *effective* `expiry(bytes4)` (`0` once fully free), so `expiry > now`
-  // is true only for an active name. `rejectReserve` requires active or fully-free — and the parent
-  // only renders this section for active reserves, so reject is always valid here. (Burning a
+  // is true only for an active name. `burn` requires active or fully-free — and the parent
+  // only renders this section for active reserves, so burn is always valid here. (Burning a
   // fully-free owned reserve is not reachable from the UI; see `tasks.md` P3.)
   const now = Math.floor(useCurrentTime() / 1000)
-  const rejectable = expiry > now
+  const burnable = expiry > now
 
   const handleSetPrimary = () => {
     writeContract({
@@ -79,7 +79,7 @@ export function ReserveActionsSection({
           <strong style={{ color: 'var(--primary)' }}>Reserve Name — </strong>
           <span style={{ color: 'var(--text-dim)' }}>
             {ownerHasPrimary
-              ? 'Owned as a reserve. Set as primary to swap, or transfer/reject it.'
+              ? 'Owned as a reserve. Set as primary to swap, or transfer/burn it.'
               : 'Owned as a reserve. Set it as your primary name.'}
           </span>
         </div>
@@ -142,21 +142,21 @@ export function ReserveActionsSection({
             Transfer
           </button>
           <button
-            onClick={() => setShowRejectModal(true)}
-            disabled={isPending || !rejectable}
+            onClick={() => setShowBurnModal(true)}
+            disabled={isPending || !burnable}
             style={{
               ...compactButtonStyle,
-              backgroundColor: rejectable ? 'var(--danger)' : 'var(--border)',
+              backgroundColor: burnable ? 'var(--danger)' : 'var(--border)',
               color: '#fff',
-              cursor: rejectable ? 'pointer' : 'not-allowed'
+              cursor: burnable ? 'pointer' : 'not-allowed'
             }}
             title={
-              rejectable
-                ? 'Burn this reserve name — no refund'
-                : 'Cannot reject during grace/premium — renew or wait until it is fully free'
+              burnable
+                ? 'Burn this reserve name — refund depends on contract balance'
+                : 'Cannot burn during grace/premium — renew or wait until it is fully free'
             }
           >
-            Reject
+            Burn
           </button>
         </div>
       )}
@@ -172,9 +172,9 @@ export function ReserveActionsSection({
         </div>
       )}
 
-      <RejectModal
-        open={showRejectModal}
-        onClose={() => setShowRejectModal(false)}
+      <BurnModal
+        open={showBurnModal}
+        onClose={() => setShowBurnModal(false)}
         nameId={nameId}
         proquintName={proquintName}
       />
@@ -194,7 +194,7 @@ export function ReserveActionsSection({
         expiryTimestamp={expiryTimestamp}
         onBurnRequest={() => {
           setIsTransferModalOpen(false)
-          setShowRejectModal(true)
+          setShowBurnModal(true)
         }}
       />
     </div>

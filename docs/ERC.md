@@ -131,7 +131,9 @@ mapping, not child-label syntax or ownership.
 | `0x23456789` | `0x23456789` | `fataj-kivan` |
 
 Reserving endpoints is application policy; the reference core tombstones
-`0x00000000` and `0xffffffff`. A node→ID table that uses zero as its
+`0x00000000` and `0xffffffff`. The reference core also reserves the 65,536 equal-word
+("twin") IDs as unregisterable application policy, leaving `2^31 − 2^15 = 2,147,450,880`
+registerable canonical IDs (`MAX_SUPPLY`). A node→ID table that uses zero as its
 unindexed sentinel cannot represent the canonical ID `0x00000000`;
 such tables need an explicit presence marker.
 

@@ -15,6 +15,9 @@ interface IERC721Receiver {
  * @notice Minimal ERC-721 / EIP-165 surface: ownership reads, approvals, and the
  *         transfer surface with the receiver-side `expiry` fee and the primary transfer lock.
  * @dev Abstract component on `Config` — reads and writes the shared state mappings directly.
+ *      All core state is keyed by the canonical `bytes4` ID; the standard `uint256 tokenId`
+ *      is only the boundary encoding `uint256(uint32(ID))`. Token IDs above `uint32` do not
+ *      exist and never truncate into a real ID.
  */
 abstract contract ERC721 is Config {
     /* ──────────────────────────────── EIP-165 ─────────────────────────────── */
@@ -26,6 +29,13 @@ abstract contract ERC721 is Config {
                 || interfaceId == 0x5b5e139f; // ERC-721 Metadata
     }
 
+    /// @dev Convert the standard uint256 tokenId to the canonical bytes4 ID.
+    ///      Out-of-range IDs are rejected instead of truncating into a real ID.
+    function _idOf(uint256 tokenId) internal pure returns (bytes4 ID) {
+        require(tokenId <= type(uint32).max, NonexistentToken());
+        ID = bytes4(uint32(tokenId));
+    }
+
     /* ──────────────────────────── ERC-721 reads ───────────────────────────── */
 
     function balanceOf(address owner_) public view returns (uint256) {
@@ -34,14 +44,15 @@ abstract contract ERC721 is Config {
     }
 
     function ownerOf(uint256 tokenId) public view returns (address) {
-        address owner_ = _token[tokenId].owner;
+        address owner_ = _token[_idOf(tokenId)].owner;
         require(owner_ != address(0), NonexistentToken());
         return owner_;
     }
 
     function getApproved(uint256 tokenId) public view returns (address) {
-        require(_token[tokenId].owner != address(0), NonexistentToken());
-        return _approvals[tokenId];
+        bytes4 ID = _idOf(tokenId);
+        require(_token[ID].owner != address(0), NonexistentToken());
+        return _approvals[ID];
     }
 
     function isApprovedForAll(address owner_, address operator) public view returns (bool) {
@@ -52,25 +63,28 @@ abstract contract ERC721 is Config {
         return _totalSupply;
     }
 
-    /// @notice Raw expiry deadline for a token.
+    /// @notice Raw expiry deadline for a token. Unknown/out-of-range IDs read `0`.
     function expiry(uint256 tokenId) public view returns (uint64) {
-        return _token[tokenId].expiry;
+        if (tokenId > type(uint32).max) return 0;
+        return _token[bytes4(uint32(tokenId))].expiry;
     }
 
-    /// @notice Per-token resolver (pinned to `defaultResolver` at registration).
+    /// @notice Per-token resolver override (`0` follows the live `defaultResolver`).
     function resolver(uint256 tokenId) public view returns (address) {
-        return _resolverOf[tokenId];
+        if (tokenId > type(uint32).max) return address(0);
+        return _resolverOf[bytes4(uint32(tokenId))];
     }
 
     /* ────────────────────────── ERC-721 approvals ─────────────────────────── */
 
     function approve(address to, uint256 tokenId) public {
-        address owner_ = _token[tokenId].owner;
+        bytes4 ID = _idOf(tokenId);
+        address owner_ = _token[ID].owner;
         // An unminted token has `owner_ == 0`, which can never match `msg.sender` and can
         // never hold an operator approval — the single auth check rejects it too.
         require(msg.sender == owner_ || _operatorApprovals[owner_][msg.sender], NotOwnerNorApproved());
         require(to != owner_, ApprovalToCurrentOwner());
-        _approvals[tokenId] = to;
+        _approvals[ID] = to;
         emit Approval(owner_, to, tokenId);
     }
 
@@ -91,29 +105,33 @@ abstract contract ERC721 is Config {
      *         grace -> premium -> free path. Self-transfers revert rather than emit a no-op event.
      */
     function transferFrom(address from, address to, uint256 tokenId) public {
-        address owner_ = _token[tokenId].owner;
+        bytes4 ID = _idOf(tokenId);
+        Token memory tok = _token[ID];
+        address owner_ = tok.owner;
         require(owner_ != address(0), NonexistentToken());
         require(from == owner_, TransferFromIncorrectOwner());
         require(to != address(0), TransferToZeroAddress());
         require(
-            msg.sender == from || _operatorApprovals[from][msg.sender] || msg.sender == _approvals[tokenId],
+            msg.sender == from || _operatorApprovals[from][msg.sender] || msg.sender == _approvals[ID],
             NotOwnerNorApproved()
         );
         require(from != to, TransferToSelf());
-        require(_account[from].primary != tokenId, PrimaryLocked());
-        uint64 exp = _token[tokenId].expiry;
+        Account memory fromAcct = _account[from];
+        require(fromAcct.primary != ID, PrimaryLocked());
+        uint64 exp = tok.expiry;
         require(exp > block.timestamp, Expired());
 
         uint256 count = _account[to].balance + 1;
         require(count <= MAX_IDS, TooManyIds());
         uint64 newExpiry = exp - (count < FEE_FREE_COUNT ? DEFAULT_TRANSFER_FEE : uint64(count * 1 days));
-        delete _approvals[tokenId];
+        delete _approvals[ID];
         unchecked {
-            --_account[from].balance;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _account[from].balance = fromAcct.balance - 1;
             // forge-lint: disable-next-line(unsafe-typecast)
             _account[to].balance = uint16(count);
         }
-        _token[tokenId] = Token({owner: to, expiry: newExpiry});
+        _token[ID] = Token({owner: to, expiry: newExpiry});
         emit Transfer(from, to, tokenId);
     }
 

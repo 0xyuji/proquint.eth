@@ -3,8 +3,19 @@ pragma solidity ^0.8.30;
 
 import {CoreFixture} from "./CoreFixture.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
+import {NodeIndex} from "src/NodeIndex.sol";
 
 contract NodeIndexTest is CoreFixture {
+    function test_constructor_revert_zeroAddress() public {
+        vm.expectRevert(NodeIndex.ZeroAddress.selector);
+        new NodeIndex(address(0));
+    }
+
+    function test_constructor_revert_notContract() public {
+        vm.expectRevert(NodeIndex.NotAContract.selector);
+        new NodeIndex(alice);
+    }
+
     function test_unindexedNodeReadsZero() public {
         // Register directly (the fixture helpers index; this path deliberately does not).
         bytes4 ID = LibProquint.normalize(TEST_ID);
@@ -35,9 +46,10 @@ contract NodeIndexTest is CoreFixture {
         vm.prank(alice);
         registry.clearPrimary();
         vm.prank(alice);
-        registrar.rejectReserve(LibProquint.normalize(TEST_ID));
+        registrar.burn(LibProquint.normalize(TEST_ID));
         assertEq(index.ownerOfNode(node), address(0));
 
+        vm.warp(uint256(registry.expiry(LibProquint.normalize(TEST_ID))) + registrar.PREMIUM_END() + 1);
         _registerPrimary(bob, TEST_ID, TEST_SECRET);
         assertEq(index.ownerOfNode(node), bob);
     }

@@ -258,8 +258,8 @@ export function HomePage() {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', marginBottom: '1rem' }}>
         {[
-          { label: 'Max Supply', val: '2.1B', sub: '50% of 2³²' },
-          { label: 'Twins', val: '65,536', sub: 'Palindromes' },
+          { label: 'Max Supply', val: '2.147B', sub: 'Non-twin canonical IDs' },
+          { label: 'Twins', val: '65,536', sub: 'Reserved' },
         ].map(({ label, val, sub }) => (
           <div key={label} style={{ textAlign: 'center', padding: '0.6rem', background: 'var(--surface)', borderRadius: '6px', border: '1px solid var(--border)' }}>
             <div style={{ ...mono, fontSize: 'clamp(0.9rem, 2vw, 1.1rem)', fontWeight: 700, color: 'var(--accent)' }}>{val}</div>
@@ -279,9 +279,9 @@ export function HomePage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.5rem', marginBottom: '1rem' }}>
         {[
           { title: 'Say It Out Loud', desc: 'Names like TOBAM-HABOB, VUJOH-BUGOV. Easy to say and remember.' },
-          { title: '32 Bits', desc: 'Every address maps to a unique CVCVC-CVCVC pattern.' },
-          { title: 'Commit & Reveal', desc: 'Two-step to prevent front-running. Wait 25s, then register.' },
-          { title: 'Fair Pricing', desc: 'Cheap for 1 year. Exponential cost for more. Prevents bots.' },
+          { title: '32 Bits', desc: 'Every ID maps to a unique CVCVC-CVCVC label.' },
+          { title: 'Commit & Reveal', desc: 'Sender-bound proof of work, then a 25s delay before revealing.' },
+          { title: 'Fair Pricing', desc: 'Cheap for one year. Exponential prepayment for longer terms.' },
         ].map(({ title, desc }) => (
           <div key={title} style={{
             padding: '0.75rem 1rem',
@@ -307,7 +307,7 @@ export function HomePage() {
           { title: 'One Primary Per Address', desc: 'Each address has one primary. Extras stay as reserves.' },
           { title: 'Transfer Lock', desc: 'A primary cannot be transferred until cleared.' },
           { title: 'Time Fee', desc: 'Every transfer deducts time from expiry — 7d flat, more at scale.' },
-          { title: 'Swap or Reject', desc: 'Promote a reserve to primary, or burn it outright.' },
+          { title: 'Swap or Burn', desc: 'Promote a reserve to primary, or burn it for a balance-funded refund.' },
         ].map(({ title, desc }) => (
           <div key={title} style={{
             padding: '0.75rem 1rem',

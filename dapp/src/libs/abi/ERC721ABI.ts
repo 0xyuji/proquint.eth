@@ -6,7 +6,7 @@ export const PROQUINT_ABI = [
   // ============ Quotes ============
   {
     type: 'function', name: 'renewPriceWei', stateMutability: 'pure',
-    inputs: [{ name: 'yrs', type: 'uint8' }, { name: 'remaining', type: 'uint256' }, { name: 'isTwin', type: 'bool' }],
+    inputs: [{ name: 'yrs', type: 'uint8' }, { name: 'remaining', type: 'uint256' }],
     outputs: [{ type: 'uint256' }],
   },
 
@@ -74,6 +74,7 @@ export const PROQUINT_ABI = [
     inputs: [{ name: 'interfaceId', type: 'bytes4' }], outputs: [{ type: 'bool' }],
   },
   { type: 'function', name: 'totalSupply', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'MAX_SUPPLY', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
 
   // ============ Token records ============
   {
@@ -88,21 +89,13 @@ export const PROQUINT_ABI = [
   // ============ Primary (reverse registrar) ============
   {
     type: 'function', name: 'primaryOf', stateMutability: 'view',
-    inputs: [{ name: 'owner', type: 'address' }], outputs: [{ type: 'uint256' }],
+    inputs: [{ name: 'owner', type: 'address' }], outputs: [{ type: 'bytes4' }],
   },
   {
     type: 'function', name: 'setPrimary', stateMutability: 'nonpayable',
     inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
   },
   { type: 'function', name: 'clearPrimary', stateMutability: 'nonpayable', inputs: [], outputs: [] },
-  {
-    type: 'function', name: 'setAcceptsReserves', stateMutability: 'nonpayable',
-    inputs: [{ name: 'accepts', type: 'bool' }], outputs: [],
-  },
-  {
-    type: 'function', name: 'acceptsReserves', stateMutability: 'view',
-    inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'bool' }],
-  },
 
   // ============ Registry views ============
   // Node-keyed reads belong to the optional NodeIndex adapter, not the core.
@@ -150,10 +143,13 @@ export const PROQUINT_ABI = [
   { type: 'function', name: 'DEFAULT_TRANSFER_FEE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
   { type: 'function', name: 'MIN_COMMITMENT_AGE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'MAX_COMMITMENT_AGE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
-  { type: 'function', name: 'COMMIT_FEE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'minCommitmentBits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'maxCommitmentBits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'commitmentBits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'registrationsThisHour', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'setCommitmentDifficulty', stateMutability: 'nonpayable', inputs: [{ name: 'baseBits', type: 'uint8' }, { name: 'maxBits', type: 'uint8' }], outputs: [] },
   { type: 'function', name: 'PREMIUM_START', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'PRICE_PER_YEAR', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
-  { type: 'function', name: 'TWIN_MULTIPLIER', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
 
   // ============ Admin / wiring ============
   { type: 'function', name: 'owner', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
@@ -196,7 +192,7 @@ export const PROQUINT_ABI = [
     type: 'event', name: 'PrimarySet',
     inputs: [
       { name: 'owner', type: 'address', indexed: true },
-      { name: 'tokenId', type: 'uint256', indexed: true },
+      { name: 'id', type: 'bytes4', indexed: true },
     ],
   },
   {
@@ -225,6 +221,10 @@ export const PROQUINT_ABI = [
 // ============ Registrar (abstract component — same contract as Proquint) ============
 export const REGISTRAR_ABI = [
   {
+    type: 'function', name: 'refundQuote', stateMutability: 'view',
+    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [{ type: 'uint256' }],
+  },
+  {
     type: 'function', name: 'makeCommitment', stateMutability: 'view',
     inputs: [
       { name: 'id', type: 'bytes4' },
@@ -234,7 +234,7 @@ export const REGISTRAR_ABI = [
     outputs: [{ type: 'bytes32' }],
   },
   {
-    type: 'function', name: 'commit', stateMutability: 'payable',
+    type: 'function', name: 'commit', stateMutability: 'nonpayable',
     inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [],
   },
   {
@@ -246,23 +246,19 @@ export const REGISTRAR_ABI = [
     inputs: [{ name: 'input', type: 'bytes32' }], outputs: [],
   },
   {
-    type: 'function', name: 'registerReserve', stateMutability: 'payable',
+    type: 'function', name: 'registerTo', stateMutability: 'payable',
     inputs: [{ name: 'input', type: 'bytes32' }, { name: 'to', type: 'address' }], outputs: [],
   },
   {
     type: 'function', name: 'registerPremium', stateMutability: 'payable',
-    inputs: [{ name: 'input', type: 'bytes32' }, { name: 'to', type: 'address' }], outputs: [],
+    inputs: [{ name: 'input', type: 'bytes32' }], outputs: [],
   },
   {
     type: 'function', name: 'renew', stateMutability: 'payable',
     inputs: [{ name: 'input', type: 'bytes5' }], outputs: [{ type: 'uint64' }],
   },
   {
-    type: 'function', name: 'rejectReserve', stateMutability: 'nonpayable',
-    inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
-  },
-  {
-    type: 'function', name: 'cleanReserve', stateMutability: 'nonpayable',
+    type: 'function', name: 'burn', stateMutability: 'nonpayable',
     inputs: [{ name: 'id', type: 'bytes4' }], outputs: [],
   },
   { type: 'function', name: 'owner', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },

@@ -57,8 +57,8 @@ contract L2Registry {
     function setOwner(bytes4 id, address to) external onlyBridge {
         require(to != address(0), ZeroAddress());
         id = LibProquint.normalize(id);
-        // Reject the L1 reserved tombstones: NULL_ID (0x00000000) and CONTROL_ID (0xffffffff).
-        require(id != bytes4(0) && id != bytes4(0xffffffff), InvalidId());
+        // Mirror core policy: twin IDs (including both tombstones) are never registerable.
+        require(!LibProquint.isTwin(id), InvalidId());
         _owners[id] = to;
         bytes32 node = LibProquint.namehash4(id);
         // Bridge updates usually repeat the same id; avoid a redundant nonzero→nonzero SSTORE.

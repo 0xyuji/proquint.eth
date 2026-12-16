@@ -16,8 +16,8 @@ export function ConnectButton() {
     query: { enabled: !!address },
   })
 
-  const primaryId = primaryTokenId && BigInt(primaryTokenId as bigint) !== 0n
-    ? (`0x${BigInt(primaryTokenId as bigint).toString(16).padStart(8, '0')}` as `0x${string}`)
+  const primaryId = primaryTokenId && primaryTokenId !== '0x00000000'
+    ? (primaryTokenId as `0x${string}`)
     : undefined
   const proquintName = primaryId ? bytes4ToProquint(primaryId).toUpperCase() : null
 

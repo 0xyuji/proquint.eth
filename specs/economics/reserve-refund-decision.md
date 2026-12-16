@@ -1,48 +1,74 @@
-# Reserve consent and rejection refunds — open design
+# Reserve burn refund — implemented policy
 
-The proposed direction is: self-registration sets primary; registration for another
-recipient creates a reserve (the recipient may select it as primary later). Remove the
-recipient opt-in for unsolicited reserve registration; do **not** allow an unrelated
-caller to set a recipient's primary through `registerPremium`. The current contracts
-have **not** adopted either change yet: `registerReserve` and `registerPremium` both
-require recipient consent when payer and recipient differ.
+**Status: implemented in the research core; not deployment-ready economics.** The refund is
+**balance-funded, best effort**, not an escrow. This is a deliberate simplification: the core
+tracks no per-ID liability and `withdraw()` still takes the whole balance.
 
-The proposed rejection policy is a payment to a recipient who rejects a name they
-did not want, with at least one month of value, forfeiture of the rejected holder's
-grace/premium rights, and a short waiting period before premium or availability.
-This is a change to the immutable core's accounting **and** lifecycle; it cannot
-be safely implemented merely by sending ETH inside `rejectReserve`.
+## Current rule (checked against `src/Registrar.sol`, `src/Registry.sol`)
 
-## Decisions required before implementation
+- `registerTo(input, to)` can mint to any nonzero address; there is no recipient opt-in
+  (`Account` no longer has an `accepts` field). It does not set `to`'s primary.
+- `registerPremium(bytes32 input)` is **self-only by signature**: the caller becomes owner and
+  primary. There is no recipient argument, so a third party cannot assign someone else's
+  reverse record.
+- Only the owner may `burn` an active or fully free reserve; a primary must be cleared
+  first, and grace/premium burns remain blocked so the premium window cannot be skipped.
+- `refundQuote(id) = max(30, ceil(remaining seconds / 1 day)) × 1 szabo`, where
+  `remaining = max(raw expiry − now, 0)`. Twins are unregisterable, and the refund has no
+  exponential/premium component. The burn pays `min(quote, address(this).balance)`.
+- After an owner burn the record keeps `owner = 0` with a **back-dated expiry**
+  `burnedAt + BURN_WAIT − GRACE_PERIOD`. That reuses the standard lifecycle math:
+  unavailable through the exact 15-day boundary, then the normal 65-day premium window
+  starting one second later, then free. It cannot be renewed.
+- No `cleanReserve` or inbox exists in the live core. Lapsed records are cleared by
+  owner burn or re-registration of that same ID, not a permissionless cleanup call.
+- `refundQuote(bytes4)` exposes the quote; `Burned` emits the paid refund and premium
+  start.
 
-1. **Refund entitlement:** owner on burn, original payer, or a split? Should the
-   same rule apply to voluntary self-registered reserves, transferred names and
-   permissionless cleanup? A guaranteed month for *any* burn can be farmed by
-   self-registration and immediate rejection unless the payout is bounded by
-   money deposited specifically for that ID.
-2. **Formula and units:** define remaining-time value by day, whether the 5× twin
-   multiplier and exponential prepaid years are refundable, rounding, and how a
-   30-day floor interacts with less than 30 days of remaining coverage. Specify
-   the fraction of premium proceeds owed to the rejecting owner, if any.
-3. **Funding and custody:** current registration/renewal payments accrue to the
-   owner and `withdraw()` transfers the entire contract balance. A refundable
-   balance requires per-ID liabilities, a protected aggregate reserve, and
-   withdrawal limited to surplus. No payout may draw from another token's funds.
-4. **Lifecycle:** choose an exact delay (7, 30, or another number of days), who may
-   claim/register during it, whether any original commitment remains valid, and
-   the precise moment premium begins/ends. An immediate burn currently sets
-   expiry to zero and makes the name available at base price; an auto-premium
-   path needs its own explicitly stored deadline/phase and tests at every boundary.
-5. **Transfer and repeated registration:** specify whether escrow follows the ID,
-   how transfer's expiry fee reduces refundable coverage, and what happens to
-   unused liability at expiry, reclaim or permissionless cleanup.
+## Funding and custody
+
+There is **no escrow**. Registration/renewal payments accrue to the contract balance and
+`withdraw()` transfers all of it. A later burn pays the quote only while the balance lasts;
+if the owner withdrew first, the payout can be zero while the burn still succeeds. This is the
+honest tradeoff of the simplified design.
+
+Developers can fund the treasury and withdraw slowly to cover expected burns; this is
+their operational responsibility. The core imposes no withdrawal schedule and no custody
+change is proposed here.
+
+## Known limitations (do not overstate)
+
+1. **Not guaranteed.** A full withdrawal can underfund any pending refund; there is no per-ID
+   reserve and no solvency invariant.
+2. **Floor policy.** The 30-day minimum can exceed the remaining value at the end of a term.
+3. **Revert on ETH burn when funded.** A recipient contract that cannot receive ETH cannot
+   burn its reserve while the payable refund is nonzero (safe transfer, whole call reverts).
+   If the treasury balance is zero, the ETH call is skipped and the burn can succeed.
+4. **Reserve spam remains.** Open delivery lets a payer fill a recipient's `MAX_IDS` balance.
+   The recipient can burn for a refund but pays gas and waits out the 15-day window.
+5. **Premium-after-burn is deliberate.** Burn is not a shortcut to base-price
+   re-registration.
+6. **Very early chain timestamps are unsupported.** The generic free-slot gate does not
+   admit fresh names until `block.timestamp >= PREMIUM_END` (365 days after Unix epoch).
+   Before `GRACE_PERIOD - BURN_WAIT` (285 days), the unsigned back-dated expiry also
+   saturates to `1` rather than expressing an exact 15-day wait. These dates precede
+   ordinary deployed-chain timestamps; a chain initialized near the Unix epoch would need
+   a separate lifecycle design.
 
 The archived [`../../research/pq4-review-2026-08.md`](../../research/pq4-review-2026-08.md)
-described a **different inbox architecture**: refund was bounded by that name's
-remaining prepaid coverage; withdrawal could not spend reserved liabilities.
-Its old `refund == 0` burn and cleaner split are evidence of the pot-bounty
-risk, **not** live economics or an implementation to copy into the current core.
+describes a different inbox architecture whose refund was bounded by prepaid coverage. Its
+pot-bounty risk is why this note does not claim a funded guarantee.
 
-Until these choices are explicit, the live no-refund burn and recipient-consent
-gate remain unchanged. Do not advertise the proposed refund or consent removal as
-implemented.
+## Logic review: retained design choices (no change without decision)
+
+- `burn` is allowed on a **fully-free but still-owned** record: it pays the
+  30-day floor and restarts a 15-day wait plus 65-day premium window. Re-registration
+  without burn would be available immediately. Changing this holder choice
+  would change the lifecycle, so it requires a separate decision.
+- A funded burn by a contract without a payable receiver reverts, whereas an
+  empty treasury skips the transfer and allows the burn. Making payouts pull-based
+  would change custody and is not an incidental gas fix.
+- `phase()` now keeps a burned name in `BurnWait` at the exact 15-day boundary
+  because `registerPremium` requires `now > premiumStart`; the dapp uses `phase()`
+  to classify a burned name instead of mistaking its back-dated expiry for an
+  ordinary owned grace period. No economic window changed.

@@ -16,8 +16,7 @@ contract EdgeFuzzTest is CoreFixture {
     function testFuzz_priceWei_closedForm(uint8 yrs) public view {
         yrs = uint8(bound(yrs, 1, MAX_YEARS));
         uint256 base = ((uint256(1) << yrs) - 1) * FLOOR;
-        assertEq(registry.priceWei(yrs, false), base);
-        assertEq(registry.priceWei(yrs, true), base * TWIN_MULTIPLIER);
+        assertEq(registry.priceWei(yrs), base);
     }
 
     function testFuzz_priceWei_monotone(uint8 a, uint8 b) public view {
@@ -25,7 +24,7 @@ contract EdgeFuzzTest is CoreFixture {
         b = uint8(bound(b, 1, MAX_YEARS));
         if (a == b) return;
         (a, b) = a < b ? (a, b) : (b, a);
-        assertLt(registry.priceWei(a, false), registry.priceWei(b, false));
+        assertLt(registry.priceWei(a), registry.priceWei(b));
     }
 
     function testFuzz_renewPrice_isMarginalDifference(uint8 yrs, uint256 remaining) public view {
@@ -36,14 +35,9 @@ contract EdgeFuzzTest is CoreFixture {
         if (remaining + uint256(yrs) * REGISTRATION_PERIOD > uint256(MAX_YEARS) * REGISTRATION_PERIOD) return;
         // Marginal price == price(floored+yrs) - price(floored), for one-year units.
         uint256 expected = floored == 0
-            ? registry.priceWei(yrs, false)
-            : registry.priceWei(uint8(floored + yrs), false) - registry.priceWei(uint8(floored), false);
-        assertEq(registry.renewPriceWei(yrs, remaining, false), expected);
-    }
-
-    function testFuzz_renewPrice_twinIsFivefold(uint8 yrs) public view {
-        yrs = uint8(bound(yrs, 1, MAX_YEARS - 1));
-        assertEq(registry.renewPriceWei(yrs, 0, true), registry.renewPriceWei(yrs, 0, false) * TWIN_MULTIPLIER);
+            ? registry.priceWei(yrs)
+            : registry.priceWei(uint8(floored + yrs)) - registry.priceWei(uint8(floored));
+        assertEq(registry.renewPriceWei(yrs, remaining), expected);
     }
 
     /* ── commit-reveal window ─────────────────────────────────────── */
@@ -53,7 +47,7 @@ contract EdgeFuzzTest is CoreFixture {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + delta);
 
         bool ok;

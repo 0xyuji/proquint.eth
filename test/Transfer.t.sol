@@ -5,6 +5,7 @@ import {
     ProquintBaseTest,
     ERC721Acceptor,
     ERC721Rejector,
+    WrongSelectorReceiver,
     BatchTransferCaller,
     BatchRegistrarCaller
 } from "./ProquintBase.sol";
@@ -41,7 +42,7 @@ contract TransferTest is ProquintBaseTest {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.prank(bob);
         registry.setPrimary(ID);
-        assertEq(registry.primaryOf(bob), _tokenId(ID));
+        assertEq(registry.primaryOf(bob), ID);
     }
 
     function test_setPrimary_revert_notOwner() public {
@@ -68,7 +69,7 @@ contract TransferTest is ProquintBaseTest {
 
         vm.prank(alice);
         registry.clearPrimary();
-        assertEq(registry.primaryOf(alice), 0);
+        assertEq(registry.primaryOf(alice), bytes4(0));
         assertEq(registry.balanceOf(alice), 1);
         assertEq(registry.expiry(ID), exp, "clearPrimary is not a transfer");
     }
@@ -83,7 +84,7 @@ contract TransferTest is ProquintBaseTest {
         vm.prank(bob);
         registry.setPrimary(ID);
 
-        assertEq(registry.primaryOf(bob), _tokenId(ID));
+        assertEq(registry.primaryOf(bob), ID);
         assertEq(registry.expiry(primaryId), primaryExp, "switch is not a transfer");
         assertEq(registry.balanceOf(bob), 2);
         assertEq(registry.ownerOf(primaryTokenId), bob);
@@ -292,7 +293,7 @@ contract TransferTest is ProquintBaseTest {
         assertTrue(receiver.sawConsistentState());
         assertEq(registry.ownerOf(tokenId), address(receiver));
         assertEq(registry.balanceOf(alice), 0);
-        assertEq(registry.primaryOf(address(receiver)), tokenId);
+        assertEq(registry.primaryOf(address(receiver)), LibProquint.normalize(TEST_ID));
         assertEq(registry.expiry(TEST_ID), previousExpiry - DEFAULT_FEE);
         vm.prank(address(receiver));
         vm.expectRevert(Config.PrimaryLocked.selector);
@@ -357,6 +358,51 @@ contract TransferTest is ProquintBaseTest {
         vm.expectRevert(Config.ApprovalToCurrentOwner.selector);
         registry.approve(alice, tokenId);
         assertEq(registry.getApproved(tokenId), address(0));
+    }
+
+    function test_setApprovalForAll_revert_self() public {
+        vm.prank(alice);
+        vm.expectRevert(Config.InvalidOperator.selector);
+        registry.setApprovalForAll(alice, true);
+    }
+
+    function test_approve_toZero_clears() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.approve(bob, tokenId);
+        assertEq(registry.getApproved(tokenId), bob);
+        vm.prank(alice);
+        registry.approve(address(0), tokenId);
+        assertEq(registry.getApproved(tokenId), address(0));
+    }
+
+    function test_transferFrom_revert_incorrectOwner() public {
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.approve(bob, tokenId);
+        vm.prank(bob);
+        vm.expectRevert(Config.TransferFromIncorrectOwner.selector);
+        registry.transferFrom(bob, carol, tokenId);
+    }
+
+    function test_safeTransferFrom_revert_wrongSelector() public {
+        WrongSelectorReceiver receiver = new WrongSelectorReceiver();
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        vm.expectRevert(Config.UnsafeRecipient.selector);
+        registry.safeTransferFrom(alice, address(receiver), tokenId);
+    }
+
+    function test_safeTransferFrom_withData() public {
+        ERC721Acceptor acceptor = new ERC721Acceptor();
+        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        vm.prank(alice);
+        registry.clearPrimary();
+        vm.prank(alice);
+        registry.safeTransferFrom(alice, address(acceptor), tokenId, hex"1234");
+        assertEq(registry.ownerOf(tokenId), address(acceptor));
     }
 
     function test_isApprovedForAll() public {

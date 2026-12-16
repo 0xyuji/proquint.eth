@@ -11,12 +11,16 @@ import {LibProquint} from "src/utils/LibProquint.sol";
 contract RegistrarHarness is Registrar {
     constructor(address owner_) Config(owner_) {}
 
-    function exposed_priceWei(uint8 yrs, bool isTwin) external pure returns (uint256) {
-        return priceWei(yrs, isTwin);
+    function exposed_priceWei(uint8 yrs) external pure returns (uint256) {
+        return priceWei(yrs);
     }
 
-    function exposed_renewPriceWei(uint8 yrs, uint256 remaining, bool isTwin) external pure returns (uint256) {
-        return renewPriceWei(yrs, remaining, isTwin);
+    function exposed_renewPriceWei(uint8 yrs, uint256 remaining) external pure returns (uint256) {
+        return renewPriceWei(yrs, remaining);
+    }
+
+    function exposed_recordRegistration() external {
+        _recordRegistration();
     }
 }
 
@@ -30,7 +34,6 @@ contract RegistrarTest is Test {
     bytes4 constant TEST_ID = bytes4(0x00010002);
     bytes27 constant TEST_SECRET = bytes27(uint216(42));
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
-    uint256 constant COMMIT_FEE = 1e12; // 1 szabo
     uint256 constant PRICE_PER_YEAR = 0.000365 ether; // 1 szabo/day
     uint256 constant REGISTRATION_PERIOD = 365 days;
     uint64 constant DEFAULT_TRANSFER_FEE = 7 days;
@@ -49,33 +52,27 @@ contract RegistrarTest is Test {
 
     function test_priceWei_1year() public view {
         // 1 year: (2^1 - 1) * PRICE_PER_YEAR
-        assertEq(registrar.exposed_priceWei(1, false), PRICE_PER_YEAR);
+        assertEq(registrar.exposed_priceWei(1), PRICE_PER_YEAR);
     }
 
     function test_priceWei_2years() public view {
         // 2 years: (2^2 - 1) * PRICE_PER_YEAR = 3 * PPY
-        assertEq(registrar.exposed_priceWei(2, false), 3 * PRICE_PER_YEAR);
-    }
-
-    function test_priceWei_twinMultiplier() public view {
-        uint256 normal = registrar.exposed_priceWei(1, false);
-        uint256 twin = registrar.exposed_priceWei(1, true);
-        assertEq(twin, normal * 5);
+        assertEq(registrar.exposed_priceWei(2), 3 * PRICE_PER_YEAR);
     }
 
     function test_priceWei_maxYears() public view {
-        uint256 price = registrar.exposed_priceWei(12, false);
+        uint256 price = registrar.exposed_priceWei(12);
         assertEq(price, ((uint256(1) << 12) - 1) * PRICE_PER_YEAR);
     }
 
     function test_priceWei_revert_zeroYears() public {
         vm.expectRevert(Config.InvalidYears.selector);
-        registrar.exposed_priceWei(0, false);
+        registrar.exposed_priceWei(0);
     }
 
     function test_priceWei_revert_tooManyYears() public {
         vm.expectRevert(Config.InvalidYears.selector);
-        registrar.exposed_priceWei(13, false);
+        registrar.exposed_priceWei(13);
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -85,86 +82,84 @@ contract RegistrarTest is Test {
 
     function test_renewPriceWei_noRemaining() public view {
         // 0 full years remaining + 1 yr → (2^1 - 2^0) * P = P
-        assertEq(registrar.exposed_renewPriceWei(1, 0, false), PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, 0), PRICE_PER_YEAR);
     }
 
     function test_renewPriceWei_oneYearRemaining() public view {
         // 1 full year remaining + 1 yr → (2^2 - 2^1) * P = 2P
-        assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD, false), 2 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD), 2 * PRICE_PER_YEAR);
     }
 
     function test_renewPriceWei_oneAndTwoYearBoundary() public view {
         uint256 y = REGISTRATION_PERIOD;
         // At the exact boundary, the old full year counts toward the price; one second
         // later it does not. The raw-seconds cap is separate from the floored price.
-        assertEq(registrar.exposed_renewPriceWei(1, y - 1, false), PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(1, y, false), 2 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(1, 2 * y - 1, false), 2 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(1, 2 * y, false), 4 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(2, 0, false), 3 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(2, y - 1, false), 3 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_renewPriceWei(2, y, false), 6 * PRICE_PER_YEAR);
-        assertEq(registrar.exposed_priceWei(2, false), 3 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, y - 1), PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, y), 2 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, 2 * y - 1), 2 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(1, 2 * y), 4 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, 0), 3 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, y - 1), 3 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(2, y), 6 * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_priceWei(2), 3 * PRICE_PER_YEAR);
     }
 
     function test_renewPriceWei_partialYearIgnored() public view {
         // 1.5 years remaining floors to 1 full year for pricing
-        assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 3 / 2, false), 2 * PRICE_PER_YEAR);
-    }
-
-    function test_renewPriceWei_twinMultiplier() public view {
-        uint256 normal = registrar.exposed_renewPriceWei(1, 0, false);
-        uint256 twin = registrar.exposed_renewPriceWei(1, 0, true);
-        assertEq(twin, normal * 5);
+        assertEq(registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 3 / 2), 2 * PRICE_PER_YEAR);
     }
 
     function test_renewPriceWei_maxYearsAllowed() public view {
         // 0 remaining + 12 yrs → total 12 → allowed, same as registering 12 years.
-        assertEq(registrar.exposed_renewPriceWei(12, 0, false), ((uint256(1) << 12) - 1) * PRICE_PER_YEAR);
+        assertEq(registrar.exposed_renewPriceWei(12, 0), ((uint256(1) << 12) - 1) * PRICE_PER_YEAR);
     }
 
     function test_renewPriceWei_revert_exceedsMaxYears() public {
         // 12 full years remaining + 1 yr → total 13 → revert
         vm.expectRevert(Config.InvalidYears.selector);
-        registrar.exposed_renewPriceWei(1, 12 * REGISTRATION_PERIOD, false);
+        registrar.exposed_renewPriceWei(1, 12 * REGISTRATION_PERIOD);
     }
 
     function test_renewPriceWei_revert_partialExceedsMax() public {
         // 11.5y remaining + 1y extension exceeds the raw 12y cap, even though the
         // floored-year count (11 + 1) would fit.
         vm.expectRevert(Config.InvalidYears.selector);
-        registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 23 / 2, false);
+        registrar.exposed_renewPriceWei(1, REGISTRATION_PERIOD * 23 / 2);
     }
 
     function test_renewPriceWei_revert_zeroYears() public {
         vm.expectRevert(Config.InvalidYears.selector);
-        registrar.exposed_renewPriceWei(0, 0, false);
+        registrar.exposed_renewPriceWei(0, 0);
+    }
+
+    function test_renewPriceWei_revert_hugeRemainingDoesNotOverflow() public {
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.exposed_renewPriceWei(1, type(uint256).max);
     }
 
     // ── Fuzz: pricing ───────────────────────────────────────────────
 
-    function testFuzz_priceWei_matchesFormula(uint8 yrs, bool isTwin) public view {
+    function testFuzz_priceWei_matchesFormula(uint8 yrs) public view {
         yrs = uint8(bound(uint256(yrs), 1, 12));
         uint256 expected = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
-        if (isTwin) expected *= 5;
-        assertEq(registrar.exposed_priceWei(yrs, isTwin), expected);
+        assertEq(registrar.exposed_priceWei(yrs), expected);
     }
 
-    function testFuzz_priceWei_strictlyIncreasing(uint8 a, uint8 b, bool isTwin) public view {
+    function testFuzz_priceWei_strictlyIncreasing(uint8 a, uint8 b) public view {
         a = uint8(bound(uint256(a), 1, 11));
         b = uint8(bound(uint256(b), uint256(a) + 1, 12));
-        assertLt(registrar.exposed_priceWei(a, isTwin), registrar.exposed_priceWei(b, isTwin));
+        assertLt(registrar.exposed_priceWei(a), registrar.exposed_priceWei(b));
     }
 
-    function testFuzz_renewPriceWei_pathIndependentAtYearBoundary(uint8 t, uint8 k, bool isTwin) public view {
+    function testFuzz_renewPriceWei_pathIndependentAtYearBoundary(uint8 t, uint8 k) public view {
         // With `remaining` exactly `t` full years, renewing `k` more costs exactly the difference:
         // paying `t` then `k` equals paying `t+k` upfront. The yearly-renewal activity discount
         // only appears once `remaining` is fractional (i.e. after time has actually elapsed).
         t = uint8(bound(uint256(t), 1, 11));
         k = uint8(bound(uint256(k), 1, 12 - t));
-        uint256 upfront = registrar.exposed_priceWei(t + k, isTwin);
-        uint256 split = registrar.exposed_priceWei(t, isTwin)
-            + registrar.exposed_renewPriceWei(k, uint256(t) * REGISTRATION_PERIOD, isTwin);
+        uint256 upfront = registrar.exposed_priceWei(t + k);
+        uint256 split = registrar.exposed_priceWei(t)
+            + registrar.exposed_renewPriceWei(k, uint256(t) * REGISTRATION_PERIOD);
         assertEq(split, upfront);
     }
 
@@ -180,11 +175,9 @@ contract RegistrarTest is Test {
     ///      `id`s from `_nextReserveId` are distinct, non-twin, non-reserved (0x0001xxxx).
     function _mintReserve(address to, uint32 rawId) internal returns (uint256 tokenId) {
         bytes4 ID = LibProquint.normalize(bytes4(rawId));
-        registry.commit{value: COMMIT_FEE}(registry.makeCommitment(ID, TEST_SECRET, to));
+        registry.commit(registry.makeCommitment(ID, TEST_SECRET, to));
         vm.warp(_t += MIN_COMMITMENT_AGE + 1); // local accumulator — TIMESTAMP hoists in via_ir
-        vm.prank(to);
-        registry.setAcceptsReserves(true); // an unsolicited mint needs the recipient's consent
-        registry.registerReserve{value: PRICE_PER_YEAR}(bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET)), to);
+        registry.registerTo{value: PRICE_PER_YEAR}(bytes32(abi.encodePacked(uint8(1), ID, TEST_SECRET)), to);
         tokenId = uint256(uint32(ID));
     }
 
@@ -234,6 +227,88 @@ contract RegistrarTest is Test {
         vm.prank(alice);
         vm.expectRevert(Config.TooManyIds.selector);
         registry.transferFrom(alice, bob, tokenId);
+    }
+
+    function test_commitmentBits_staticByDefault() public view {
+        assertEq(registrar.minCommitmentBits(), 0);
+        assertEq(registrar.maxCommitmentBits(), 0);
+        assertEq(registrar.commitmentBits(), 0);
+    }
+
+    function test_commitmentBits_risesOncePerBusyWindowAndPersists() public {
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(2, 16);
+        for (uint256 i; i < 100; ++i) registrar.exposed_recordRegistration();
+        assertEq(registrar.commitmentBits(), 2, "adjustment waits for the completed window");
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        assertEq(registrar.commitmentBits(), 3, "busy window adds one bit");
+        registrar.exposed_recordRegistration(); // settles 3 and starts the next window
+        assertEq(registrar.commitmentBits(), 3, "difficulty persists instead of resetting");
+        vm.warp(vm.getBlockTimestamp() + 1 hours); // quiet window (count 1)
+        assertEq(registrar.commitmentBits(), 2, "quiet window subtracts one bit");
+    }
+
+    function test_commitmentBits_idleDecayStopsAtBase() public {
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(1, 16);
+        // Raise three steps, one busy window each.
+        for (uint256 step; step < 3; ++step) {
+            for (uint256 i; i < 100; ++i) registrar.exposed_recordRegistration();
+            vm.warp(vm.getBlockTimestamp() + 1 hours);
+            assertEq(registrar.commitmentBits(), 2 + step);
+            registrar.exposed_recordRegistration();
+        }
+        assertEq(registrar.commitmentBits(), 4);
+        vm.warp(vm.getBlockTimestamp() + 10 hours);
+        assertEq(registrar.commitmentBits(), 1, "idle windows decay only to the admin base");
+    }
+
+    function test_commitmentBits_capsAtCeiling() public {
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(15, 16);
+        for (uint256 i; i < 100; ++i) registrar.exposed_recordRegistration();
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        assertEq(registrar.commitmentBits(), 16);
+        registrar.exposed_recordRegistration();
+        for (uint256 i; i < 100; ++i) registrar.exposed_recordRegistration();
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        assertEq(registrar.commitmentBits(), 16, "never exceeds the owner-set ceiling");
+    }
+
+    function test_commitmentDifficulty_clampsCurrentBits() public {
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(0, 16);
+        for (uint256 i; i < 100; ++i) registrar.exposed_recordRegistration();
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        assertEq(registrar.commitmentBits(), 1, "busy window raises to 1");
+        registrar.exposed_recordRegistration();
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(5, 16);
+        assertEq(registrar.commitmentBits(), 5, "base raise clamps current up");
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(0, 3);
+        assertEq(registrar.commitmentBits(), 3, "ceiling lower clamps current down");
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(2, 2);
+        assertEq(registrar.commitmentBits(), 2, "static base==max");
+    }
+
+    function test_registrationsThisHour_resetsAfterWindow() public {
+        vm.prank(deployer);
+        registrar.setCommitmentDifficulty(0, 16);
+        registrar.exposed_recordRegistration();
+        assertEq(registrar.registrationsThisHour(), 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
+        assertEq(registrar.registrationsThisHour(), 0);
+    }
+
+    function test_commitmentDifficulty_revert_invalidCeiling() public {
+        vm.prank(deployer);
+        vm.expectRevert(Config.InvalidDifficulty.selector);
+        registrar.setCommitmentDifficulty(17, 16);
+        vm.prank(deployer);
+        vm.expectRevert(Config.InvalidDifficulty.selector);
+        registrar.setCommitmentDifficulty(0, 33);
     }
 
     function test_register_ownDeadName_atBalanceCap() public {

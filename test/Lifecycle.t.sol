@@ -40,13 +40,10 @@ contract RenewRefundBurnProbe {
         core.renew{value: msg.value}(input);
     }
 
-    function commitWithRefund(bytes32 commitment) external payable {
-        core.commit{value: msg.value}(commitment);
-    }
-
     receive() external payable {
-        core.rejectReserve(id);
+        if (burned) return;
         burned = true;
+        core.burn(id);
     }
 }
 
@@ -71,33 +68,121 @@ contract WithdrawCallbackProbe {
 contract LifecycleTest is ProquintBaseTest {
     // ── Reject reserve ──────────────────────────────────────────────
 
-    function test_rejectReserve() public {
+    function test_burn() public {
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         uint256 balBefore = bob.balance;
         vm.prank(bob);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
 
         assertEq(registry.balanceOf(bob), 0);
         vm.expectRevert(Config.NonexistentToken.selector);
         registry.ownerOf(_tokenId(ID));
-        assertEq(bob.balance, balBefore, "no refund");
+        assertEq(bob.balance, balBefore + PRICE_PER_YEAR, "365 unused base days refunded");
     }
 
-    function test_rejectReserve_thenReregister_keepsNodeIndex() public {
-        // `_idsByNode` is written only on the fresh-mint branch; a burn leaves it set, so a
-        // later re-registration (also fresh) must still resolve the node to the new owner.
+    function test_burn_thenReregister_keepsNodeIndex() public {
+        // The optional NodeIndex caches a deterministic node -> ID independently of ownership.
+        // A burn and later re-registration must still resolve the indexed node to the new owner.
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 node = LibProquint.namehash4(ID);
         vm.prank(bob);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         assertEq(_ownerByNode(node), address(0), "burned record is not live");
 
+        vm.warp(uint256(registry.expiry(_tokenId(ID))) + registrar.PREMIUM_END() + 1);
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         assertEq(_ownerByNode(node), alice, "node resolves after re-register");
         assertEq(registry.getNode(ID), node);
         assertEq(registry.ownerOf(tokenId), alice);
+    }
+
+    function test_burn_floor_andBalanceFundedPayout() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(uint256(uint32(id)));
+        vm.warp(uint256(exp) - 1 days);
+        assertEq(registrar.refundQuote(id), 30 * registrar.PRICE_PER_DAY(), "30-day floor");
+
+        // Refunds are paid from the contract balance, so an earlier full withdrawal can
+        // leave too little to pay the quote. The burn still succeeds.
+        vm.prank(deployer);
+        registrar.withdraw();
+        assertEq(address(registrar).balance, 0);
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        registrar.burn(id);
+        assertEq(bob.balance, before, "underfunded refund pays the available balance");
+        assertEq(registrar.refundQuote(id), 0);
+    }
+
+    function test_burn_payoutMatchesQuote_atDayBoundary() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(uint256(uint32(id)));
+        vm.warp(uint256(exp) - 30 days - 1);
+        uint256 quoted = registrar.refundQuote(id);
+        assertEq(quoted, 31 * registrar.PRICE_PER_DAY(), "one second rounds up to a full day");
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        registrar.burn(id);
+        assertEq(bob.balance - before, quoted, "burn payout must match the public quote when funded");
+    }
+
+    function test_burnedReserve_waitThenPremium_selfOnly() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        uint256 tokenId = uint256(uint32(id));
+        vm.prank(bob);
+        registrar.burn(id);
+        assertEq(uint256(registry.phase(id)), uint256(Registry.Phase.BurnWait));
+        assertFalse(registry.available(id));
+        assertEq(registry.ownerOfId(id), address(0));
+        bytes5 renewal = bytes5(abi.encodePacked(uint8(1), id));
+        vm.expectRevert(Config.NotMinted.selector);
+        registrar.renew{value: 1 ether}(renewal);
+        bytes27 secret = bytes27(uint216(99));
+        bytes32 input = _makeInput(1, id, secret);
+        bytes32 commitment = registrar.makeCommitment(id, secret, carol);
+        uint256 waitEnd = uint256(registry.expiry(uint256(uint32(id)))) + GRACE_PERIOD;
+        vm.warp(waitEnd - MIN_COMMITMENT_AGE - 1);
+        vm.deal(carol, 100 ether);
+        vm.prank(carol);
+        registrar.commit(commitment);
+        vm.warp(waitEnd - 1);
+        vm.prank(carol);
+        vm.expectRevert(Config.NotInPremiumPeriod.selector);
+        registrar.registerPremium{value: 66 ether}(input);
+        vm.warp(waitEnd);
+        assertEq(uint256(registry.phase(id)), uint256(Registry.Phase.BurnWait));
+        vm.prank(carol);
+        vm.expectRevert(Config.NotInPremiumPeriod.selector);
+        registrar.registerPremium{value: 66 ether}(input);
+        vm.warp(waitEnd + 1); // the standard half-open seam needs one second past the boundary
+        assertEq(uint256(registry.phase(id)), uint256(Registry.Phase.Premium));
+        vm.prank(carol);
+        registrar.registerPremium{value: 66 ether}(input);
+        assertEq(registry.ownerOf(tokenId), carol);
+        assertEq(registry.primaryOf(carol), LibProquint.normalize(TEST_ID));
+        assertEq(registry.totalSupply(), 1);
+    }
+
+    function test_burnedReserve_freeAfterPremium() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 id = LibProquint.normalize(TEST_ID);
+        vm.prank(bob);
+        registrar.burn(id);
+        uint256 freeAt = uint256(registry.expiry(uint256(uint32(id)))) + registrar.PREMIUM_END();
+        vm.warp(freeAt - 1);
+        assertEq(uint256(registry.phase(id)), uint256(Registry.Phase.Premium));
+        assertFalse(registry.available(id));
+        vm.warp(freeAt);
+        assertEq(uint256(registry.phase(id)), uint256(Registry.Phase.Free));
+        assertTrue(registry.available(id));
+        assertEq(registry.expiry(id), 0);
+        _commitAndRegister(alice, id, 1, TEST_SECRET);
+        assertEq(registry.ownerOfId(id), alice);
     }
 
     function test_reclaim_keepsNodeIndex() public {
@@ -114,106 +199,44 @@ contract LifecycleTest is ProquintBaseTest {
         assertEq(registry.getNode(ID), node);
     }
 
-    function test_rejectReserve_revert_primaryLocked() public {
+    function test_burn_revert_primaryLocked() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.prank(alice);
         vm.expectRevert(Config.PrimaryLocked.selector);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         assertEq(registry.ownerOf(tokenId), alice);
     }
 
-    function test_rejectReserve_revert_inGrace() public {
+    function test_burn_revert_inGrace() public {
         // Burning mid-lifecycle would skip the premium window and allow base-price re-registration.
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.warp(registry.expiry(ID) + 1);
         vm.prank(bob);
         vm.expectRevert(Config.Expired.selector);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         assertEq(registry.ownerOf(_tokenId(ID)), bob);
     }
 
-    function test_rejectReserve_revert_inPremium() public {
+    function test_burn_revert_inPremium() public {
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.warp(registry.expiry(ID) + GRACE_PERIOD + 1);
         vm.prank(bob);
         vm.expectRevert(Config.Expired.selector);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         assertEq(registry.ownerOf(_tokenId(ID)), bob);
     }
 
-    function test_rejectReserve_whenFree_stillWorks() public {
+    function test_burn_whenFree_stillWorks() public {
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
         vm.prank(bob);
-        registrar.rejectReserve(ID);
+        registrar.burn(ID);
         vm.expectRevert(Config.NonexistentToken.selector);
         registry.ownerOf(_tokenId(ID));
-    }
-
-    // ── Clean reserve (permissionless, fully-free only) ─────────────
-
-    /// @dev Anyone may burn a fully-free reserve, releasing the holder's balance slot.
-    function test_cleanReserve() public {
-        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
-
-        vm.prank(carol);
-        registrar.cleanReserve(ID);
-        vm.expectRevert(Config.NonexistentToken.selector);
-        registry.ownerOf(_tokenId(ID));
-        assertEq(registry.balanceOf(bob), 0);
-        assertEq(registry.totalSupply(), 0);
-    }
-
-    /// @dev The freed name is re-registrable immediately.
-    function test_cleanReserve_thenReregister() public {
-        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
-        vm.prank(carol);
-        registrar.cleanReserve(ID);
-
-        _commitAndRegister(carol, TEST_ID, 1, TEST_SECRET);
-        assertEq(registry.ownerOf(_tokenId(ID)), carol);
-    }
-
-    function test_cleanReserve_revert_active() public {
-        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.prank(carol);
-        vm.expectRevert(Config.Expired.selector);
-        registrar.cleanReserve(ID);
-    }
-
-    function test_cleanReserve_revert_inGrace() public {
-        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.warp(registry.expiry(ID) + 1);
-        vm.prank(carol);
-        vm.expectRevert(Config.Expired.selector);
-        registrar.cleanReserve(ID);
-    }
-
-    function test_cleanReserve_revert_primaryLocked() public {
-        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.warp(registry.expiry(ID) + GRACE_PERIOD + PREMIUM_PERIOD + 1);
-        vm.prank(carol);
-        vm.expectRevert(Config.PrimaryLocked.selector);
-        registrar.cleanReserve(ID);
-        assertEq(registry.ownerOf(tokenId), alice);
-    }
-
-    function test_cleanReserve_revert_notMinted() public {
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        vm.prank(carol);
-        vm.expectRevert(Config.NotMinted.selector);
-        registrar.cleanReserve(ID);
     }
 
     // ── Renew ───────────────────────────────────────────────────────
@@ -251,30 +274,12 @@ contract LifecycleTest is ProquintBaseTest {
         payer.renewWithRefund{value: 1 ether}(bytes5(abi.encodePacked(uint8(1), id)));
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertTrue(payer.burned(), "refund callback burned the reserve");
-        assertEq(logs.length, 2);
+        assertEq(logs.length, 3);
         assertEq(logs[0].topics[0], keccak256("Renewed(bytes4,uint64)"));
         assertEq(logs[1].topics[0], keccak256("Transfer(address,address,uint256)"));
+        assertEq(logs[2].topics[0], keccak256("Burned(bytes4,address,uint256,uint64)"));
         vm.expectRevert(Config.NonexistentToken.selector);
         registry.ownerOf(tokenId);
-    }
-
-    function test_commit_refundBurn_emitsCommitBeforeBurn() public {
-        uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
-        bytes4 id = LibProquint.normalize(TEST_ID);
-        RenewRefundBurnProbe payer = new RenewRefundBurnProbe(registrar, id);
-        vm.prank(alice);
-        registry.clearPrimary();
-        vm.prank(alice);
-        registry.transferFrom(alice, address(payer), tokenId);
-
-        vm.deal(address(this), 1 ether);
-        vm.recordLogs();
-        payer.commitWithRefund{value: 1 ether}(keccak256("new commitment"));
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertTrue(payer.burned());
-        assertEq(logs.length, 2);
-        assertEq(logs[0].topics[0], keccak256("Committed(bytes32,address)"));
-        assertEq(logs[1].topics[0], keccak256("Transfer(address,address,uint256)"));
     }
 
     function test_withdraw_emitsBeforeOwnerCallback() public {
@@ -300,7 +305,7 @@ contract LifecycleTest is ProquintBaseTest {
         vm.warp(uint256(exp) - REGISTRATION_PERIOD);
         bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
         // The warp target leaves exactly one registration period; quote that boundary explicitly.
-        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD, false);
+        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD);
         assertEq(quote, 2 * PRICE_PER_YEAR, "exact one-year remaining costs 2P");
         vm.prank(bob); // attendance is paid, not restricted to owner
         registrar.renew{value: quote}(input);
@@ -313,7 +318,7 @@ contract LifecycleTest is ProquintBaseTest {
         uint64 exp = registry.expiry(uint256(uint32(id)));
         vm.warp(uint256(exp) - REGISTRATION_PERIOD + 1);
         bytes5 input = bytes5(abi.encodePacked(uint8(1), id));
-        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD - 1, false);
+        uint256 quote = registrar.renewPriceWei(1, REGISTRATION_PERIOD - 1);
         assertEq(quote, PRICE_PER_YEAR, "one second later costs P");
         vm.prank(bob);
         registrar.renew{value: quote}(input);
@@ -329,8 +334,8 @@ contract LifecycleTest is ProquintBaseTest {
         uint64 secondExpiry = registry.expiry(uint256(uint32(second)));
         uint256 firstRemaining = firstExpiry - block.timestamp;
         uint256 secondRemaining = secondExpiry - block.timestamp;
-        uint256 firstPrice = registrar.renewPriceWei(1, firstRemaining, LibProquint.isTwin(first));
-        uint256 secondPrice = registrar.renewPriceWei(1, secondRemaining, LibProquint.isTwin(second));
+        uint256 firstPrice = registrar.renewPriceWei(1, firstRemaining);
+        uint256 secondPrice = registrar.renewPriceWei(1, secondRemaining);
         BatchRenewProbe caller = new BatchRenewProbe();
         caller.renewTwo{value: firstPrice + secondPrice}(
             registrar,
@@ -416,36 +421,84 @@ contract LifecycleTest is ProquintBaseTest {
         registrar.renew{value: 1 ether}(renewInput);
     }
 
-    function test_balanceSlots_selfHealAfterUnsolicitedReserves() public {
-        // Bob receives reserves he did not ask for (a sender pays the transfer fee); once they are
-        // fully free, anyone can clean them and Bob's MAX_IDS slot is usable again.
+    function test_renew_revert_insufficientPayment() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(1), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.InsufficientPayment.selector);
+        registrar.renew{value: 1}(renewInput);
+    }
+
+    function test_renew_revert_tooManyYears() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes5 renewInput = bytes5(abi.encodePacked(uint8(13), ID));
+        vm.prank(alice);
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.renew{value: 1 ether}(renewInput);
+    }
+
+    function test_burn_zeroTreasury_skipsTransfer() public {
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.prank(deployer);
+        registrar.withdraw();
+        assertEq(address(registrar).balance, 0);
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        registrar.burn(ID);
+        assertEq(bob.balance, before);
+        assertEq(registry.ownerOfId(ID), address(0));
+    }
+
+    function test_burn_lowTimestamp_fallbackExpiry() public {
+        vm.warp(2000);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        registrar.commit(registrar.makeCommitment(ID, TEST_SECRET, alice));
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        registrar.registerTo{value: 1 ether}(_makeInput(1, ID, TEST_SECRET), alice);
+        uint256 tokenId = _tokenId(ID);
+        vm.prank(alice);
+        registrar.burn(ID);
+        assertEq(registry.expiry(tokenId), 1, "epoch-adjacent burn uses fallback expiry");
+    }
+
+    function test_balanceSlots_reclaimAfterUnsolicitedReserves() public {
+        // Bob receives reserves he did not ask for. Lapsed records retain his balance
+        // until the holder rejects them or someone re-registers those exact IDs.
         bytes4[3] memory ids = [bytes4(0x00020003), bytes4(0x00020004), bytes4(0x00030004)];
         address sender = carol;
         vm.deal(sender, 10 ether);
-        _acceptReserves(bob);
         // Track time in a local: via_ir hoists `block.timestamp` out of loops.
         uint256 t = block.timestamp;
         for (uint256 i; i < 3; ++i) {
             bytes4 ID = LibProquint.normalize(ids[i]);
             vm.prank(sender);
-            registrar.commit{value: COMMIT_FEE}(registrar.makeCommitment(ID, TEST_SECRET, bob));
+            registrar.commit(registrar.makeCommitment(ID, TEST_SECRET, bob));
             t += MIN_COMMITMENT_AGE + 1;
             vm.warp(t);
             vm.prank(sender);
-            registrar.registerReserve{value: 1 ether}(_makeInput(1, ID, TEST_SECRET), bob);
+            registrar.registerTo{value: 1 ether}(_makeInput(1, ID, TEST_SECRET), bob);
         }
         assertEq(registry.balanceOf(bob), 3);
 
         t += uint256(REGISTRATION_PERIOD) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1;
         vm.warp(t);
 
+        assertEq(registry.balanceOf(bob), 3, "lapse does not burn a token");
         for (uint256 i; i < 3; ++i) {
-            registrar.cleanReserve(LibProquint.normalize(ids[i])); // permissionless
+            bytes4 ID = LibProquint.normalize(ids[i]);
+            vm.prank(sender);
+            registrar.commit(registrar.makeCommitment(ID, TEST_SECRET, sender));
+            t += MIN_COMMITMENT_AGE + 1;
+            vm.warp(t);
+            vm.prank(sender);
+            registrar.registerTo{value: 1 ether}(_makeInput(1, ID, TEST_SECRET), sender);
         }
-        assertEq(registry.balanceOf(bob), 0, "balance slots recovered");
-
-        // A freed slot can be re-registered normally.
-        _commitAndRegister(bob, ids[0], 1, TEST_SECRET);
-        assertEq(registry.ownerOfId(LibProquint.normalize(ids[0])), bob);
+        assertEq(registry.balanceOf(bob), 0, "reclaim releases prior holder's slots");
+        assertEq(registry.balanceOf(sender), 3);
+        assertEq(registry.totalSupply(), 3);
     }
 }

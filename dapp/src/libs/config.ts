@@ -25,7 +25,7 @@ export const PRESETS: Record<string, AppConfig> = {
     chainId: 1,
   },
   anvil: {
-    rpcUrl: 'http://localhost:8545',
+    rpcUrl: 'http://127.0.0.1:8545',
     explorerUrl: '',
     contractAddress: '0x5fbdb2315678afecb367f032d93f642f64180aa3', // set after deploy
     chainId: 31337,

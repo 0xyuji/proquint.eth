@@ -14,7 +14,7 @@ export function ReserveAlert({ count }: ReserveAlertProps) {
         fontSize: '0.9rem',
       }}
     >
-      ℹ️ <strong>Reserve names:</strong> you own {count} reserve name{count > 1 ? 's' : ''} — set one as primary, transfer, or reject it below.
+      ℹ️ <strong>Reserve names:</strong> you own {count} reserve name{count > 1 ? 's' : ''} — set one as primary, transfer, or burn it below.
     </div>
   )
 }

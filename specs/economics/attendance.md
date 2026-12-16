@@ -10,7 +10,7 @@ renewal, privileged keepers, stake hooks, or bridge permissions to "fix" this.
 - `renew(bytes5)` is payable and permissionless through the 300-day grace period (inclusive).
   After grace it fails; during grace it extends from the *old* expiry, not from today.
 - The base annual price `P = 0.000365 ETH` is real payment. At registration a term of `n` years
-  costs `(2^n − 1)P` (twins ×5), making multi-year prepayment exponentially more expensive than
+  costs `(2^n − 1)P` (twin IDs are unregisterable), making multi-year prepayment exponentially more expensive than
   a one-year start. Maximum prepaid horizon is 12 years.
 - Renewal of `n` years with `r` **seconds** remaining charges
   `(2^(floor(r / 365d) + n) − 2^floor(r / 365d))P`. During grace `r = 0`.
@@ -21,7 +21,7 @@ renewal, privileged keepers, stake hooks, or bridge permissions to "fix" this.
   test-only helper. Registration-side calls still require separate transactions. No production
   batcher or stake/bridge integration is proposed.
 
-### One-year / two-year boundary (normal IDs; multiply all by 5 for twins)
+### One-year / two-year boundary (non-twin IDs)
 
 | Term bought now | Remaining at payment | Renewal price | New expiry |
 | --- | --- | --- | --- |

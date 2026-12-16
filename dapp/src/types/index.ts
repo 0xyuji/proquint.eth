@@ -1,4 +1,4 @@
-export type AvailabilityStatus = 'loading' | 'available' | 'taken' | 'grace' | 'premium'
+export type AvailabilityStatus = 'loading' | 'available' | 'taken' | 'grace' | 'premium' | 'burned' | 'unavailable'
 
 export interface AvailabilityResult {
   status: AvailabilityStatus

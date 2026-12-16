@@ -17,7 +17,8 @@ interface IResolver {
 /**
  * @title Universal Resolver
  * @notice Universal storage resolver for any namehash-based system (ENS/.eth, Proquint, .wei, .gwei, etc.).
- * @dev Flat storage: `node → key → bytes`. Keys are `keccak256(getter calldata)`.
+ * @dev Owner-scoped storage: `node → owner → key → bytes`. Keys are
+ *      `keccak256(getter calldata)`; reads use the current live node owner.
  *      Supports delegation to other onchain resolvers for cross-TLD resolution.
  *
  *      Auth: Registry owner + per-node approvals + Registry isApprovedForAll + EIP-173 contract owner.
@@ -41,11 +42,10 @@ contract UniversalResolver {
     /// @dev Abstract ERC-137 node source (not necessarily ENS; usually the NodeIndex adapter).
     INodeSource public immutable nodeSource;
 
-    mapping(bytes32 node => mapping(bytes32 key => bytes data)) public records;
+    mapping(bytes32 node => mapping(address owner => mapping(bytes32 key => bytes data))) internal _records;
     mapping(address owner => mapping(bytes32 node => mapping(address operator => bool))) public approval;
     mapping(bytes32 node => address delegateResolver) public delegates;
-    /// @dev The owner that set `delegates[node]`. A delegate is only served while its setter is the
-    ///      node's current owner, so a previous owner's delegate cannot hijack the next owner.
+    /// @dev The owner that set the delegate; inactive while another address owns the node.
     mapping(bytes32 node => address setter) public delegateSetBy;
 
     constructor(address nodeSource_) {
@@ -74,8 +74,7 @@ contract UniversalResolver {
         emit DelegateSet(node, delegate);
     }
 
-    /// @dev The node's active delegate: `0` unless a delegate is set and its setter is still the
-    ///      current node owner. Clears nothing on-chain; a stale delegate is simply not served.
+    /// @dev A different owner's delegate is inactive; same-address reacquisition revives it.
     function _activeDelegate(bytes32 node) internal view returns (address) {
         address d = delegates[node];
         if (d == address(0)) return address(0);
@@ -122,9 +121,16 @@ contract UniversalResolver {
         return _checkAuth(node, msg.sender);
     }
 
+    /// @notice Raw record for the current live owner. Returns empty while unowned.
+    function records(bytes32 node, bytes32 key) external view returns (bytes memory) {
+        address owner_ = _nodeOwner(node);
+        if (owner_ == address(0)) return "";
+        return _records[node][owner_][key];
+    }
+
     function write(bytes32 node, bytes32 key, bytes calldata data) external {
         require(_authorized(node), Unauthorized());
-        records[node][key] = data;
+        _records[node][_nodeOwner(node)][key] = data;
         emit RecordUpdated(node, key);
     }
 
@@ -133,7 +139,7 @@ contract UniversalResolver {
         require(keys.length == datas.length, LengthMismatch());
         unchecked {
             for (uint256 i; i < keys.length; ++i) {
-                records[node][keys[i]] = datas[i];
+                _records[node][_nodeOwner(node)][keys[i]] = datas[i];
                 emit RecordUpdated(node, keys[i]);
             }
         }
@@ -141,7 +147,7 @@ contract UniversalResolver {
 
     function deleteRecord(bytes32 node, bytes32 key) external {
         require(_authorized(node), Unauthorized());
-        delete records[node][key];
+        delete _records[node][_nodeOwner(node)][key];
         emit RecordUpdated(node, key);
     }
 
@@ -149,7 +155,7 @@ contract UniversalResolver {
         require(_authorized(node), Unauthorized());
         unchecked {
             for (uint256 i; i < keys.length; ++i) {
-                delete records[node][keys[i]];
+                delete _records[node][_nodeOwner(node)][keys[i]];
                 emit RecordUpdated(node, keys[i]);
             }
         }
@@ -251,7 +257,9 @@ contract UniversalResolver {
     }
 
     function _getLocal(bytes32 node, bytes32 key) internal view returns (bytes memory) {
-        bytes memory data = records[node][key];
+        address owner_ = _nodeOwner(node);
+        if (owner_ == address(0)) return "";
+        bytes memory data = _records[node][owner_][key];
         if (data.length < 5) return data;
         bytes4 sig = bytes4(LibBytes.load(data, 0));
         if (sig == CD_DECOMPRESS_SELECTOR || sig == FLZ_DECOMPRESS_SELECTOR) {

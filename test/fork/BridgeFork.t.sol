@@ -101,7 +101,7 @@ contract BridgeForkTest is Test {
         vm.deal(alice, 1 ether);
 
         vm.prank(alice);
-        proquint.commit{value: 0.001 ether}(cmt);
+        proquint.commit(cmt);
         vm.warp(block.timestamp + 30);
         vm.prank(alice);
         proquint.register{value: 0.001 ether}(bytes32(abi.encodePacked(uint8(1), id, secret)));
@@ -199,7 +199,7 @@ contract BridgeForkTest is Test {
         vm.deal(bob, 1 ether);
         bytes32 aliceCommitment = proquint.makeCommitment(id, secret, alice);
         vm.prank(alice);
-        proquint.commit{value: 0.001 ether}(aliceCommitment);
+        proquint.commit(aliceCommitment);
         vm.warp(block.timestamp + 30);
         vm.prank(alice);
         proquint.register{value: 0.001 ether}(bytes32(abi.encodePacked(uint8(1), id, secret)));
@@ -224,7 +224,7 @@ contract BridgeForkTest is Test {
         vm.warp(t);
         bytes32 bobCommitment = proquint.makeCommitment(id, secret, bob);
         vm.prank(bob);
-        proquint.commit{value: 0.001 ether}(bobCommitment);
+        proquint.commit(bobCommitment);
         t += 30;
         vm.warp(t);
         vm.prank(bob);

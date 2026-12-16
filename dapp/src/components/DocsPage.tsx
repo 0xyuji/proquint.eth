@@ -29,10 +29,10 @@ export function DocsPage() {
             Registration
           </h2>
           <ol style={{ lineHeight: 1.8, paddingLeft: '1.5rem', marginBottom: '1rem', fontSize: '0.95rem' }}>
-            <li><strong>commit(hash)</strong> — payable (1 szabo fee). submit keccak256(ID, secret, recipient). Wait 25s–25min.</li>
+            <li><strong>commit(hash)</strong> — nonpayable. Submit a commitment binding the normalized ID, secret, recipient, deployment and chain, with sender-bound proof of work at the configured difficulty. Wait 25s–25min.</li>
             <li><strong>register(input)</strong> — reveal &amp; mint as caller's primary. Requires no existing primary.</li>
-            <li><strong>registerReserve(input, to)</strong> — reveal &amp; mint directly to <code style={mono}>to</code> as a reserve (non-primary).</li>
-            <li><strong>registerPremium(input, to)</strong> — premium-period re-registration as <code style={mono}>to</code>'s primary.</li>
+            <li><strong>registerTo(input, to)</strong> — reveal &amp; mint directly to <code style={mono}>to</code> as a reserve (non-primary).</li>
+            <li><strong>registerPremium(input)</strong> — premium-period re-registration; the caller becomes owner and primary.</li>
             <li><strong>renew(input)</strong> — extend expiry. Anyone can renew any name.</li>
           </ol>
         </section>
@@ -48,8 +48,8 @@ export function DocsPage() {
           }}>
             <span style={{ color: 'var(--text-dim)' }}>Base</span><span>1 szabo / day (0.000365 ETH / year)</span>
             <span style={{ color: 'var(--text-dim)' }}>N years</span><span>(2ᴺ − 1) × 365 szabo</span>
-            <span style={{ color: 'var(--text-dim)' }}>Twin</span><span>5× multiplier</span>
-            <span style={{ color: 'var(--text-dim)' }}>Commit fee</span><span>0.000001 ETH (1 szabo)</span>
+            <span style={{ color: 'var(--text-dim)' }}>Twins</span><span>Unregisterable (P1 == P2 reserved)</span>
+            <span style={{ color: 'var(--text-dim)' }}>Commit</span><span>No ETH fee; configurable proof of work</span>
             <span style={{ color: 'var(--text-dim)' }}>Max</span><span>12 years</span>
           </div>
         </section>
@@ -65,7 +65,7 @@ export function DocsPage() {
             Registration → Expiry → Grace (300d) → Premium (65d) → Available
           </div>
           <ul style={{ lineHeight: 1.8, paddingLeft: '1.5rem', fontSize: '0.9rem' }}>
-            <li><strong>Grace (300d):</strong> owner can renew, record still resolves.</li>
+            <li><strong>Grace (300d):</strong> anyone can pay to renew; live owner lookups return zero until renewed.</li>
             <li><strong>Premium (65d):</strong> anyone re-registers with a decaying surcharge.</li>
             <li><strong>After 365d:</strong> fully available, no premium.</li>
           </ul>
@@ -91,22 +91,21 @@ export function DocsPage() {
 
             <span style={mono}>setPrimary(id)</span><span>Owner</span><span>Reserve → Primary (swaps existing)</span>
             <span style={mono}>clearPrimary()</span><span>Owner</span><span>Primary → Reserve (releases lock)</span>
-            <span style={mono}>setAcceptsReserves(bool)</span><span>Anyone</span><span>Opt in/out of names minted to you by others (reserve + premium)</span>
             <span style={mono}>transferFrom</span><span>Owner</span><span>Reserve → Reserve at receiver (time fee)</span>
-            <span style={mono}>rejectReserve(id)</span><span>Owner</span><span>Burn an active/free reserve — no refund</span>
-            <span style={mono}>cleanReserve(id)</span><span>Anyone</span><span>Burn a fully-free reserve — releases the slot</span>
+            <span style={mono}>burn(id)</span><span>Owner</span><span>Burn an active/free reserve — balance-funded refund, then wait and premium</span>
+            <span style={mono}>setResolverForId(id, addr)</span><span>Owner</span><span>Set a custom resolver for a live name; zero follows the default</span>
           </div>
         </section>
 
         <section style={{ marginBottom: '2rem' }}>
           <h2 style={{ fontSize: '1.25rem', marginBottom: '0.75rem', color: 'var(--accent)' }}>
-            Anti-Sybil
+            Friction and limits
           </h2>
           <ul style={{ lineHeight: 1.8, paddingLeft: '1.5rem', fontSize: '0.9rem' }}>
-            <li><strong>Commit-reveal:</strong> 25s min delay, 25min max, plus a 1-szabo commit fee. Prevents front-running and free probing.</li>
+            <li><strong>Commit-reveal:</strong> 25s min delay, 25min max, and configurable commitment proof of work (no ETH commit fee). Owners may enable slow persisted dynamic difficulty: a 100+ registration hour adds a bit, quiet hours remove one, never below the configured base. Recipient binding prevents redirected reveals; it does not prevent competing commitments.</li>
             <li><strong>Transfer fee:</strong> every transfer deducts time from expiry — flat 7d under 12 owned IDs, then +1d per ID capped at 255d.</li>
             <li><strong>Primary lock:</strong> a primary cannot be moved until cleared.</li>
-            <li><strong>Ownership cap:</strong> max 255 IDs per address. Minting a reserve to someone else needs their opt-in, and a fully-free reserve can be cleaned by anyone, so the cap can't be griefed.</li>
+            <li><strong>Ownership cap:</strong> max 255 IDs per address. Unsolicited paid reserves can fill a recipient's slots; the holder can burn them, but fully-lapsed slots persist until burn or re-registration of those IDs.</li>
           </ul>
         </section>
 
@@ -119,8 +118,8 @@ export function DocsPage() {
             fontSize: '0.9rem', ...mono, lineHeight: 1.8,
           }}>
             <strong style={{ fontFamily: 'inherit' }}>Proquint</strong> — one contract: ERC-721 + registry + registrar (ownership, primary, expiry, resolvers, commit-reveal, renewals)<br />
-            <strong style={{ fontFamily: 'inherit' }}>UniversalResolver</strong> — flat key/value records per node, ENS-compatible<br />
-            Ethereum Mainnet (Chain 1): TBD
+            <strong style={{ fontFamily: 'inherit' }}>UniversalResolver</strong> — owner-scoped records per indexed node (namehash format only)<br />
+            Research UI — no production deployment
           </div>
         </section>
 

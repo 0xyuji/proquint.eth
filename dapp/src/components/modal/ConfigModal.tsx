@@ -57,7 +57,6 @@ export function ConfigModal({ open, onClose }: ConfigModalProps) {
 
 function ConfigModalContent({ onClose }: { onClose: () => void }) {
   const [cfg, setCfg] = useState<AppConfig>(loadConfig)
-  const [saved, setSaved] = useState(false)
   const [configError, setConfigError] = useState('')
   const { theme, toggle } = useThemeContext()
   const { events, loading, lastBlock, refetch } = useEvents()
@@ -76,7 +75,6 @@ function ConfigModalContent({ onClose }: { onClose: () => void }) {
 
   const update = (patch: Partial<AppConfig>) => {
     setCfg(prev => ({ ...prev, ...patch }))
-    setSaved(false)
     setConfigError('')
   }
 
@@ -89,36 +87,22 @@ function ConfigModalContent({ onClose }: { onClose: () => void }) {
     return true
   }
 
-  const handleSaveAndReload = () => {
+  // Chain/RPC/contract changes rebuild the wagmi config at module load, so applying always
+  // reloads. A silent "Save" that leaves the old client running is what makes switching look
+  // broken; there is one apply path.
+  const applyConfig = () => {
     if (!validNetwork()) return
     saveConfig(cfg)
     window.location.reload()
   }
 
   const handleReset = () => {
-    const defaults = resetConfig()
-    setCfg(defaults)
-    setSaved(false)
-  }
-
-  const handleSave = () => {
-    if (!validNetwork()) return
-    const previous = loadConfig()
-    saveConfig(cfg)
-    if (previous.chainId !== cfg.chainId || previous.rpcUrl !== cfg.rpcUrl
-      || previous.contractAddress.toLowerCase() !== cfg.contractAddress.toLowerCase()) {
-      window.location.reload()
-      return
-    }
-    setSaved(true)
+    setCfg(resetConfig())
   }
 
   const applyPreset = (name: string) => {
     const preset = PRESETS[name]
-    if (preset) {
-      setCfg(prev => ({ ...prev, ...preset }))
-      setSaved(false)
-    }
+    if (preset) setCfg(prev => ({ ...prev, ...preset }))
   }
 
   const isAnvil = cfg.chainId === 31337
@@ -236,33 +220,27 @@ function ConfigModalContent({ onClose }: { onClose: () => void }) {
             </div>
 
             {/* Actions */}
+            {address && chainId !== cfg.chainId && (
+              <div style={{
+                marginBottom: '0.75rem', padding: '0.6rem 0.75rem', fontSize: '0.8rem',
+                color: 'var(--warning)', border: '1px solid color-mix(in srgb, var(--warning) 35%, transparent)',
+                borderRadius: '6px',
+              }}>
+                Wallet is on chain {chainId}. After applying, use the switch banner to move it to {cfg.chainId}.
+              </div>
+            )}
             {configError && <p role="alert" style={{ color: 'var(--danger)' }}>{configError}</p>}
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button onClick={handleSave} className="secondary" style={{ flex: 1, padding: '0.65rem', fontSize: '0.85rem' }}>
-                Save
-              </button>
-              <button onClick={handleSaveAndReload} style={{ flex: 1, padding: '0.65rem', fontSize: '0.85rem' }}>
-                Save & Reload
+              <button onClick={applyConfig} style={{ flex: 1, padding: '0.65rem', fontSize: '0.85rem' }}>
+                Apply & Reload
               </button>
               <button onClick={handleReset} className="secondary" style={{ padding: '0.65rem', fontSize: '0.85rem' }}>
                 Reset
               </button>
             </div>
-
-            {saved && (
-              <div style={{
-                marginTop: '0.75rem',
-                padding: '0.5rem',
-                backgroundColor: 'color-mix(in srgb, var(--success) 10%, transparent)',
-                border: '1px solid color-mix(in srgb, var(--success) 30%, transparent)',
-                borderRadius: '6px',
-                color: 'var(--success)',
-                textAlign: 'center',
-                fontSize: '0.85rem',
-              }}>
-                ✓ Saved. Reload for RPC/chain changes.
-              </div>
-            )}
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', margin: '0.6rem 0 0', lineHeight: 1.5 }}>
+              Applying rebuilds the chain/RPC client. Disconnect first if the wallet keeps the old chain.
+            </p>
           </div>
         )}
 

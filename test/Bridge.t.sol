@@ -83,7 +83,6 @@ contract BridgeTest is Test {
     bytes4 constant TEST_ID = bytes4(0x00010002);
     bytes27 constant TEST_SECRET = bytes27(uint216(42));
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
-    uint256 constant COMMIT_FEE = 1e12;
 
     uint256 constant L2_CHAIN_ID = 10;
     uint32 constant MIN_GAS_LIMIT = 200_000;
@@ -105,7 +104,7 @@ contract BridgeTest is Test {
         bytes32 input = bytes32(abi.encodePacked(uint8(1), id, TEST_SECRET));
         bytes32 commitment = registrar.makeCommitment(id, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         registrar.register{value: 1 ether}(input);
@@ -115,6 +114,15 @@ contract BridgeTest is Test {
         l1Messenger = new MockL1Messenger();
         opAdapter = new OPStackAdapter(address(l1Messenger), address(manager));
         manager.setChain(L2_CHAIN_ID, address(opAdapter), L2_TARGET, MIN_GAS_LIMIT);
+    }
+
+
+    function _deployL2() internal returns (L2Registry l2Registry, MockL2Messenger l2Messenger, L2Bridge l2Bridge) {
+        l2Registry = new L2Registry(deployer);
+        l2Messenger = new MockL2Messenger();
+        l2Bridge = new L2Bridge(deployer, address(l2Messenger), address(manager), address(l2Registry), 1);
+        vm.prank(deployer);
+        l2Registry.setBridge(address(l2Bridge));
     }
 
     // ── L1 manager ──────────────────────────────────────────────────
@@ -300,5 +308,197 @@ contract BridgeTest is Test {
 
         vm.expectRevert(L2Bridge.Unauthorized.selector);
         generic.relay(l2Bridge, 1, bob, abi.encode(uint8(0), TEST_ID, bob));
+    }
+
+    function test_managerConstructor_reverts() public {
+        vm.expectRevert(BridgeManager.ZeroAddress.selector);
+        new BridgeManager(address(0));
+        vm.expectRevert(BridgeManager.NotAContract.selector);
+        new BridgeManager(alice);
+    }
+
+    function test_setChain_revert_zeroAndInvalidAdapter() public {
+        vm.expectRevert(BridgeManager.ZeroAddress.selector);
+        manager.setChain(1, address(0), L2_TARGET, 0);
+        vm.expectRevert(BridgeManager.ZeroAddress.selector);
+        manager.setChain(1, address(opAdapter), address(0), 0);
+        vm.expectRevert(BridgeManager.NotAContract.selector);
+        manager.setChain(1, alice, L2_TARGET, 0);
+        vm.expectRevert(BridgeManager.ExtraOverflow.selector);
+        manager.setChain(1, address(opAdapter), L2_TARGET, uint256(type(uint96).max) + 1);
+    }
+
+    function test_removeChain_successAndOnlyOwner() public {
+        vm.prank(alice);
+        vm.expectRevert(BridgeManager.Unauthorized.selector);
+        manager.removeChain(L2_CHAIN_ID);
+        manager.removeChain(L2_CHAIN_ID);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(BridgeManager.UnknownChain.selector, L2_CHAIN_ID));
+        manager.bridge(TEST_ID, L2_CHAIN_ID, alice);
+        vm.expectRevert(abi.encodeWithSelector(BridgeManager.UnknownChain.selector, L2_CHAIN_ID));
+        manager.quoteBridge(TEST_ID, L2_CHAIN_ID, alice);
+    }
+
+    function test_transferOwnership_successZeroAndOnlyOwner() public {
+        vm.prank(alice);
+        vm.expectRevert(BridgeManager.Unauthorized.selector);
+        manager.transferOwnership(alice);
+        vm.expectRevert(BridgeManager.ZeroAddress.selector);
+        manager.transferOwnership(address(0));
+        manager.transferOwnership(alice);
+        assertEq(manager.owner(), alice);
+
+        // New owner can bridge, old owner cannot.
+        vm.prank(alice);
+        manager.bridge(TEST_ID, L2_CHAIN_ID, alice);
+        vm.expectRevert(BridgeManager.Unauthorized.selector);
+        manager.bridge(TEST_ID, L2_CHAIN_ID, alice);
+    }
+
+    function test_quoteBridge_revert_zeroAndUnknown() public {
+        vm.expectRevert(BridgeManager.ZeroAddress.selector);
+        manager.quoteBridge(TEST_ID, L2_CHAIN_ID, address(0));
+        vm.expectRevert(abi.encodeWithSelector(BridgeManager.UnknownChain.selector, 999));
+        manager.quoteBridge(TEST_ID, 999, alice);
+    }
+
+    function test_bridge_normalizesCanonicalId() public {
+        bytes4 raw = bytes4(0x00020001);
+        bytes4 canonical = LibProquint.normalize(raw);
+        manager.bridge(raw, L2_CHAIN_ID, alice);
+        assertEq(
+            l1Messenger.lastMessage(),
+            abi.encodeWithSelector(
+                bytes4(keccak256("onL1Message(bytes)")), abi.encode(uint8(0), canonical, alice)
+            )
+        );
+    }
+
+    function test_opAdapter_constructorAndSendEdges() public {
+        vm.expectRevert(OPStackAdapter.ZeroAddress.selector);
+        new OPStackAdapter(address(0), address(manager));
+        vm.expectRevert(OPStackAdapter.ZeroAddress.selector);
+        new OPStackAdapter(address(l1Messenger), address(0));
+        vm.expectRevert(OPStackAdapter.NotAContract.selector);
+        new OPStackAdapter(alice, address(manager));
+
+        vm.deal(address(manager), 1 ether);
+        vm.prank(address(manager));
+        vm.expectRevert(OPStackAdapter.NonZeroValue.selector);
+        opAdapter.send{value: 1}(L2_CHAIN_ID, L2_TARGET, MIN_GAS_LIMIT, "");
+        vm.prank(address(manager));
+        vm.expectRevert(OPStackAdapter.GasLimitOverflow.selector);
+        opAdapter.send(L2_CHAIN_ID, L2_TARGET, uint256(type(uint32).max) + 1, "");
+        assertEq(opAdapter.quote(L2_CHAIN_ID, L2_TARGET, MIN_GAS_LIMIT, ""), 0);
+    }
+
+    function test_genericAdapter_constructorAndQuote() public {
+        MockGenericMessenger generic = new MockGenericMessenger();
+        vm.expectRevert(GenericMessengerAdapter.ZeroAddress.selector);
+        new GenericMessengerAdapter(address(0), address(manager));
+        vm.expectRevert(GenericMessengerAdapter.ZeroAddress.selector);
+        new GenericMessengerAdapter(address(generic), address(0));
+        vm.expectRevert(GenericMessengerAdapter.NotAContract.selector);
+        new GenericMessengerAdapter(alice, address(manager));
+        GenericMessengerAdapter adapter = new GenericMessengerAdapter(address(generic), address(manager));
+        assertEq(adapter.quote(1, L2_TARGET, 0, ""), 0);
+    }
+
+    function test_l2Bridge_constructorAndAdminEdges() public {
+        L2Registry l2Registry = new L2Registry(deployer);
+        MockL2Messenger l2Messenger = new MockL2Messenger();
+        vm.expectRevert(L2Bridge.ZeroAddress.selector);
+        new L2Bridge(address(0), address(l2Messenger), address(manager), address(l2Registry), 1);
+        vm.expectRevert(L2Bridge.ChainIdOverflow.selector);
+        new L2Bridge(deployer, address(l2Messenger), address(manager), address(l2Registry), uint256(type(uint64).max) + 1);
+        vm.expectRevert(L2Bridge.NotAContract.selector);
+        new L2Bridge(deployer, alice, address(manager), address(l2Registry), 1);
+
+        L2Bridge bridge = new L2Bridge(deployer, address(l2Messenger), address(manager), address(l2Registry), 1);
+        vm.prank(alice);
+        vm.expectRevert(L2Bridge.Unauthorized.selector);
+        bridge.setMessenger(address(l2Messenger));
+        vm.startPrank(deployer);
+        vm.expectRevert(L2Bridge.ZeroAddress.selector);
+        bridge.setMessenger(address(0));
+        vm.expectRevert(L2Bridge.NotAContract.selector);
+        bridge.setMessenger(alice);
+        vm.expectRevert(L2Bridge.ZeroAddress.selector);
+        bridge.setL1Sender(address(0));
+        vm.expectRevert(L2Bridge.ChainIdOverflow.selector);
+        bridge.setL1ChainId(uint256(type(uint64).max) + 1);
+        vm.expectRevert(L2Bridge.ZeroAddress.selector);
+        bridge.setRegistry(address(0));
+        vm.expectRevert(L2Bridge.NotAContract.selector);
+        bridge.setRegistry(alice);
+        vm.expectRevert(L2Bridge.ZeroAddress.selector);
+        bridge.transferOwnership(address(0));
+        L2Registry nextRegistry = new L2Registry(deployer);
+        bridge.setRegistry(address(nextRegistry));
+        assertEq(address(bridge.registry()), address(nextRegistry));
+        bridge.setMessenger(address(new MockL2Messenger()));
+        bridge.setL1Sender(alice);
+        bridge.setL1ChainId(2);
+        bridge.transferOwnership(alice);
+        vm.stopPrank();
+        assertEq(bridge.l1ChainId(), 2);
+        assertEq(bridge.owner(), alice);
+    }
+
+    function test_l2Bridge_onBridgeMessage_reverts() public {
+        MockGenericMessenger generic = new MockGenericMessenger();
+        L2Registry l2Registry = new L2Registry(deployer);
+        L2Bridge l2Bridge = new L2Bridge(deployer, address(generic), address(manager), address(l2Registry), 1);
+        vm.prank(deployer);
+        l2Registry.setBridge(address(l2Bridge));
+        bytes memory payload = abi.encode(uint8(0), TEST_ID, alice);
+
+        vm.expectRevert(L2Bridge.Unauthorized.selector);
+        l2Bridge.onBridgeMessage(1, address(manager), payload); // not messenger
+        vm.expectRevert(L2Bridge.Unauthorized.selector);
+        generic.relay(l2Bridge, 2, address(manager), payload); // wrong chain
+        vm.expectRevert(L2Bridge.Unauthorized.selector);
+        generic.relay(l2Bridge, 1, alice, payload); // wrong sender
+
+        // Correct call applies; unnormalized id is normalized at apply.
+        bytes4 raw = bytes4(0x00020001);
+        generic.relay(l2Bridge, 1, address(manager), abi.encode(uint8(0), raw, alice));
+        assertEq(IL2OwnerById(address(l2Registry)).ownerOfId(LibProquint.normalize(raw)), alice);
+    }
+
+    function test_l2Registry_constructorAndAdminEdges() public {
+        vm.expectRevert(L2Registry.ZeroAddress.selector);
+        new L2Registry(address(0));
+        L2Registry l2Registry = new L2Registry(deployer);
+        vm.prank(alice);
+        vm.expectRevert(L2Registry.Unauthorized.selector);
+        l2Registry.setBridge(alice);
+        vm.startPrank(deployer);
+        vm.expectRevert(L2Registry.ZeroAddress.selector);
+        l2Registry.setBridge(address(0));
+        l2Registry.setBridge(alice);
+        assertEq(l2Registry.bridge(), alice);
+        vm.expectRevert(L2Registry.ZeroAddress.selector);
+        l2Registry.transferOwnership(address(0));
+        l2Registry.transferOwnership(bob);
+        vm.stopPrank();
+        assertEq(l2Registry.admin(), bob);
+    }
+
+    function test_l2Registry_setOwner_zeroAddressAndTwin() public {
+        L2Registry l2Registry = new L2Registry(deployer);
+        vm.prank(deployer);
+        l2Registry.setBridge(address(this));
+        vm.expectRevert(L2Registry.ZeroAddress.selector);
+        l2Registry.setOwner(LibProquint.normalize(TEST_ID), address(0));
+        vm.expectRevert(L2Registry.InvalidId.selector);
+        l2Registry.setOwner(bytes4(0x00010001), alice);
+        l2Registry.setOwner(TEST_ID, alice);
+        assertEq(l2Registry.ownerOfId(LibProquint.normalize(TEST_ID)), alice);
+        // Unknown node reads zero; ownerOfId normalizes unnormalized input.
+        assertEq(l2Registry.ownerOfNode(keccak256("missing")), address(0));
+        assertEq(l2Registry.ownerOfId(bytes4(0x00020001)), alice);
+        assertEq(l2Registry.getNode(TEST_ID), registry.getNode(TEST_ID));
     }
 }

@@ -19,16 +19,16 @@ See [`attendance.md`](economics/attendance.md) and [`research/core-footnotes.md`
 
 | Claim | Evidence |
 | --- | --- |
-| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants; `runs = 64`, `depth = 40` ⇒ 2,560 handler calls total (not per run). All invariants pass; contained handler rejections are seed-dependent. Checks: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
+| Lifecycle state machine is internally consistent | `test/CoreInvariant.t.sol` — 6 invariants; `runs = 64`, `depth = 40` ⇒ 2,560 handler calls total (not per run). All invariants pass; contained handler burns are seed-dependent. Checks: supply == Σ balances; primaries point at existing tokens; node views via `NodeIndex` == id views; `available == (phase == Free)`; effective expiry 0 iff available; live owner == raw owner iff active |
 | Pricing formulas are pure and monotone; renewal path-independence at year boundaries | `test/Registrar.t.sol` fuzz (`priceWei`, `renewPriceWei`) |
-| Registration/renewal/burn/premium flows behave as specified incl. consent gate, tombstones, half-open windows | `test/Registration.t.sol`, `test/Lifecycle.t.sol`, `test/Transfer.t.sol`, `test/Views.t.sol`, `test/Registrar.t.sol` |
+| Registration/renewal/burn/premium flows behave as specified incl. open reserve mint, self-only premium, tombstones and half-open windows | `test/Registration.t.sol`, `test/Lifecycle.t.sol`, `test/Transfer.t.sol`, `test/Views.t.sol`, `test/Registrar.t.sol` |
 | Bytes4-only core + ENS adapter: permissionless indexing grants nothing, node reads track live lifecycle, unindexed nodes read zero | `test/NodeIndex.t.sol` — 6 tests; invariant `invariant_nodeIndexConsistent` compares `index.ownerOfNode` with `ownerOfId` |
-| Stake sidecar credit, consent, spending and sale guard hold | `test/ReputationStake.t.sol` — 13 tests: credit-owner-only deposit/withdraw + second-funder rejection, staked registration (opt-in + insufficient-credit), permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, two fuzz tests |
+| Stake sidecar credit, spending and sale guard hold | `test/ReputationStake.t.sol` — credit-owner-only deposit/withdraw + second-funder burn, staked registration, permissionless keeper renewal, grace renewal, keeper 1-year limit, auto-pay stops after sale, unregistered ID, full lifecycle, fuzz tests |
 | The sidecar cannot affect core liveness | structural: the core holds no sidecar pointer and calls it never; the sidecar only calls public/permissionless core functions |
 | Bridge framing/auth works against real OP Stack transport | `test/fork/BridgeFork.t.sol` |
 | Gas costs are as documented | controlled A/B in `specs/gas/README.md`; typed-write fresh `register` max 90,209 in TransferTest; packed storage remains one slot per token/account |
 
-The test suite (295 unit tests) plus 10 fork tests runs green: **305 tests**.
+The test suite (355 unit tests) plus 10 fork tests runs green: **365 tests**.
 
 ## 2. What is still an assumption (no evidence yet)
 
@@ -39,9 +39,9 @@ The test suite (295 unit tests) plus 10 fork tests runs green: **305 tests**.
 | A3 | Recipient binding and the 25 s–25 min window sufficiently limit copied-reveal griefing and competitive ordering | independent aged commitments or other MEV strategies remain profitable |
 | A4 | Immutable core and no privileged state import are acceptable for R&D | a rules change requires a new deployment; records do not carry over |
 | A5 | Address-level friction meaningfully raises actor-level concentration cost | address splitting defeats the intended economics |
-| A6 | Resolver records persisting across re-registration is desired | stale records served to a new owner |
-| A7 | `MAX_IDS = 255` + consent gate makes reserve griefing uneconomic | cap exhaustion / spam edges |
-| A8 | The twin multiplier, premium curve, commit fee, and transfer fee target distinct abuse surfaces | arbitrary fees add complexity without changing behavior |
+| A6 | Owner-address scoping of resolver records is sufficient | same address reacquiring a name revives its earlier records |
+| A7 | Paid reserve mints and holder burn provide enough friction without a consent flag | cap exhaustion / spam and recipient gas costs; no permissionless cleanup |
+| A8 | Twin-ID reservation, the premium curve, configurable commit PoW, and transfer fee target distinct abuse surfaces | PoW is optional computational friction, not a storage-spam or identity guarantee |
 
 ## 3. Research questions and falsification criteria
 
@@ -51,11 +51,11 @@ The test suite (295 unit tests) plus 10 fork tests runs green: **305 tests**.
 | Q2 | How sensitive is concentration to base price and ETH price? | sweep annual cost, demand, actor budgets, and address counts | realistic actors sustain large inventories cheaply |
 | Q3 | Is commit-reveal sufficient against reveal-sniping? | mempool simulation with 25 s–25 min window | sniping is profitable at realistic gas |
 | Q4 | Does the migration plan actually work? | five-name manual re-registration in `test/Migration.t.sol`; no state import or batch reveals | migration loses state or bricks users |
-| Q5 | Are resolver records safe across ownership changes? | adversarial write/overwrite test (done); ENSIP-10 integration still open | stale record served to a new owner in a realistic integration |
-| Q6 | Can reserves be griefed within `MAX_IDS`? | unit test proves slots self-heal via permissionless `cleanReserve`; full economic simulation open | cheap permanent cap exhaustion |
+| Q5 | Are resolver records safe across ownership changes? | different-owner blank read and same-owner reacquisition tests; ENSIP-10 integration still open | stale records served to a distinct owner, or same-owner revival is unacceptable |
+| Q6 | Can reserves be griefed within `MAX_IDS`? | holder burn releases a slot; another registrant reclaims that same ID after it becomes free; full economic simulation open | cap exhaustion while holder cannot act and names remain unclaimed |
 | Q7 | Which cross-chain authority model fits the namespace? | compare Ethereum-authoritative mirrors, independent deployments, and app-selected canonical deployments | no model has explicit finality, conflict, and recovery semantics |
 | Q8 | Does the exponential prepaid curve outperform flat/capped alternatives? | rerun demand simulation across price and elasticity ranges | lock duration falls without improving circulation or concentration |
-| Q9 | Do twin, premium, commit, and transfer charges each change their target behavior? | isolate each mechanism in simulation/adversarial tests | a charge is non-binding or creates a larger bypass incentive |
+| Q9 | Do twin reservation, premium, commit, and transfer charges each change their target behavior? | isolate each mechanism in simulation/adversarial tests | a charge is non-binding or creates a larger bypass incentive |
 | Q10 | What does transaction-level `noBatching` actually prevent? | model one actor across addresses, bundles, and many transactions | documentation implies actor uniqueness or global rate limiting |
 | Q11 | Can permissionless renewal preserve abandoned inventory too cheaply? | model third-party sponsors renewing names whose owners take no action | payment is mistaken for owner activity or materially blocks recirculation |
 
@@ -63,15 +63,15 @@ The test suite (295 unit tests) plus 10 fork tests runs green: **305 tests**.
 
 | Actor | Capability | Current mitigation | Residual |
 | --- | --- | --- | --- |
-| Squatter | register many names, long terms, and split them across addresses | exponential prepaid terms, annual rent, twin ×5 | `MAX_IDS` is per address; rent may still be cheap; Q1/Q2/Q8 |
+| Squatter | register many names, long terms, and split them across addresses | exponential prepaid terms, annual rent, twin reservation | `MAX_IDS` is per address; rent may still be cheap; Q1/Q2/Q8 |
 | Front-runner | watch mempool for reveals | commit-reveal 25 s–25 min, digest binds deployment+chain+recipient | Q3 |
-| Griefer | unsolicited reserve mints / transfers | consent gate on mint-to-other; `cleanReserve`; transfer fee | unsolicited ERC-721 transfers remain (standard); Q6 |
+| Griefer | unsolicited reserve mints / transfers | sender pays registration/transfer friction; recipient can burn active or fully-free reserves for a balance-funded base-day quote; fully-free records also clear on that ID's re-registration | refund is best effort; the recipient still pays gas and must act unless a third party reclaims; Q6 |
 | Owner/admin | repoint `defaultResolver`/`tokenURIGenerator`, withdraw fees | single owner, no timelock, zero-address sentinel | admin compromise or resolver/metadata liveness failure; needs timelock/renounce decision |
 | Multi-address actor | bypass balance caps and per-account friction | only economic costs survive address splitting | no identity uniqueness; Q2/Q10 |
 | Renewal sponsor | keep another account's abandoned names from expiring | renewal always charges the public quote; owner can clear primary and burn while active | no owner intent is required; inactive/lost owners cannot force release; Q11 |
 | Receiver/refund callback | reenter after a safe transfer or ETH refund | ownership/payment effects occur before callbacks; guarded registration entries share transient state | unguarded surfaces remain callable and must preserve invariants |
 | Deferred sidecar/bridge | exploit optional composition or stale cross-chain state | zero core callbacks/pointers; separate contracts | separate threat models and audits if selected later |
-| Resolver delegate | hijack reads | delegate scoped to setter's address while it is current owner; non-zero delegate must have code (EOA rejected); self-delegate rejected | A6; stale delegates may reactivate if an address reacquires a name |
+| Resolver delegate | hijack reads | delegate scoped to setter's address while it is current owner; non-zero delegate must have code (EOA burned); self-delegate burned | A6; stale delegates may reactivate if an address reacquires a name |
 
 ## 5. Registrar extraction cost (alternative considered, deferred)
 
@@ -96,10 +96,10 @@ necessary; see §6.
 1. Deploy the new `Proquint` and any selected resolver compatibility contracts. Deferred sidecars
    and bridges are not part of core migration.
 2. **No state-copy API exists.** Existing records, expiry, resolver settings, approvals, and
-   `acceptsReserves` cannot be imported. Owners must pay and re-register each name on the new
+    account records cannot be imported. Owners must pay and re-register each name on the new
    deployment; expiry is rounded up to whole years (at most one extra year), and each owner must
-   reveal their own primary. An operator may reveal reserves only after owners opt in
-   on the **new** core. Every commit and every reveal needs its own transaction; each commitment
+    reveal their own primary. An operator may reveal reserves without recipient opt-in
+    on the **new** core. Every commit and every reveal needs its own transaction; each commitment
    must be revealed between 25 seconds and 25 minutes later. The operator pays each quoted price.
    The five-name `test/Migration.t.sol` rehearses this voluntary flow, **not** preservation of all
    on-chain state or 1k/5k throughput. Contested names have no priority on the new deployment.
@@ -117,13 +117,13 @@ liability-aware treasury bucket (pq4's `reserved = Σ prepaidDays`); pure, separ
 (tempo's inlined pricing had zero fuzz tests); commit binding to deployment + chain.
 
 Do not revive: hybrid v1/v2 subregistry ownership (tempo H-1); `defaultSubRegistry = address(this)`;
-unsolicited inbox delivery (superseded by the consent gate); broad `noBatching` on
+ unsolicited inbox delivery (no inbox in the current core); broad `noBatching` on
 transfers/approvals/resolver writes; single-sig instant `setRegistrar`/`setDefaultResolver`,
 unrestricted `withdraw`, or `MAX_YEARS = 50` with unchecked pricing; resolver data+logic in one
 upgradeable contract; copying the archived tree (`redesign-2025-12` cannot build — reference only).
 
 Prior art on stake: no archived iteration used staking or slashing. Only prepaid rent and pq4's
-`reserved` liability bucket are deposit-like; commit fees are non-refundable and transfer penalties
+`reserved` liability bucket are deposit-like; commits no longer collect ETH and transfer penalties
 are time-based. Per-ID prepaid credit is novel in this lineage and remains deferred composition.
 
 ## 7. Design gaps, ranked (what a reviewer should push on)
@@ -158,7 +158,7 @@ are time-based. Per-ID prepaid credit is novel in this lineage and remains defer
 9. **ENS node-write compatibility** — node reads are covered by `NodeIndex` and tested; node **writes** are id-based only (migration note done). No integration that can only call node setters is known.
 10. **Deferred composition** — sidecar and bridge tests remain useful evidence, but neither module
     is part of the current core claim or freeze criteria.
-11. **Core callback coverage** — receiver callback state/primary accounting and a rejected
+11. **Core callback coverage** — receiver callback state/primary accounting and a burned
     nested commit during a refund are tested. Other callback interleavings (e.g. renewal or
     withdrawal) have not been exhaustively fuzzed.
 

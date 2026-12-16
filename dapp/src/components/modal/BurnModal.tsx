@@ -1,26 +1,33 @@
 import { useState } from 'react'
-import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { formatEther } from 'viem'
 import { txHashStyle } from '../utils/styles'
 import { explorerTxUrl } from '../../libs/config'
 import { REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { CONTRACTS } from '../../libs/contracts'
 
-interface RejectModalProps {
+interface BurnModalProps {
   open: boolean
   onClose: () => void
   nameId: `0x${string}`
   proquintName: string
 }
 
-export function RejectModal({ open, onClose, nameId, proquintName }: RejectModalProps) {
+export function BurnModal({ open, onClose, nameId, proquintName }: BurnModalProps) {
   if (!open) return null
-  return <RejectModalContent onClose={onClose} nameId={nameId} proquintName={proquintName} />
+  return <BurnModalContent onClose={onClose} nameId={nameId} proquintName={proquintName} />
 }
 
-function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalProps, 'open'>) {
+function BurnModalContent({ onClose, nameId, proquintName }: Omit<BurnModalProps, 'open'>) {
   const [error, setError] = useState<string | null>(null)
 
   const { address } = useAccount()
+  const { data: refund } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: REGISTRAR_ABI,
+    functionName: 'refundQuote',
+    args: [nameId],
+  })
   const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
   const { isSuccess } = useWaitForTransactionReceipt({
     hash,
@@ -36,7 +43,7 @@ function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalP
     writeContract({
       address: CONTRACTS.ProquintNFT,
       abi: REGISTRAR_ABI,
-      functionName: 'rejectReserve',
+      functionName: 'burn',
       args: [nameId],
     })
   }
@@ -87,7 +94,7 @@ function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalP
       <div style={modalStyles}>
         <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--danger)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-            Reject Reserve Name
+            Burn Reserve Name
           </div>
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0', color: 'var(--text)' }}>
             Burn Reserve
@@ -113,9 +120,13 @@ function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalP
           color: 'var(--text-dim)',
           lineHeight: 1.5,
         }}>
-          <strong>Rejecting a reserve name:</strong> this permanently burns the token — no refund.
+          <strong>Burning a reserve name:</strong> this burns the token and pays the
+          current quote from the contract balance — remaining base days, at least 30 days
+          of base rent (may be lower if the treasury was already withdrawn).
+          {refund !== undefined && <> Current quote: {formatEther(refund)} ETH.</>}
           It only works on reserves (not your primary); to burn a primary, clear the primary flag first.
-          Burning deletes the record, so the name becomes available for re-registration immediately.
+          You give up grace and renewal rights. The name waits 15 days, then enters a
+          65-day premium registration window before becoming freely available.
           Burns are only allowed while the name is active (or already fully free) — during
           grace/premium it must ride out the lifecycle.
         </div>
@@ -137,10 +148,13 @@ function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalP
             ) : (
               <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Confirming…</div>
             )}
-            <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer"
-              style={txHashStyle}>
-              {hash}
-            </a>
+            {explorerTxUrl(hash) ? (
+              <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer" style={txHashStyle}>
+                {hash}
+              </a>
+            ) : (
+              <div style={txHashStyle}>{hash}</div>
+            )}
           </div>
         )}
 
@@ -153,7 +167,7 @@ function RejectModalContent({ onClose, nameId, proquintName }: Omit<RejectModalP
             style={{ flex: 1, backgroundColor: 'var(--danger)', color: '#fff' }}
             disabled={isPending || !!hash}
           >
-            {isPending ? 'Processing…' : 'Reject'}
+            {isPending ? 'Processing…' : 'Burn'}
           </button>
         </div>
       </div>

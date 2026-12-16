@@ -19,15 +19,38 @@ export function useAvailability(proquintString: string) {
     args: [proquintId],
     query: { enabled: !!proquintString },
   })
+  const { data: phase } = useReadContract({
+    address: CONTRACTS.ProquintNFT,
+    abi: PROQUINT_ABI,
+    functionName: 'phase',
+    args: [proquintId],
+    query: { enabled: !!proquintString },
+  })
 
   const checkAvailability = (): AvailabilityResult => {
     // Distinguish an in-flight/disabled read (`undefined`) from a FREE name (`0n`): treating
     // `undefined` as available would let a commit pick the wrong registration path on a premium name.
-    if (expiry === undefined) {
+    if (expiry === undefined || phase === undefined) {
       return { status: 'loading' }
+    }
+    if (Number(phase) === 4) {
+      return { status: 'unavailable', message: 'Reserved twin ID: P1 == P2 names are not registerable' }
+    }
+    if (Number(phase) === 5) {
+      return { status: 'burned', message: 'Burned name: waiting 15 days before premium registration' }
     }
     if (expiry === 0n) {
       return { status: 'available', type: 'new' }
+    }
+    // A burned record uses a back-dated expiry. Its premium phase is defined by the
+    // contract, not by the ordinary owned-name grace calculation below.
+    if (Number(phase) === 3) {
+      return {
+        status: 'premium',
+        message: 'Premium period - higher cost',
+        expiryDate: new Date(Number(expiry) * 1000),
+        expiry: Number(expiry),
+      }
     }
 
     const now = Math.floor(Date.now() / 1000)

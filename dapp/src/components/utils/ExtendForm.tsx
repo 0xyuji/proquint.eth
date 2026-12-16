@@ -32,9 +32,8 @@ export function ExtendForm() {
     query: { enabled: !!normalizedId },
   })
 
-  const isPalin = normalizedProquint ? normalizedProquint.split('-')[0] === normalizedProquint.split('-')[1] : false
   const remaining = expiryTs ? Math.max(0, Number(expiryTs) - Math.floor(Date.now() / 1000)) : 0
-  const price = proquint && validateProquint(proquint) ? calculateRenewPrice(years, remaining, isPalin) : 0n
+  const price = proquint && validateProquint(proquint) ? calculateRenewPrice(years, remaining) : 0n
   // `renew` reverts unless the name is active or inside grace (expiry view returns 0 once free)
   const expiryNum = expiryTs ? Number(expiryTs) : 0
   const renewable = expiryNum > 0 && Math.floor(Date.now() / 1000) <= expiryNum + CONSTANTS.GRACE_PERIOD

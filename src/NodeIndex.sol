@@ -18,15 +18,16 @@ interface IIdView {
 ///         `namehash4(id) -> id` so node-speaking layers (ENS JS/wallet compatibility) can read
 ///         ownership/resolvers, and implements the abstract `INodeSource` consumed by the
 ///         universal resolver.
-/// @dev `index(id)` is permissionless and safe: the mapping `id -> node` is deterministic and the
-///      entry is never invalidated (owner/expiry are read live from the core). Indexing a name you
-///      do not own grants nothing.
+/// @dev `index(id)` is permissionless and safe: `namehash4(id) -> id` is deterministic and the
+///      cached entry is never invalidated (owner/expiry are read live from the core). This is
+///      not an ERC-721 token or owner enumeration index. Indexing an unowned name grants nothing.
 contract NodeIndex is INodeSource {
     error ZeroAddress();
     error NotAContract();
 
     IIdView public immutable core;
-    mapping(bytes32 node => uint32 id) public idOf;
+    /// @dev `bytes4(0)` means unindexed; ID 0 is a reserved twin tombstone and never registerable.
+    mapping(bytes32 node => bytes4 id) public idOf;
 
     constructor(address core_) {
         require(core_ != address(0), ZeroAddress());
@@ -36,16 +37,16 @@ contract NodeIndex is INodeSource {
 
     /// @notice Cache the node for `id`. Idempotent; write-once per id.
     function index(bytes4 id) external {
-        uint32 tokenId = uint32(LibProquint.normalize(id));
-        idOf[LibProquint.namehash4(bytes4(tokenId))] = tokenId;
+        bytes4 ID = LibProquint.normalize(id);
+        idOf[LibProquint.namehash4(ID)] = ID;
     }
 
     /// @notice Batch variant for indexers / registrars.
     function indexBatch(bytes4[] calldata ids) external {
         unchecked {
             for (uint256 i; i < ids.length; ++i) {
-                uint32 tokenId = uint32(LibProquint.normalize(ids[i]));
-                idOf[LibProquint.namehash4(bytes4(tokenId))] = tokenId;
+                bytes4 ID = LibProquint.normalize(ids[i]);
+                idOf[LibProquint.namehash4(ID)] = ID;
             }
         }
     }
@@ -56,14 +57,15 @@ contract NodeIndex is INodeSource {
     }
 
     function ownerOfNode(bytes32 node) external view override returns (address) {
-        uint32 tokenId = idOf[node];
-        return tokenId == 0 ? address(0) : core.ownerOfId(bytes4(tokenId));
+        bytes4 ID = idOf[node];
+        return ID == bytes4(0) ? address(0) : core.ownerOfId(ID);
     }
 
     function resolverOfNode(bytes32 node) external view returns (address) {
-        uint32 tokenId = idOf[node];
-        return tokenId == 0 ? address(0) : core.resolverOfId(bytes4(tokenId));
+        bytes4 ID = idOf[node];
+        return ID == bytes4(0) ? address(0) : core.resolverOfId(ID);
     }
+
 
     function isApprovedForAll(address owner_, address operator) external view override returns (bool) {
         return core.isApprovedForAll(owner_, operator);

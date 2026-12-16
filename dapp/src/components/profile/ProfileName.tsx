@@ -9,10 +9,12 @@ import { ProfileHero } from './ProfileHero'
 import { ReserveActionsSection } from './ReserveActionsSection'
 import { OwnedNamesSection } from './OwnedNamesSection'
 import { ProfileActivity } from './ProfileActivity'
+import { ResolverSection } from './ResolverSection'
 import { ExtendModal } from '../modal/ExtendModal'
 import { ActionButtons } from '../utils/ActionButtons'
 import { LoadingState } from '../utils/LoadingState'
 import { formatTimeRemaining } from '../utils/time'
+import { monoStyle } from '../utils/styles'
 import { useOwnedNames } from '../../hooks/useOwnedNames'
 import { useCurrentTime } from '../../hooks/useCurrentTime'
 import { useEvents } from '../../hooks/useEvents'
@@ -21,7 +23,7 @@ import { useEvents } from '../../hooks/useEvents'
  * Profile page for a single proquint name (/:cvcvc-cvcvc).
  * Shows ownership, lifecycle status, and owner actions:
  *   primary  — the owner's primary (transfer-locked; Extend/Transfer blocked, Clear Primary available)
- *   reserve  — owned but not primary (Set Primary / Transfer / Reject)
+ *   reserve  — owned but not primary (Set Primary / Transfer / Burn)
  *   grace    — expired, within 300d grace (owner can renew)
  *   premium  — expired, within 65d premium (anyone can re-register at premium)
  *   free     — fully expired (anyone can register)
@@ -34,12 +36,14 @@ export function ProfileName() {
   const proquintBytes4 = urlParam ? proquintToBytes4(urlParam.toLowerCase()) as `0x${string}` : undefined
   const tokenId = proquintBytes4 ? BigInt(parseInt(proquintBytes4.slice(2), 16)) : undefined
 
-  const { data: proquintOwner, isLoading: isLoadingOwner } = useReadContract({
+  // `ownerOf` reverts for burned/never-minted slots, so disable retries and treat an
+  // error as "no historical holder" instead of leaving the page on its loading state forever.
+  const { data: proquintOwner, isLoading: isLoadingOwner, isError: ownerReadFailed } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
     functionName: 'ownerOf',
     args: tokenId !== undefined ? [tokenId] : undefined,
-    query: { enabled: tokenId !== undefined },
+    query: { enabled: tokenId !== undefined, retry: false },
   })
 
   const { data: expiryTimestamp } = useReadContract({
@@ -67,8 +71,14 @@ export function ProfileName() {
 
   const proquintName = urlParam || ''
   const isOwner = !!(proquintOwner && connectedAddress && proquintOwner.toLowerCase() === connectedAddress.toLowerCase())
-  const isPrimary = !!(tokenId !== undefined && ownerPrimaryTokenId !== undefined && BigInt(ownerPrimaryTokenId as bigint) === tokenId)
-  const hasPrimary = !!(ownerPrimaryTokenId && BigInt(ownerPrimaryTokenId as bigint) !== 0n)
+  const ownerPrimaryId = ownerPrimaryTokenId as `0x${string}` | undefined
+  const isPrimary = !!(proquintBytes4 && ownerPrimaryId && ownerPrimaryId.toLowerCase() === proquintBytes4.toLowerCase())
+  const hasPrimary = !!ownerPrimaryId && ownerPrimaryId !== '0x00000000'
+
+  const isBurned = phase !== undefined && Number(phase) === 5
+  const isReserved = phase !== undefined && Number(phase) === 4
+  // A burned record is unowned for 15 days, then priced through the standard premium window.
+  const premiumOpensAt = expiryTimestamp ? Number(expiryTimestamp) + CONSTANTS.GRACE_PERIOD : 0
 
   const [showExtendModal, setShowExtendModal] = useState(false)
   const { writeContract, data: clearHash, isPending: isClearing } = useWriteContract()
@@ -97,6 +107,8 @@ export function ProfileName() {
     : isActive ? 'Reserve'
     : inGrace ? 'Grace Period'
     : inPremium ? 'Premium'
+    : isBurned ? 'Burned — waiting'
+    : isReserved ? 'Reserved'
     : isFree ? 'Available'
     : 'Expired'
   const statusColor = isPrimary && isActive ? 'var(--success)'
@@ -105,7 +117,7 @@ export function ProfileName() {
     : inPremium ? 'var(--warning)'
     : 'var(--text-dim)'
 
-  if (isLoadingOwner) {
+  if (isLoadingOwner && !ownerReadFailed) {
     return (
       <div className="container">
         <div className="card">
@@ -116,23 +128,41 @@ export function ProfileName() {
   }
 
   if (!proquintOwner) {
+    const burned = isBurned
     return (
       <div className="container">
         <div className="card">
           <ProfileSearchBar />
           <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
             <div style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.75rem' }}>
-              Name not registered
+              {burned ? 'Reserve burned' : isReserved ? 'Reserved twin ID' : 'Name not registered'}
             </div>
-            <div style={{ color: 'var(--text-dim)', marginBottom: '1.5rem' }}>
-              <strong>{proquintName.toUpperCase()}</strong> is not registered or has been burned.
+            <div style={{ color: 'var(--text-dim)', marginBottom: '1.5rem', lineHeight: 1.6 }}>
+              <strong>{proquintName.toUpperCase()}</strong>{' '}
+              {burned
+                ? 'has no live owner. Premium registration opens when the burn wait ends.'
+                : isReserved
+                  ? 'is a symmetric twin ID (P1 == P2) and is not registerable.'
+                  : 'is available for registration.'}
             </div>
-            <button
-              onClick={() => navigate('/register')}
-              style={{ minWidth: '180px' }}
-            >
-              Register
-            </button>
+            {burned ? (
+              <>
+                <div style={{ ...monoStyle, fontSize: '1rem', marginBottom: '1.25rem' }}>
+                  Premium opens in {formatTimeRemaining(premiumOpensAt).main}
+                </div>
+                <button
+                  onClick={() => navigate('/register')}
+                  disabled
+                  style={{ minWidth: '180px' }}
+                >
+                  Register during premium window
+                </button>
+              </>
+            ) : isReserved ? null : (
+              <button onClick={() => navigate('/register')} style={{ minWidth: '180px' }}>
+                Register
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -184,6 +214,10 @@ export function ProfileName() {
           </div>
         </div>
 
+        {isActive && proquintBytes4 && (
+          <ResolverSection nameId={proquintBytes4} isOwner={isOwner} />
+        )}
+
         {/* Reserve actions for the owner */}
         {!isPrimary && isActive && isOwner && proquintBytes4 && (
           <ReserveActionsSection
@@ -205,7 +239,7 @@ export function ProfileName() {
           </div>
         )}
 
-        {/* Grace-period owned reserve: renew only (transfers/setPrimary/reject need an active name) */}
+        {/* Grace-period owned reserve: renew only (transfers/setPrimary/burn need an active name) */}
         {isOwner && !isPrimary && inGrace && proquintBytes4 && (
           <ActionButtons
             style={{ marginTop: '1.5rem' }}
@@ -306,7 +340,14 @@ export function ProfileName() {
       )}
 
       {isActive && (
-        <ProfileActivity events={events} loading={eventsLoading} lastBlock={lastBlock} />
+        <ProfileActivity
+          events={events}
+          loading={eventsLoading}
+          lastBlock={lastBlock}
+          scope={connectedAddress
+            ? 'Your transactions involving this name.'
+            : 'Connect a wallet to see your activity with this name; public history is not indexed here.'}
+        />
       )}
 
       {proquintBytes4 && (

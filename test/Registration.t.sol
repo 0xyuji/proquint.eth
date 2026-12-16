@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: WTFPL.ETH
 pragma solidity ^0.8.30;
 
-import {ProquintBaseTest, ERC721Acceptor, ERC721Rejector, BatchTransferCaller, BatchRegistrarCaller} from "./ProquintBase.sol";
+import {
+    ProquintBaseTest,
+    ERC721Acceptor,
+    ERC721Rejector,
+    BatchTransferCaller,
+    BatchRegistrarCaller
+} from "./ProquintBase.sol";
 import {Config} from "src/Config.sol";
 import {Registry} from "src/Registry.sol";
 import {Registrar} from "src/Registrar.sol";
@@ -9,41 +15,16 @@ import {Proquint} from "src/Proquint.sol";
 import {LibProquint} from "src/utils/LibProquint.sol";
 
 contract RevertedCommitBatch {
-    function retry(Registry core, bytes32 rejected, bytes32 accepted, uint256 fee) external payable {
+    function retry(Registry core, bytes32 rejected, bytes32 accepted) external {
         try Registrar(address(core)).commit(rejected) {
             revert("first commit unexpectedly succeeded");
         } catch {}
-        Registrar(address(core)).commit{value: fee}(accepted);
+        Registrar(address(core)).commit(accepted);
     }
 
-    function twoDeployments(Registry first, Registry second, bytes32 commitment, uint256 fee) external payable {
-        Registrar(address(first)).commit{value: fee}(commitment);
-        Registrar(address(second)).commit{value: fee}(commitment);
-    }
-}
-
-contract RefundReentry {
-    Registrar immutable core;
-    uint256 immutable fee;
-    bytes32 immutable second;
-    bool public blocked;
-
-    constructor(Registrar core_, uint256 fee_, bytes32 second_) {
-        core = core_;
-        fee = fee_;
-        second = second_;
-    }
-
-    function run(bytes32 first) external payable {
-        core.commit{value: msg.value}(first);
-    }
-
-    receive() external payable {
-        try core.commit{value: fee}(second) {
-            revert("guard bypassed");
-        } catch (bytes memory reason) {
-            blocked = bytes4(reason) == Config.BatchedCallDisallowed.selector;
-        }
+    function twoDeployments(Registry first, Registry second, bytes32 commitment) external {
+        Registrar(address(first)).commit(commitment);
+        Registrar(address(second)).commit(commitment);
     }
 }
 
@@ -64,6 +45,59 @@ contract RegistrationTest is ProquintBaseTest {
         assertEq(registry.totalSupply(), 0);
     }
 
+    function test_freshSlot_availableAtLowTimestamp() public {
+        // Fresh slots read expiry 0 and are available without waiting for epoch + PREMIUM_END.
+        vm.warp(2000);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        assertEq(uint8(registry.phase(ID)), uint8(Registry.Phase.Free));
+        assertTrue(registry.available(ID));
+        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
+        registrar.commit(commitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        uint256 price = registrar.priceWei(1);
+        vm.prank(alice);
+        registrar.register{value: price}(_makeInput(1, ID, TEST_SECRET));
+        assertEq(registry.ownerOfId(ID), alice);
+    }
+
+    function test_maxSupply_excludesTwinIds() public view {
+        // Canonical space: 2^16*(2^16+1)/2. Excluding the 2^16 twin IDs leaves 2^31 - 2^15.
+        assertEq(registry.MAX_SUPPLY(), 2_147_450_880);
+        assertEq(registry.totalSupply(), 0);
+    }
+
+    function test_twinId_unavailableAndCannotRegister() public {
+        bytes4 TWIN = LibProquint.normalize(bytes4(0x00010001));
+        assertTrue(LibProquint.isTwin(TWIN));
+        assertFalse(registry.available(TWIN), "twin is never available");
+        assertEq(uint8(registry.phase(TWIN)), uint8(Registry.Phase.Reserved), "twin reads reserved");
+
+        bytes32 commitment = registrar.makeCommitment(TWIN, TEST_SECRET, alice);
+        registrar.commit(commitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        uint256 price = registrar.priceWei(1);
+        vm.prank(alice);
+        vm.expectRevert(Config.NameNotAvailable.selector);
+        registrar.register{value: price}(bytes32(abi.encodePacked(uint8(1), TWIN, TEST_SECRET)));
+        assertTrue(registrar.commitments(commitment) != 0, "doomed reveal does not consume commitment");
+        assertEq(registry.totalSupply(), 0);
+
+        bytes32 reserveCommitment = registrar.makeCommitment(TWIN, TEST_SECRET, bob);
+        registrar.commit(reserveCommitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        vm.expectRevert(Config.NameNotAvailable.selector);
+        registrar.registerTo{value: price}(bytes32(abi.encodePacked(uint8(1), TWIN, TEST_SECRET)), bob);
+
+        bytes27 premiumSecret = bytes27(uint216(99));
+        bytes32 premiumCommitment = registrar.makeCommitment(TWIN, premiumSecret, alice);
+        registrar.commit(premiumCommitment);
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        vm.expectRevert(Config.NameNotAvailable.selector);
+        registrar.registerPremium{value: price}(bytes32(abi.encodePacked(uint8(1), TWIN, premiumSecret)));
+    }
+
     function test_reservedIds_cannotRenew() public {
         // Tombstones have no owner, so they fail the NotMinted gate before pricing runs.
         bytes5 controlInput = bytes5(abi.encodePacked(uint8(1), bytes4(0xffffffff)));
@@ -77,13 +111,13 @@ contract RegistrationTest is ProquintBaseTest {
         registrar.renew{value: 1 ether}(nullInput);
     }
 
-    /// @dev The gas-golfed full-slot writes rely on `Token.owner` at byte 0 and
-    ///      `Token.expiry` at byte 20. Pin the compiler-visible layout used by those writes.
+    /// @dev The typed full-slot write relies on `Token.owner` at byte 0 and `Token.expiry` at
+    ///      byte 20. Pin that compiler-visible layout.
     function test_tokenStorageLayout_ownerThenExpiry() public {
         uint256 tokenId = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         uint64 exp = registry.expiry(tokenId);
-        // `_token` is the first Config slot; mapping entries are keccak256(key || slot).
-        bytes32 raw = vm.load(address(registry), keccak256(abi.encode(tokenId, uint256(0))));
+        // `_token` is the first Config slot; keys are normalized bytes4 IDs.
+        bytes32 raw = vm.load(address(registry), keccak256(abi.encode(LibProquint.normalize(TEST_ID), uint256(0))));
         bytes32 expected = bytes32(uint256(uint160(alice)) | (uint256(exp) << 160));
         assertEq(raw, expected);
     }
@@ -91,7 +125,9 @@ contract RegistrationTest is ProquintBaseTest {
     function test_noBatching_revertedAttemptDoesNotConsumeGuard() public {
         RevertedCommitBatch caller = new RevertedCommitBatch();
         bytes32 accepted = keccak256("accepted");
-        caller.retry{value: COMMIT_FEE}(registry, keccak256("rejected"), accepted, COMMIT_FEE);
+        bytes32 rejected = keccak256("rejected");
+        registrar.commit(rejected);
+        caller.retry(registry, rejected, accepted);
         assertEq(registrar.commitments(accepted), block.timestamp);
     }
 
@@ -99,20 +135,9 @@ contract RegistrationTest is ProquintBaseTest {
         RevertedCommitBatch caller = new RevertedCommitBatch();
         Registry second = Registry(address(new Proquint(deployer)));
         bytes32 commitment = keccak256("independent");
-        caller.twoDeployments{value: 2 * COMMIT_FEE}(registry, second, commitment, COMMIT_FEE);
+        caller.twoDeployments(registry, second, commitment);
         assertEq(registrar.commitments(commitment), block.timestamp);
         assertEq(Registrar(address(second)).commitments(commitment), block.timestamp);
-    }
-
-    function test_noBatching_blocksRefundReentry() public {
-        bytes32 first = keccak256("first");
-        bytes32 second = keccak256("second");
-        RefundReentry caller = new RefundReentry(registrar, COMMIT_FEE, second);
-        vm.deal(address(caller), COMMIT_FEE);
-        caller.run{value: COMMIT_FEE + 1}(first);
-        assertTrue(caller.blocked());
-        assertEq(registrar.commitments(first), block.timestamp);
-        assertEq(registrar.commitments(second), 0);
     }
 
     // ── Admin ───────────────────────────────────────────────────────
@@ -164,25 +189,50 @@ contract RegistrationTest is ProquintBaseTest {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         assertTrue(registrar.commitments(commitment) != 0);
     }
 
-    function test_commit_revert_insufficientFee() public {
-        bytes4 ID = LibProquint.normalize(TEST_ID);
-        bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
+    function test_commit_difficulty_bounds_and_access() public {
         vm.prank(alice);
-        vm.expectRevert(Config.InsufficientCommitFee.selector);
-        registrar.commit(commitment);
+        vm.expectRevert(Config.Unauthorized.selector);
+        registry.setCommitmentDifficulty(1, 1);
+        vm.prank(deployer);
+        vm.expectRevert(Config.InvalidDifficulty.selector);
+        registry.setCommitmentDifficulty(12, 33);
+        vm.prank(deployer);
+        vm.expectRevert(Config.InvalidDifficulty.selector);
+        registry.setCommitmentDifficulty(13, 12);
+        vm.prank(deployer);
+        registry.setCommitmentDifficulty(12, 16);
+        assertEq(registry.minCommitmentBits(), 12);
+        assertEq(registry.maxCommitmentBits(), 16);
+        assertEq(registry.commitmentBits(), 12);
     }
 
-    function test_commit_fee_nonRefundable() public {
+    function test_commit_zero_difficulty_accepts_unmined_commitment() public {
+        assertEq(registry.minCommitmentBits(), 0);
+        bytes32 commitment = registrar.makeCommitment(TEST_ID, TEST_SECRET, alice);
+        registrar.commit(commitment);
+        assertEq(registrar.commitments(commitment), block.timestamp);
+    }
+
+    function test_register_recordsRateWhenDynamicEnabled() public {
+        vm.prank(deployer);
+        registry.setCommitmentDifficulty(0, 16);
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        assertEq(registrar.registrationsThisHour(), 1);
+        assertEq(registry.commitmentBits(), 0, "one registration is below the first step");
+    }
+
+    function test_commit_free() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         uint256 balBefore = alice.balance;
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
-        assertEq(alice.balance, balBefore - COMMIT_FEE);
+        registrar.commit(commitment);
+        assertEq(alice.balance, balBefore);
+        assertEq(address(registrar).balance, 0);
     }
 
     function test_makeCommitment_different_recipients() public view {
@@ -210,22 +260,22 @@ contract RegistrationTest is ProquintBaseTest {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         // Immediate re-commit should fail (not expired yet)
         vm.prank(alice);
         vm.expectRevert(Config.CommitmentExists.selector);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
     }
 
     function test_commit_allows_reuse_after_expiry() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
         // Should succeed now
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
     }
 
     function test_commit_revert_batchedCommit() public {
@@ -236,7 +286,7 @@ contract RegistrationTest is ProquintBaseTest {
         BatchRegistrarCaller batcher = new BatchRegistrarCaller();
         vm.prank(alice);
         vm.expectRevert(Config.BatchedCallDisallowed.selector);
-        batcher.commitTwo{value: 2 * COMMIT_FEE}(registrar, c1, c2);
+        batcher.commitTwo(registrar, c1, c2);
     }
 
     function test_register_revert_batchedCommitReveal() public {
@@ -249,7 +299,7 @@ contract RegistrationTest is ProquintBaseTest {
         uint256 price = _estimateFee(1, ID);
         vm.prank(alice);
         vm.expectRevert(Config.BatchedCallDisallowed.selector);
-        batcher.commitAndRegister{value: COMMIT_FEE + price}(registrar, commitment, input, price);
+        batcher.commitAndRegister{value: price}(registrar, commitment, input, price);
     }
 
     function test_register_revert_batchedPrecommittedReveals() public {
@@ -261,20 +311,21 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 c1 = registrar.makeCommitment(LibProquint.normalize(TEST_ID), TEST_SECRET, batcher);
         bytes32 c2 = registrar.makeCommitment(ID2, secret2, batcher);
         vm.prank(batcher);
-        registrar.commit{value: COMMIT_FEE}(c1);
+        registrar.commit(c1);
         vm.prank(batcher);
-        registrar.commit{value: COMMIT_FEE}(c2);
+        registrar.commit(c2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.expectRevert(Config.BatchedCallDisallowed.selector);
-        BatchRegistrarCaller(batcher).registerReserveTwo(
-            registrar,
-            _makeInput(1, LibProquint.normalize(TEST_ID), TEST_SECRET),
-            _makeInput(1, ID2, secret2),
-            _estimateFee(1, LibProquint.normalize(TEST_ID)),
-            _estimateFee(1, ID2),
-            batcher
-        );
+        BatchRegistrarCaller(batcher)
+            .registerToTwo(
+                registrar,
+                _makeInput(1, LibProquint.normalize(TEST_ID), TEST_SECRET),
+                _makeInput(1, ID2, secret2),
+                _estimateFee(1, LibProquint.normalize(TEST_ID)),
+                _estimateFee(1, ID2),
+                batcher
+            );
         assertEq(registry.ownerOfId(LibProquint.normalize(TEST_ID)), address(0));
         assertEq(registry.ownerOfId(ID2), address(0));
         assertEq(registry.balanceOf(batcher), 0);
@@ -287,7 +338,7 @@ contract RegistrationTest is ProquintBaseTest {
         assertEq(registry.ownerOf(tokenId), alice);
         assertEq(registry.balanceOf(alice), 1);
         assertEq(registry.totalSupply(), 1);
-        assertEq(registry.primaryOf(alice), tokenId);
+        assertEq(registry.primaryOf(alice), LibProquint.normalize(TEST_ID));
     }
 
     function test_register_afterGraceAndPremium_sameOwner() public {
@@ -308,7 +359,7 @@ contract RegistrationTest is ProquintBaseTest {
         _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
         assertEq(registry.ownerOf(_tokenId(ID)), alice);
         assertEq(registry.balanceOf(alice), 1, "old token burned, new one minted");
-        assertEq(registry.primaryOf(alice), _tokenId(ID));
+        assertEq(registry.primaryOf(alice), ID);
     }
 
     function test_register_afterGraceAndPremium_newOwner() public {
@@ -319,8 +370,8 @@ contract RegistrationTest is ProquintBaseTest {
         _commitAndRegister(bob, TEST_ID, 1, TEST_SECRET);
         assertEq(registry.ownerOf(_tokenId(ID)), bob);
         assertEq(registry.balanceOf(alice), 0, "expired token burned on re-registration");
-        assertEq(registry.primaryOf(alice), 0, "old owner's primary pointer cleared");
-        assertEq(registry.primaryOf(bob), _tokenId(ID));
+        assertEq(registry.primaryOf(alice), bytes4(0), "old owner's primary pointer cleared");
+        assertEq(registry.primaryOf(bob), ID);
     }
 
     function test_register_revert_alreadyHasPrimary() public {
@@ -330,7 +381,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input2 = _makeInput(1, ID2, secret2);
         bytes32 commitment2 = registrar.makeCommitment(ID2, secret2, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.HasPrimary.selector);
@@ -344,7 +395,7 @@ contract RegistrationTest is ProquintBaseTest {
         vm.warp(registry.expiry(TEST_ID) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1);
         // Registering a different id auto-clears the dead pointer instead of reverting HasPrimary
         _commitAndRegister(alice, ID2, 1, bytes27(uint216(77)));
-        assertEq(registry.primaryOf(alice), _tokenId(ID2));
+        assertEq(registry.primaryOf(alice), ID2);
     }
 
     function test_register_revert_premiumPrimary() public {
@@ -356,7 +407,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input2 = _makeInput(1, ID2, secret2);
         bytes32 commitment2 = registrar.makeCommitment(ID2, secret2, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.HasPrimary.selector);
@@ -367,7 +418,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, bytes4(0), TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(bytes4(0), TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.NameNotAvailable.selector);
@@ -379,7 +430,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.InsufficientPayment.selector);
@@ -391,7 +442,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(0, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.InvalidYears.selector);
@@ -403,7 +454,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         // Don't wait — try immediately
         vm.prank(alice);
         vm.expectRevert(Config.CommitmentTooNew.selector);
@@ -415,7 +466,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MAX_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.CommitmentTooOld.selector);
@@ -427,7 +478,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         uint256 fee = _estimateFee(1, ID);
@@ -439,66 +490,175 @@ contract RegistrationTest is ProquintBaseTest {
 
     // ── RegisterReserve ─────────────────────────────────────────────
 
-    function test_registerReserve() public {
+    function test_registerTo() public {
         _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
         bytes4 ID = LibProquint.normalize(TEST_ID);
         assertEq(registry.ownerOf(_tokenId(ID)), bob);
         assertEq(registry.balanceOf(bob), 1);
-        assertEq(registry.primaryOf(bob), 0);
+        assertEq(registry.primaryOf(bob), bytes4(0));
     }
 
-    function test_registerReserve_revert_zeroAddress() public {
+    function test_registerTo_revert_zeroAddress() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, address(0));
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         vm.prank(alice);
         vm.expectRevert(Config.ZeroAddress.selector);
-        registrar.registerReserve{value: 1 ether}(input, address(0));
+        registrar.registerTo{value: 1 ether}(input, address(0));
     }
 
-    /// @dev An unsolicited mint to an address that has not opted in must revert, so a balance
-    ///      cannot be filled with junk to exhaust `MAX_IDS`.
-    function test_registerReserve_revert_unsolicited() public {
+    /// @dev Third-party reserve registration changes ownership, not the recipient's primary.
+    function test_registerTo_unsolicited_isReserve() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, bob);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
-        assertFalse(registry.acceptsReserves(bob));
         vm.prank(alice);
-        vm.expectRevert(Config.UnsolicitedReserve.selector);
-        registrar.registerReserve{value: 1 ether}(input, bob);
+        registrar.registerTo{value: 1 ether}(input, bob);
+        assertEq(registry.ownerOf(_tokenId(ID)), bob);
+        assertEq(registry.primaryOf(bob), bytes4(0));
+        assertEq(registry.balanceOf(bob), 1);
+        uint256 feesBefore = address(registrar).balance;
+        vm.prank(bob);
+        registrar.burn(ID);
+        assertEq(registry.balanceOf(bob), 0);
+        assertEq(
+            address(registrar).balance, feesBefore - PRICE_PER_YEAR, "active rejection pays remaining base coverage"
+        );
     }
 
-    /// @dev Minting a reserve to yourself never needs consent.
-    function test_registerReserve_toSelf_noConsent() public {
+    /// @dev Self-minted reserve does not set the caller's primary.
+    function test_registerTo_toSelf_isReserve() public {
         bytes4 ID = LibProquint.normalize(TEST_ID);
         bytes32 input = _makeInput(1, ID, TEST_SECRET);
         bytes32 commitment = registrar.makeCommitment(ID, TEST_SECRET, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
-        assertFalse(registry.acceptsReserves(alice));
         vm.prank(alice);
-        registrar.registerReserve{value: 1 ether}(input, alice);
+        registrar.registerTo{value: 1 ether}(input, alice);
         assertEq(registry.ownerOf(_tokenId(ID)), alice);
-        assertEq(registry.primaryOf(alice), 0);
+        assertEq(registry.primaryOf(alice), bytes4(0));
     }
 
-    function test_setAcceptsReserves_toggles() public {
-        assertFalse(registry.acceptsReserves(bob));
-        vm.prank(bob);
-        registry.setAcceptsReserves(true);
-        assertTrue(registry.acceptsReserves(bob));
-        vm.prank(bob);
-        registry.setAcceptsReserves(false);
-        assertFalse(registry.acceptsReserves(bob));
+    function test_constructor_revert_zeroOwner() public {
+        vm.expectRevert(Config.ZeroAddress.selector);
+        new Proquint(address(0));
+    }
+
+    function test_registerTo_revert_insufficientFee() public {
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        bytes32 input = _makeInput(1, ID, TEST_SECRET);
+        registrar.commit(registrar.makeCommitment(ID, TEST_SECRET, bob));
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        uint256 price = registrar.priceWei(1);
+        vm.prank(alice);
+        vm.expectRevert(Config.InsufficientPayment.selector);
+        registrar.registerTo{value: price - 1}(input, bob);
+    }
+
+    function test_registerTo_reclaimClearsPreviousPrimary() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(uint256(registry.expiry(ID)) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1);
+
+        _registerToReserve(alice, bob, TEST_ID, TEST_SECRET);
+        assertEq(registry.primaryOf(alice), bytes4(0), "previous owner primary cleared");
+        assertEq(registry.balanceOf(alice), 0);
+        assertEq(registry.ownerOfId(ID), bob);
+        assertEq(registry.primaryOf(bob), bytes4(0));
+    }
+
+    function test_registerTo_selfReclaim_balanceUnchanged() public {
+        _registerToReserve(alice, alice, TEST_ID, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        assertEq(registry.balanceOf(alice), 1);
+        assertEq(registry.totalSupply(), 1);
+
+        vm.warp(uint256(registry.expiry(ID)) + uint256(GRACE_PERIOD) + uint256(PREMIUM_PERIOD) + 1);
+        bytes27 secret2 = bytes27(uint216(77));
+        registrar.commit(registrar.makeCommitment(ID, secret2, alice));
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        registrar.registerTo{value: 1 ether}(_makeInput(1, ID, secret2), alice);
+        assertEq(registry.balanceOf(alice), 1);
+        assertEq(registry.totalSupply(), 1);
+        assertEq(registry.ownerOfId(ID), alice);
+    }
+
+    function test_registerPremium_selfReregistration_keepsPrimary() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        uint64 exp = registry.expiry(ID);
+        uint256 premiumAt = uint256(exp) + uint256(GRACE_PERIOD) + 1;
+        vm.warp(premiumAt);
+        bytes27 secret2 = bytes27(uint216(88));
+        registrar.commit(registrar.makeCommitment(ID, secret2, alice));
+        vm.warp(premiumAt + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        registrar.registerPremium{value: 70 ether}(_makeInput(1, ID, secret2));
+        assertEq(registry.ownerOfId(ID), alice);
+        assertEq(registry.primaryOf(alice), ID);
+        assertEq(registry.balanceOf(alice), 1);
+        assertEq(registry.totalSupply(), 1);
+        assertGt(registry.expiry(ID), block.timestamp + REGISTRATION_PERIOD - 1);
+    }
+
+    function test_registerPremium_deadPrimaryAutoCleared() public {
+        bytes4 IDA = LibProquint.normalize(TEST_ID);
+        bytes4 IDB = LibProquint.normalize(bytes4(0x00030004));
+        uint256 tokenA = _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        assertEq(registry.primaryOf(alice), IDA);
+        uint256 expA = registry.expiry(tokenA);
+
+        vm.warp(block.timestamp + 100 days);
+        _registerToReserve(alice, alice, bytes4(0x00030004), bytes27(uint216(55)));
+        uint256 tokenB = _tokenId(IDB);
+        uint256 expB = registry.expiry(tokenB);
+        assertGt(expB, expA);
+
+        // At B's premium start, A is already fully free while B is still in its premium window.
+        uint256 premiumAt = uint256(expB) + uint256(GRACE_PERIOD) + 1;
+        vm.warp(premiumAt);
+        bytes27 secretB = bytes27(uint216(66));
+        registrar.commit(registrar.makeCommitment(IDB, secretB, alice));
+        vm.warp(premiumAt + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        registrar.registerPremium{value: 70 ether}(_makeInput(1, IDB, secretB));
+        assertEq(registry.ownerOfId(IDB), alice);
+        assertEq(registry.primaryOf(alice), IDB, "dead primary A replaced by B");
+        assertEq(registry.balanceOf(alice), 2, "lapsed A remains counted until reclaimed/burned");
+    }
+
+    function test_registerPremium_revert_insufficientPayment() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(uint256(registry.expiry(ID)) + uint256(GRACE_PERIOD) + 1);
+        bytes27 secret2 = bytes27(uint216(11));
+        registrar.commit(registrar.makeCommitment(ID, secret2, alice));
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        vm.expectRevert(Config.InsufficientPayment.selector);
+        registrar.registerPremium{value: 1 wei}(_makeInput(1, ID, secret2));
+    }
+
+    function test_registerPremium_revert_invalidYears() public {
+        _commitAndRegister(alice, TEST_ID, 1, TEST_SECRET);
+        bytes4 ID = LibProquint.normalize(TEST_ID);
+        vm.warp(uint256(registry.expiry(ID)) + uint256(GRACE_PERIOD) + 1);
+        bytes27 secret2 = bytes27(uint216(12));
+        registrar.commit(registrar.makeCommitment(ID, secret2, alice));
+        vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
+        vm.prank(alice);
+        vm.expectRevert(Config.InvalidYears.selector);
+        registrar.registerPremium{value: 70 ether}(_makeInput(0, ID, secret2));
     }
 
     function test_register_hasPrimary_doesNotConsumeCommitment() public {
@@ -508,7 +668,7 @@ contract RegistrationTest is ProquintBaseTest {
         bytes32 input2 = _makeInput(1, ID2, secret2);
         bytes32 commitment2 = registrar.makeCommitment(ID2, secret2, alice);
         vm.prank(alice);
-        registrar.commit{value: COMMIT_FEE}(commitment2);
+        registrar.commit(commitment2);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
 
         vm.prank(alice);

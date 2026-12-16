@@ -1,8 +1,8 @@
 # Spec — `UniversalResolver` (`src/Resolver.sol`)
 
 Standalone, registry-agnostic storage resolver. Works with **any** bytes32 namehash (ENS/.eth,
-Proquint, .wei, .gwei, …). Flat storage: `node → key → bytes`, where keys are
-`keccak256(getter calldata)`. Supports delegation to other on-chain resolvers, ENSIP-10
+Proquint, .wei, .gwei, …). Owner-scoped storage: `node → live owner → key → bytes`,
+where keys are `keccak256(getter calldata)`. Supports delegation to other on-chain resolvers, ENSIP-10
 `resolve(bytes,bytes)`, ENSIP-23 `multicall`, and a fallback for getter-style calls. This is
 **format compatibility only** — the resolver works for any bytes32 namehash and does not interact
 with the ENS protocol.
@@ -12,7 +12,7 @@ with the ENS protocol.
 | Slot | Type | Meaning |
 | --- | --- | --- |
 | `nodeSource` | `INodeSource` (immutable) | abstract ERC-137 node source (usually `NodeIndex`, or any contract exposing `ownerOfNode` / `isApprovedForAll`); node lookups are not on the core |
-| `records` | `mapping(bytes32 => mapping(bytes32 => bytes))` | `node → key → value` |
+| `_records` | `mapping(bytes32 => mapping(address => mapping(bytes32 => bytes)))` | node + current owner + key → value; `records(node,key)` returns the current owner's raw value (or empty when unowned) |
 | `approval` | `mapping(address => mapping(bytes32 => mapping(address => bool)))` | owner-scoped per-node operator approvals |
 | `delegates` | `mapping(bytes32 => address)` | per-node delegate resolver |
 | `delegateSetBy` | `mapping(bytes32 => address)` | the owner that set `delegates[node]` |
@@ -79,7 +79,9 @@ clear it with `setDelegate(node, 0)`.
 - `delegateSetBy` makes a delegate owner-address-scoped, not ownership-epoch-scoped: if the
   same address reacquires a name after another owner, its old delegate can become active again.
   The same applies to `approval[owner][node][operator]` on reacquisition.
-- `records` are node-scoped and persist across re-registration (tracked in `tasks.md`).
+- Records under a different owner's address remain stored but are not served to the
+  current owner. Reacquisition by the **same address** reactivates that address's old
+  records; address-scoping is not a transfer-epoch mechanism.
 - `readBatch` decodes a delegate's `bytes[]` via an external self-call (`decodeBatch`) so a
   malformed ≥64-byte return is caught rather than reverting the batch, and it only accepts a
   decoded array whose length matches `keys.length`.
@@ -94,11 +96,13 @@ to purge stale storage: it would couple the core to the resolver.
 
 ## Records across re-registration
 
-Decision: records **persist** when a name lapses and is re-registered. Storage is keyed by `node`,
-and write auth is owner-scoped, but reads are **not** ownership-scoped: a new owner's queries can
-return the previous owner's local records until overwritten or deleted. This matters for address
-records and other trust-sensitive values. No clearing on registration: deletion would be an
-unbounded write on a core path. Clients and new owners must treat inherited records as stale.
+Decision: records are keyed by `node`, **current live owner address**, and key.
+A transfer or re-registration to a different address reads blank records and
+does not delete any past owner's storage. The same address reacquiring the node
+sees its old records again, just as old approvals and delegates can reactivate.
+Guaranteeing a blank slate on **every** transfer, even Alice → Bob → Alice,
+would require an ownership epoch / transfer-hook design that the bytes4 core
+does not expose; do not claim owner hashing supplies that guarantee.
 
 ## Integration
 

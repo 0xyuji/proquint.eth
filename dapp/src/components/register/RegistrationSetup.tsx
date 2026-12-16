@@ -4,10 +4,11 @@ import { Identicon } from '../utils/Identicon'
 import { AddressInput } from '../utils/AddressInput'
 import { monoStyle } from '../utils/styles'
 import { HelpDot } from '../utils/Tooltip'
-import { formatPrice, isTwin, proquintToBytes4 } from '../../libs/proquint'
+import { formatPrice } from '../../libs/proquint'
 import { useState, useEffect, useCallback } from 'react'
 import { CONSTANTS } from '../../libs/contracts'
 import { explorerAddressUrl } from '../../libs/config'
+import { useConnectModal } from '@rainbow-me/rainbowkit'
 
 interface RegistrationSetupProps {
   proquint: string
@@ -25,6 +26,7 @@ interface RegistrationSetupProps {
   canCommit: boolean
   isPending: boolean
   isConfirming: boolean
+  isMining: boolean
   onCommit: () => void
   hasPrimary?: boolean
   isPremium?: boolean
@@ -48,6 +50,7 @@ export function RegistrationSetup({
   canCommit,
   isPending,
   isConfirming,
+  isMining,
   onCommit,
   hasPrimary = false,
   isPremium = false,
@@ -55,6 +58,7 @@ export function RegistrationSetup({
   consentBlocked = false,
 }: RegistrationSetupProps) {
   const identiconSize = 200
+  const { openConnectModal } = useConnectModal()
   const [mintToSelf, setMintToSelf] = useState(true)
   const [resolvedReceiver, setResolvedReceiver] = useState<string | null>(null)
   const handleResolvedReceiver = useCallback((value: string | null) => {
@@ -70,16 +74,10 @@ export function RegistrationSetup({
     onResolvedReceiverChange?.(null)
   }, [mintToSelf, receiver, setReceiver, onResolvedReceiverChange])
 
-  // Twin check
-  let isPalin = false
-  try {
-    if (proquint && normalizedId) isPalin = isTwin(proquintToBytes4(proquint))
-  } catch { isPalin = false }
-
   const isToSelf = mintToSelf || (!resolvedReceiver && !receiver.trim())
   // Reserve note: minting to self while already holding a primary → lands as reserve
   const showReserveNote = hasPrimary && isToSelf && !isPremium
-  // Premium note: recipient must not already have a primary (registerPrimary reverts)
+  // Premium registration is self-only; the caller must not already have a live primary.
   const showPremiumNote = isPremium
 
   return (
@@ -137,7 +135,7 @@ export function RegistrationSetup({
             <div className="form-group" style={{ marginBottom: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.5rem' }}>
                 <label style={{ fontSize: '1rem', fontWeight: 600 }}>
-                  Duration{isPalin && <span style={{ color: 'var(--warning)', fontSize: '0.85rem', marginLeft: '0.35rem' }}>(Twin 5×)</span>}
+                  Duration
                 </label>
                 <span style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--accent)' }}>
                   {years} {years === 1 ? 'yr' : 'yrs'}
@@ -175,13 +173,23 @@ export function RegistrationSetup({
         </div>
 
         {mintToSelf ? (
-          <div style={{
-            padding: '0.65rem 0.75rem',
-            backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px',
-            ...monoStyle, fontSize: '0.85rem', color: 'var(--text-dim)'
-          }}>
-            {address || 'Connect wallet'}
-          </div>
+          address ? (
+            <div style={{
+              padding: '0.65rem 0.75rem',
+              backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px',
+              ...monoStyle, fontSize: '0.85rem', color: 'var(--text-dim)'
+            }}>
+              {address}
+            </div>
+          ) : (
+            <button
+              onClick={() => openConnectModal?.()}
+              className="secondary"
+              style={{ width: '100%', padding: '0.65rem 0.75rem', ...monoStyle, fontSize: '0.85rem' }}
+            >
+              Connect wallet to register
+            </button>
+          )
         ) : (
           <AddressInput
             value={receiver}
@@ -282,17 +290,17 @@ export function RegistrationSetup({
             <HelpDot text="This name expired and is in the 65-day premium window. Price includes a decaying surcharge." position="bottom" />
           </div>
           <span style={{ color: 'var(--text-dim)' }}>
-            Expired name in the <strong style={{ color: 'var(--text)' }}>65-day premium window</strong> — the price includes a decaying surcharge. The recipient must not already have a primary.
+            Expired name in the <strong style={{ color: 'var(--text)' }}>65-day premium window</strong> — the price includes a decaying surcharge. Only you can register it as your primary.
           </span>
           {premiumBlocked && (
             <div style={{ marginTop: '0.6rem', color: 'var(--danger)', fontWeight: 600 }}>
-              The selected recipient already has a primary — premium registration would revert. Clear that primary first or choose a different recipient.
+              You already have a primary — premium registration would revert. Clear it first.
             </div>
           )}
         </div>
       )}
 
-      {/* Consent note — minting to someone else (reserve or premium) requires their opt-in */}
+        {/* Premium always assigns the caller's primary. */}
       {consentBlocked && (
         <div style={{
           padding: '1rem', marginBottom: '1rem', marginTop: '1rem',
@@ -301,11 +309,10 @@ export function RegistrationSetup({
           borderRadius: '6px', fontSize: '0.95rem', lineHeight: 1.6
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-            <strong style={{ color: 'var(--danger)', fontSize: '1rem' }}>Recipient hasn't opted in</strong>
-            <HelpDot text="Minting to another address — registerReserve or registerPremium — requires that address to accept reserves first (setAcceptsReserves). This prevents unsolicited mints filling a balance, and unsolicited primary claims." position="bottom" />
+            <strong style={{ color: 'var(--danger)', fontSize: '1rem' }}>Premium registration is self-only</strong>
           </div>
           <span style={{ color: 'var(--text-dim)' }}>
-            This recipient has not opted in to receiving names from others — the mint would revert. Ask them to enable <strong style={{ color: 'var(--text)' }}>Accept reserves</strong>, or mint to yourself.
+            Premium registration sets your primary. Choose your own address, or wait until the name is free to mint a reserve to someone else.
           </span>
         </div>
       )}
@@ -314,13 +321,13 @@ export function RegistrationSetup({
       <div className="actions" style={{ marginTop: '2rem' }}>
         <button
           onClick={onCommit}
-          disabled={!canCommit || isPending || isConfirming}
+          disabled={!canCommit || isPending || isConfirming || isMining}
           style={{ width: '100%', fontWeight: 600, fontSize: '1.05rem', padding: '0.9rem 1.5rem' }}
         >
-          {isPending || isConfirming ? 'Committing…' : premiumBlocked ? 'Recipient has primary' : consentBlocked ? 'Recipient not opted in' : isAvailable ? 'Commit' : 'Unavailable'}
+          {isMining ? 'Computing proof of work…' : isPending || isConfirming ? 'Committing…' : premiumBlocked ? 'Already have a primary' : consentBlocked ? 'Premium is self-only' : isAvailable ? 'Commit' : 'Unavailable'}
         </button>
         <div style={{ textAlign: 'center', marginTop: '0.5rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-          Commit fee: {formatPrice(CONSTANTS.COMMIT_FEE)} ETH (non-refundable)
+          {isMining ? 'Searching for a commitment that meets the on-chain difficulty. Keep this tab open.' : 'Commit is free of ETH; your browser computes proof of work before submitting.'}
         </div>
       </div>
     </div>

@@ -15,6 +15,9 @@ node_modules
 *.log
 test/svg
 *.info
+# Playwright MCP screenshots/snapshots
+.playwright-mcp/
+
 # third-party audit skills (kept locally, not tracked)
 pashov/
 
@@ -25,3 +28,6 @@ pashov/
 
 # research archive — lookup only, not tracked (originals live in the .OLD repos)
 research/
+
+# local agent config
+opencode.json

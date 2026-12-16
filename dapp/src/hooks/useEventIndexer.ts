@@ -168,7 +168,7 @@ export function useEventIndexer() {
             name: 'PrimarySet',
             inputs: [
               { name: 'owner', type: 'address', indexed: true },
-              { name: 'tokenId', type: 'uint256', indexed: true },
+              { name: 'id', type: 'bytes4', indexed: true },
             ],
           },
           args: { owner: address },

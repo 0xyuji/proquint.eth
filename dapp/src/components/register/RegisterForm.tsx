@@ -5,8 +5,8 @@ import { TransactionStatus } from './TransactionStatus'
 import { CommitmentWaiting } from './CommitmentWaiting'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
 import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
-import { validateProquint, proquintToBytes4, calculatePrice, isTwin, bytes4ToProquint, generateRandomBytes } from '../../libs/proquint'
-import { createCommitment, checkCommitmentAge, savePendingReveal, loadPendingReveal, clearPendingReveal, type CommitmentData } from '../../libs/commitment'
+import { validateProquint, proquintToBytes4, calculatePrice, bytes4ToProquint } from '../../libs/proquint'
+import { mineCommitment, checkCommitmentAge, savePendingReveal, loadPendingReveal, clearPendingReveal, type CommitmentData } from '../../libs/commitment'
 import { useAvailability } from '../../hooks/useAvailability'
 
 type Step = 'setup' | 'commit' | 'wait' | 'register'
@@ -25,6 +25,7 @@ export function RegisterForm() {
   const [commitTxConfirmed, setCommitTxConfirmed] = useState(false)
   const [commitTxHash, setCommitTxHash] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [isMining, setIsMining] = useState(false)
 
   const normalizedId: `0x${string}` | null = (() => {
     try {
@@ -49,11 +50,10 @@ export function RegisterForm() {
     }
   }, [step, hash, commitmentData, chainId, address])
 
-  // Price in wei based on years and twin status
+  // Price in wei based on years (twin IDs are unregisterable)
   const price = useMemo(() => {
     if (!proquint || !validateProquint(proquint)) return 0n
-    const proquintId = proquintToBytes4(proquint)
-    return calculatePrice(years, isTwin(proquintId))
+    return calculatePrice(years)
   }, [proquint, years])
 
   // Premium surcharge — matches Registrar.registerPremium:
@@ -69,7 +69,7 @@ export function RegisterForm() {
 
   const totalPrice = price + premium
 
-  // Caller primary (register() requires none; registerReserve() is used otherwise).
+  // Caller primary (register() requires none; registerTo() is used otherwise).
   // A pointer to a fully-dead name doesn't count — `_registerAsPrimary` auto-clears it.
   const { data: primaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
@@ -79,8 +79,8 @@ export function RegisterForm() {
     query: { enabled: !!address },
   })
 
-  const primaryId = primaryTokenId && BigInt(primaryTokenId as bigint) !== 0n
-    ? (`0x${BigInt(primaryTokenId as bigint).toString(16).padStart(8, '0')}` as `0x${string}`)
+  const primaryId = primaryTokenId && primaryTokenId !== '0x00000000'
+    ? (primaryTokenId as `0x${string}`)
     : undefined
   // expiry(bytes4) returns 0 once the pointed-at name is fully free
   const { data: primaryExpiry } = useReadContract({
@@ -93,13 +93,12 @@ export function RegisterForm() {
 
   const hasPrimary = !!primaryId && (primaryExpiry === undefined || primaryExpiry > 0n)
 
-  // Premium registration mints as the recipient's primary, so the recipient must not already
-  // have a live one — `registerPremium` reverts `HasPrimary` otherwise. Check the actual
-  // recipient (resolved receiver, or self when minting to self). Two pointers don't count:
+  // Premium registration mints as the caller's primary; gifts are blocked in this phase.
+  // Two pointers don't count:
   // a pointer to this same id (self re-registration auto-clears it, `p == tokenId`) and a
   // pointer to a fully-dead name (auto-cleared by the expiry gate).
   const isPremiumEarly = availability.status === 'premium'
-  const finalReceiver = (resolvedReceiver || address) as `0x${string}` | undefined
+  const finalReceiver = address
   const { data: receiverPrimaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
@@ -107,8 +106,8 @@ export function RegisterForm() {
     args: finalReceiver ? [finalReceiver] : undefined,
     query: { enabled: isPremiumEarly && !!finalReceiver },
   })
-  const receiverPrimaryId = receiverPrimaryTokenId !== undefined && BigInt(receiverPrimaryTokenId as bigint) !== 0n
-    ? (`0x${BigInt(receiverPrimaryTokenId as bigint).toString(16).padStart(8, '0')}` as `0x${string}`)
+  const receiverPrimaryId = receiverPrimaryTokenId !== undefined && receiverPrimaryTokenId !== '0x00000000'
+    ? (receiverPrimaryTokenId as `0x${string}`)
     : undefined
   // expiry(bytes4) returns 0 once the pointed-at name is fully free (auto-cleared on register)
   const { data: receiverPrimaryExpiry } = useReadContract({
@@ -119,23 +118,13 @@ export function RegisterForm() {
     query: { enabled: isPremiumEarly && !!receiverPrimaryId },
   })
   const recipientHasPrimary = !!receiverPrimaryId
-    && receiverPrimaryId !== normalizedId
+    && receiverPrimaryId.toLowerCase() !== normalizedId?.toLowerCase()
     && (receiverPrimaryExpiry === undefined || receiverPrimaryExpiry > 0n)
   const premiumBlocked = isPremiumEarly && !!finalReceiver && recipientHasPrimary
 
-  // Any mint to someone else — `registerReserve` *or* `registerPremium` — requires that address
-  // to have opted in (`setAcceptsReserves`), else the contract reverts `UnsolicitedReserve`.
-  // `registerPremium` is the stricter case: it also points the recipient's primary at the name.
+  // A premium registration assigns the caller's primary; gifts are reserves only once free.
   const mintingToOther = !!address && !!resolvedReceiver && resolvedReceiver.toLowerCase() !== address.toLowerCase()
-  const needsRecipientConsent = mintingToOther
-  const { data: receiverAcceptsReserves } = useReadContract({
-    address: CONTRACTS.ProquintNFT,
-    abi: PROQUINT_ABI,
-    functionName: 'acceptsReserves',
-    args: finalReceiver ? [finalReceiver] : undefined,
-    query: { enabled: needsRecipientConsent && !!finalReceiver },
-  })
-  const consentBlocked = needsRecipientConsent && receiverAcceptsReserves !== true
+  const consentBlocked = isPremiumEarly && mintingToOther
 
   // Start timer only after commit tx is confirmed
   useEffect(() => {
@@ -275,11 +264,10 @@ export function RegisterForm() {
     reset()
 
     const proquintId = proquintToBytes4(proquint)
-    const secret = generateRandomBytes(27)
 
     // register()         — caller has NO primary, mints to self as primary
-    // registerReserve()  — mints a reserve (non-primary) token to `to`
-    // registerPremium()  — premium-period re-registration, mints as `to`'s primary
+    // registerTo()  — mints a reserve (non-primary) token to `to`
+    // registerPremium()  — premium-period re-registration, caller becomes primary
     const finalReceiver = resolvedReceiver || address
     const mintingToOther = finalReceiver.toLowerCase() !== address.toLowerCase()
     const isPremium = availability.status === 'premium'
@@ -287,24 +275,31 @@ export function RegisterForm() {
 
     // Commitment recipient:
     //   register(input)         → msg.sender
-    //   registerReserve / premium → `to`
-    const commitmentRecipient = isReserve || isPremium ? finalReceiver : address
+    //   registerTo → `to`; registerPremium is self-only → caller
+    const commitmentRecipient = isReserve ? finalReceiver : address
 
-    const commitment = createCommitment(
-      years,
-      proquintId,
-      secret,
-      commitmentRecipient as `0x${string}`,
-      CONTRACTS.ProquintNFT,
-      chainId
-    )
+    let commitment: CommitmentData
+    setIsMining(true)
+    try {
+      if (!publicClient) throw new Error('No chain connection')
+      const bits = await publicClient.readContract({
+        address: CONTRACTS.ProquintNFT, abi: PROQUINT_ABI, functionName: 'commitmentBits',
+      })
+      commitment = await mineCommitment(
+        years, proquintId, commitmentRecipient as `0x${string}`, CONTRACTS.ProquintNFT, chainId, address, Number(bits)
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not mine commitment')
+      return
+    } finally {
+      setIsMining(false)
+    }
 
     writeContract({
       address: CONTRACTS.ProquintNFT,
       abi: REGISTRAR_ABI,
       functionName: 'commit',
       args: [commitment.commitment],
-      value: CONSTANTS.COMMIT_FEE,
     })
 
     const commitmentWithReceiver: CommitmentData = {
@@ -369,20 +364,20 @@ export function RegisterForm() {
     const storedReceiver = commitmentData.receiver || address
 
     if (commitmentData.isPremium) {
-      // registerPremium(input, to) — payable: base price + decaying premium surcharge
+      // registerPremium(input) — payable, self-only: caller becomes owner and primary
       writeContract({
         address: CONTRACTS.ProquintNFT,
         abi: REGISTRAR_ABI,
         functionName: 'registerPremium',
-        args: [commitmentData.data, storedReceiver as `0x${string}`],
+        args: [commitmentData.data],
         value: totalPrice,
       })
     } else if (commitmentData.isReserve) {
-      // registerReserve(input, to) — payable
+      // registerTo(input, to) — payable
       writeContract({
         address: CONTRACTS.ProquintNFT,
         abi: REGISTRAR_ABI,
-        functionName: 'registerReserve',
+        functionName: 'registerTo',
         args: [commitmentData.data, storedReceiver as `0x${string}`],
         value: price,
       })
@@ -457,6 +452,7 @@ export function RegisterForm() {
           canCommit={validateProquint(proquint) && (isAvailable || isPremium) && !premiumBlocked && !consentBlocked && !receiverInvalid}
           isPending={isPending}
           isConfirming={isConfirming}
+          isMining={isMining}
           onCommit={handleCommit}
           hasPrimary={hasPrimary}
           isPremium={isPremium}

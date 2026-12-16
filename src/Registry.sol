@@ -18,36 +18,21 @@ abstract contract Registry is Config {
     ///         until you switch it.
     function setPrimary(bytes4 id) external {
         bytes4 ID = LibProquint.normalize(id);
-        uint256 tokenId = uint256(uint32(ID));
-        require(_token[tokenId].owner == msg.sender, NotOwner());
-        require(_token[tokenId].expiry > block.timestamp, Expired());
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _account[msg.sender].primary = uint32(tokenId);
-        emit PrimarySet(msg.sender, tokenId);
+        Token memory tok = _token[ID];
+        require(tok.owner == msg.sender, NotOwner());
+        require(tok.expiry > block.timestamp, Expired());
+        _account[msg.sender].primary = ID;
+        emit PrimarySet(msg.sender, ID);
     }
 
     /// @notice Clear your primary name, unlocking it for transfer.
     function clearPrimary() external {
         _account[msg.sender].primary = 0;
-        emit PrimarySet(msg.sender, 0);
+        emit PrimarySet(msg.sender, bytes4(0));
     }
 
-    function primaryOf(address owner_) external view returns (uint256) {
+    function primaryOf(address owner_) external view returns (bytes4) {
         return _account[owner_].primary;
-    }
-
-    /* ───────────────────────── Reserve acceptance ─────────────────────────── */
-
-    /// @notice Opt in to reserve mints from someone else (`registerReserve` with `to == you`).
-    ///         Off by default, so an address cannot be griefed by unsolicited mints filling its
-    ///         `MAX_IDS` balance. You can always mint a reserve to yourself.
-    function setAcceptsReserves(bool accepts) external {
-        _account[msg.sender].accepts = accepts;
-        emit ReserveAcceptanceSet(msg.sender, accepts);
-    }
-
-    function acceptsReserves(address account) external view returns (bool) {
-        return _account[account].accepts;
     }
 
     /* ────────────────────────────── Resolvers ─────────────────────────────── */
@@ -58,17 +43,16 @@ abstract contract Registry is Config {
         defaultResolver = newResolver;
     }
 
-
     /// @notice Point a name at a custom resolver. Only the owner of a live name may set it —
     ///         the same expiry gate as `ownerOfId`, so a stale owner can't repoint
     ///         resolution during grace/premium.
     function setResolverForId(bytes4 id, address newResolver) external {
-        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
-        require(_token[tokenId].owner == msg.sender, Unauthorized());
-        require(_token[tokenId].expiry > block.timestamp, Expired());
-        _resolverOf[tokenId] = newResolver;
+        bytes4 ID = LibProquint.normalize(id);
+        Token memory tok = _token[ID];
+        require(tok.owner == msg.sender, Unauthorized());
+        require(tok.expiry > block.timestamp, Expired());
+        _resolverOf[ID] = newResolver;
     }
-
 
     /* ──────────────────────────────── Views ───────────────────────────────── */
 
@@ -78,41 +62,42 @@ abstract contract Registry is Config {
     ///         dead second where neither the premium nor the free path applies.
     function expiry(bytes4 id) external view returns (uint64) {
         bytes4 ID = LibProquint.normalize(id);
-        uint64 exp = _token[uint256(uint32(ID))].expiry;
+        uint64 exp = _token[ID].expiry;
         // `exp == 0` reads 0 anyway; `max` tombstones can never satisfy the bound.
         if (block.timestamp >= uint256(exp) + PREMIUM_END) return 0;
         return exp;
     }
 
     function resolverOfId(bytes4 id) external view returns (address) {
-        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
-        if (_token[tokenId].owner == address(0)) return address(0);
-        address r = _resolverOf[tokenId];
+        bytes4 ID = LibProquint.normalize(id);
+        if (_token[ID].owner == address(0)) return address(0);
+        address r = _resolverOf[ID];
         return r == address(0) ? defaultResolver : r;
     }
 
-
     function ownerOfId(bytes4 id) external view returns (address) {
-        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
-        if (_token[tokenId].expiry <= block.timestamp) return address(0);
-        return _token[tokenId].owner;
+        bytes4 ID = LibProquint.normalize(id);
+        Token memory tok = _token[ID];
+        if (tok.expiry <= block.timestamp) return address(0);
+        return tok.owner;
     }
 
-
     function recordExists(bytes4 id) external view returns (bool) {
-        uint256 tokenId = uint256(uint32(LibProquint.normalize(id)));
-        return _token[tokenId].expiry > block.timestamp && _token[tokenId].owner != address(0);
+        bytes4 ID = LibProquint.normalize(id);
+        Token memory tok = _token[ID];
+        return tok.expiry > block.timestamp && tok.owner != address(0);
     }
 
     /// @notice Lifecycle phase of a name.
-    /// @dev `Reserved` is the max-expiry `NULL_ID`/`CONTROL_ID` tombstones; `Free` is any slot at or
-    ///      past `expiry + PREMIUM_END` (never registered, burned, or fully lapsed).
+    /// @dev `Reserved` is twin IDs (including the max-expiry `NULL_ID`/`CONTROL_ID` tombstones);
+    ///      `Free` is any slot at or past `expiry + PREMIUM_END` (never registered, burned, or fully lapsed).
     enum Phase {
         Free,
         Active,
         Grace,
         Premium,
-        Reserved
+        Reserved,
+        BurnWait
     }
 
     /// @notice Lifecycle phase of `id` at the current timestamp.
@@ -120,8 +105,19 @@ abstract contract Registry is Config {
     ///      half-open `(expiry + GRACE, expiry + GRACE + PREMIUM)`, and free is at or past
     ///      `expiry + PREMIUM_END`.
     function phase(bytes4 id) external view returns (Phase) {
-        uint256 exp = _token[uint256(uint32(LibProquint.normalize(id)))].expiry;
+        bytes4 ID = LibProquint.normalize(id);
+        // Twins (including the zero/max tombstone endpoints) are never registerable.
+        if (LibProquint.isTwin(ID)) return Phase.Reserved;
+        Token memory tok = _token[ID];
+        uint256 exp = tok.expiry;
         if (exp == type(uint64).max) return Phase.Reserved;
+        // A burned name stores `owner = 0` and an expiry back-dated by `GRACE - BURN_WAIT`;
+        // that keeps the standard premium/free math while exposing the wait as its own phase.
+        if (tok.owner == address(0)) {
+            if (exp == 0) return Phase.Free;
+            if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
+            return block.timestamp <= exp + GRACE_PERIOD ? Phase.BurnWait : Phase.Premium;
+        }
         if (block.timestamp >= exp + PREMIUM_END) return Phase.Free;
         if (block.timestamp > exp + GRACE_PERIOD) return Phase.Premium;
         if (block.timestamp >= exp) return Phase.Grace;
@@ -132,7 +128,9 @@ abstract contract Registry is Config {
     ///         the `register*` paths, so tombstones read `false`.
     function available(bytes4 id) external view returns (bool) {
         bytes4 ID = LibProquint.normalize(id);
-        return block.timestamp >= uint256(_token[uint256(uint32(ID))].expiry) + PREMIUM_END;
+        if (LibProquint.isTwin(ID)) return false;
+        uint64 exp = _token[ID].expiry;
+        return exp == 0 || block.timestamp >= uint256(exp) + PREMIUM_END;
     }
 
     function getNode(bytes4 id) external pure returns (bytes32) {
@@ -140,8 +138,4 @@ abstract contract Registry is Config {
         return LibProquint.namehash4(id);
     }
 
-    /* ───────────────────────────── Internal ───────────────────────────────── */
-
-    /// @dev The name's owner while the record is live; `0` once `expiry <= now` (grace onward).
-    ///      Same `expiry > now` convention as `transferFrom`/`setPrimary`/`rejectReserve`.
 }

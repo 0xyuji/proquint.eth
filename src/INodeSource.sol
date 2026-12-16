@@ -14,6 +14,7 @@ interface INodeSource {
     /// @notice Resolve a namehash node to its owner (`address(0)` once the name is not live).
     function ownerOfNode(bytes32 node) external view returns (address);
 
+
     /// @notice ERC-721 operator approval, consulted when authorizing resolver writes.
     function isApprovedForAll(address owner, address operator) external view returns (bool);
 }

@@ -110,7 +110,9 @@ export function useOwnedNames(address: `0x${string}` | undefined) {
           return
         }
 
-        const primary = primaryTokenId ? BigInt(primaryTokenId as bigint) : 0n
+        const primary = primaryTokenId && primaryTokenId !== '0x00000000'
+          ? (primaryTokenId as string).toLowerCase()
+          : null
 
         // Verify ownership on-chain + read expiry for each candidate
         const verified: ReserveItem[] = []
@@ -148,7 +150,7 @@ export function useOwnedNames(address: `0x${string}` | undefined) {
             tokenId,
             proquint,
             expiry: expiryResult as bigint,
-            isPrimary: tokenId === primary,
+            isPrimary: primary !== null && id.toLowerCase() === primary,
           })
         }
 

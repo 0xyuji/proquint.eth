@@ -37,27 +37,28 @@ abstract contract Config {
     error CommitmentTooNew();
     error CommitmentTooOld();
     error InsufficientPayment();
-    error InsufficientCommitFee();
+    error InvalidDifficulty();
+    error InsufficientWork();
     error NotInPremiumPeriod();
     error BatchedCallDisallowed();
-    error UnsolicitedReserve();
 
     // ============ Events ============
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
     event Approval(address indexed owner, address indexed approved, uint256 indexed tokenId);
     event ApprovalForAll(address indexed owner, address indexed operator, bool approved);
-    event PrimarySet(address indexed owner, uint256 indexed tokenId);
+    event PrimarySet(address indexed owner, bytes4 indexed id);
     event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
     event DefaultResolverUpdated(address indexed oldResolver, address indexed newResolver);
     event Committed(bytes32 indexed commitment, address indexed committer);
+    event CommitmentDifficultyUpdated(uint8 baseBits, uint8 maxBits);
     event Renewed(bytes4 indexed id, uint64 newExpiry);
-    event ReserveAcceptanceSet(address indexed account, bool accepted);
+    event Burned(bytes4 indexed id, address indexed holder, uint256 refund, uint64 premiumStart);
     event FeesWithdrawn(address indexed owner, uint256 amount);
 
     // ============ Reserved IDs ============
     /// @dev Unowned max-expiry tombstones; never tokens, never registerable.
-    uint256 internal constant NULL_ID = 0;
-    uint256 internal constant CONTROL_ID = 0xffffffff;
+    bytes4 internal constant NULL_ID = 0x00000000;
+    bytes4 internal constant CONTROL_ID = 0xffffffff;
 
     // ============ Lifecycle ============
     /// @dev One year of registration time.
@@ -70,6 +71,8 @@ abstract contract Config {
     uint64 public constant PREMIUM_PERIOD = 65 days;
     /// @dev Seconds after expiry until the name is fully free (`GRACE + PREMIUM`).
     uint64 public constant PREMIUM_END = GRACE_PERIOD + PREMIUM_PERIOD;
+    /// @dev A burned reserve enters the premium window after this delay.
+    uint64 public constant BURN_WAIT = 15 days;
 
     // ============ Movement fee ============
     /// @dev Per-address cap on owned IDs (primary + reserve); also bounds the transfer fee.
@@ -83,14 +86,24 @@ abstract contract Config {
     /// @dev Commit-reveal window bounds.
     uint256 public constant MIN_COMMITMENT_AGE = 25 seconds;
     uint256 public constant MAX_COMMITMENT_AGE = 25 minutes;
-    /// @dev Non-refundable fee per `commit`, in wei (1 szabo).
-    uint256 public constant COMMIT_FEE = 1e12;
+    /// @dev Maximum leading-zero-bit requirement for a commitment digest.
+    uint8 public constant MAX_COMMITMENT_BITS = 32;
+    /// @dev Difficulty observation window. Adjustments happen once per completed window.
+    uint64 public constant RATE_WINDOW = 1 hours;
+    /// @dev Registrations in a window that raise difficulty by one step.
+    uint32 public constant RATE_HIGH = 100;
+    /// @dev Registrations in a window that lower difficulty by one step.
+    uint32 public constant RATE_LOW = 25;
+    /// @dev Bits moved per adjustment step.
+    uint8 public constant RATE_ADJUST_BITS = 1;
     /// @dev Premium surcharge at the start of the premium window, decaying to 0.
     uint256 public constant PREMIUM_START = 65 ether;
     /// @dev Rent per year, in wei (1 szabo/day).
     uint256 public constant PRICE_PER_YEAR = 0.000365 ether;
-    /// @dev Price multiplier for twin (palindrome) IDs.
-    uint256 public constant TWIN_MULTIPLIER = 5;
+    uint256 public constant PRICE_PER_DAY = PRICE_PER_YEAR / 365;
+    /// @dev Registerable non-twin canonical IDs: 2^16 * (2^16 - 1) / 2 = 2^31 - 2^15.
+    ///      Twin IDs (`P1 == P2`) are unregisterable, so the ERC-721 supply can never exceed this.
+    uint256 public constant MAX_SUPPLY = 2_147_450_880;
 
     // ============ State ============
     /// @dev Token slot: `owner` + `expiry` share one storage slot (20 + 8 bytes).
@@ -99,25 +112,34 @@ abstract contract Config {
         uint64 expiry;
     }
 
-    /// @dev Account slot: `balance` + `primary` + `accepts` share one storage slot
-    ///      (2 + 4 + 1 bytes; balance is bounded by `MAX_IDS = 255`).
+    /// @dev Account slot: `balance` + `primary` share one storage slot
+    ///      (2 + 4 bytes; balance is bounded by `MAX_IDS = 255`).
     struct Account {
         uint16 balance;
-        uint32 primary;
-        bool accepts;
+        bytes4 primary;
     }
 
-    // Token
-    mapping(uint256 tokenId => Token token) internal _token;
+    // Token — all core state is keyed by the normalized bytes4 ID. ERC-721's uint256
+    // tokenId is only a boundary encoding (`uint256(uint32(ID))`).
+    mapping(bytes4 id => Token token) internal _token;
     mapping(address owner => Account account) internal _account;
-    mapping(uint256 tokenId => address approved) internal _approvals;
+    mapping(bytes4 id => address approved) internal _approvals;
     mapping(address owner => mapping(address operator => bool)) internal _operatorApprovals;
     /// @dev Per-token resolver override; `0` follows the current `defaultResolver`.
     ///      Reclaims and burns clear custom settings.
-    mapping(uint256 tokenId => address resolver) internal _resolverOf;
-    // Supply and owner share a slot (supply ≤ 2^32 − 2).
+    mapping(bytes4 id => address resolver) internal _resolverOf;
+    // Supply and owner share a slot (supply ≤ MAX_SUPPLY = 2^31 − 2^15).
     uint32 internal _totalSupply;
     address internal _owner;
+    /// @dev Base difficulty. Packs with supply, owner, and the dynamic ceiling.
+    uint8 public minCommitmentBits;
+    /// @dev Optional dynamic ceiling. Equal to the base disables rate-based difficulty.
+    uint8 public maxCommitmentBits;
+    /// @dev Persisted dynamic difficulty. Moves toward the base/ceiling, never resets hourly.
+    uint8 internal _currentCommitmentBits;
+    /// @dev Registration window used for the next slow adjustment.
+    uint64 internal _rateWindowStart;
+    uint32 internal _rateCount;
     address public defaultResolver;
     // Registrar
     mapping(bytes32 commitment => uint256 committedAt) public commitments;
@@ -148,5 +170,25 @@ abstract contract Config {
         require(newOwner != address(0), ZeroAddress());
         emit OwnershipTransferred(_owner, newOwner);
         _owner = newOwner;
+    }
+
+    /// @notice Set the base commitment difficulty and its optional dynamic ceiling.
+    /// @dev Base > ceiling is rejected, and both are bounded by `MAX_COMMITMENT_BITS`.
+    ///      Setting them equal disables rate-based increases. Accepted commitments are never
+    ///      invalidated by a later change; only new `commit` calls use the new difficulty.
+    function setCommitmentDifficulty(uint8 baseBits, uint8 maxBits) external onlyOwner {
+        require(baseBits <= maxBits && maxBits <= MAX_COMMITMENT_BITS, InvalidDifficulty());
+        minCommitmentBits = baseBits;
+        maxCommitmentBits = maxBits;
+        // Keep the persisted difficulty inside the new bounds; `base == max` is static.
+        uint8 current = baseBits == maxBits ? baseBits : _currentCommitmentBits;
+        if (current < baseBits) current = baseBits;
+        else if (current > maxBits) current = maxBits;
+        _currentCommitmentBits = current;
+        // A policy change starts a fresh observation window; stale counts from a previous
+        // dynamic period must not trigger an adjustment.
+        _rateWindowStart = 0;
+        _rateCount = 0;
+        emit CommitmentDifficultyUpdated(baseBits, maxBits);
     }
 }

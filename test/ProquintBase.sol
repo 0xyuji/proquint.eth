@@ -24,6 +24,13 @@ contract ERC721Rejector {
     // No onERC721Received — will revert
 }
 
+/// @dev ERC721 receiver returning the wrong selector.
+contract WrongSelectorReceiver is IERC721Receiver {
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return 0xdeadbeef;
+    }
+}
+
 contract BatchTransferCaller {
     function transferTwo(Proquint registry, address from, address to, uint256 first, uint256 second) external {
         registry.transferFrom(from, to, first);
@@ -34,19 +41,19 @@ contract BatchTransferCaller {
 /// @dev Bundles registrar calls into one transaction to exercise the noBatching tstore guard.
 contract BatchRegistrarCaller {
     function commitTwo(Registrar registrar_, bytes32 first, bytes32 second) external payable {
-        registrar_.commit{value: msg.value / 2}(first);
-        registrar_.commit{value: msg.value - msg.value / 2}(second);
+        registrar_.commit(first);
+        registrar_.commit(second);
     }
 
     function commitAndRegister(Registrar registrar_, bytes32 commitment, bytes32 input, uint256 price)
         external
         payable
     {
-        registrar_.commit{value: msg.value - price}(commitment);
+        registrar_.commit(commitment);
         registrar_.register{value: price}(input);
     }
 
-    function registerReserveTwo(
+    function registerToTwo(
         Registrar registrar_,
         bytes32 first,
         bytes32 second,
@@ -54,8 +61,8 @@ contract BatchRegistrarCaller {
         uint256 secondPrice,
         address to
     ) external payable {
-        registrar_.registerReserve{value: firstPrice}(first, to);
-        registrar_.registerReserve{value: secondPrice}(second, to);
+        registrar_.registerTo{value: firstPrice}(first, to);
+        registrar_.registerTo{value: secondPrice}(second, to);
     }
 }
 
@@ -78,9 +85,7 @@ abstract contract ProquintBaseTest is Test {
     // ── Constants mirrored from Registrar/Registry ──
     uint256 constant MIN_COMMITMENT_AGE = 25 seconds;
     uint256 constant MAX_COMMITMENT_AGE = 25 minutes;
-    uint256 constant COMMIT_FEE = 1e12; // 1 szabo
     uint256 constant PRICE_PER_YEAR = 0.000365 ether; // 1 szabo/day
-    uint256 constant TWIN_MULTIPLIER = 5;
     uint64 constant GRACE_PERIOD = 300 days;
     uint64 constant PREMIUM_PERIOD = 65 days;
     uint64 constant DEFAULT_FEE = 7 days;
@@ -111,7 +116,7 @@ abstract contract ProquintBaseTest is Test {
         bytes32 input = _makeInput(yrs, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, user);
         vm.prank(user);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         uint256 fee = _estimateFee(yrs, ID);
         vm.prank(user);
@@ -125,27 +130,16 @@ abstract contract ProquintBaseTest is Test {
         bytes32 input = _makeInput(1, ID, secret);
         bytes32 commitment = registrar.makeCommitment(ID, secret, receiver);
         vm.prank(sender);
-        registrar.commit{value: COMMIT_FEE}(commitment);
+        registrar.commit(commitment);
         vm.warp(block.timestamp + MIN_COMMITMENT_AGE + 1);
         uint256 fee = _estimateFee(1, ID);
-        // An unsolicited reserve mint requires the recipient to have opted in.
-        _acceptReserves(receiver);
         vm.prank(sender);
-        registrar.registerReserve{value: fee + 0.1 ether}(input, receiver);
+        registrar.registerTo{value: fee + 0.1 ether}(input, receiver);
         index.index(ID);
     }
 
-    /// @dev Opt an address in to reserve/premium mints from someone else
-    ///      (`registerReserve` / `registerPremium` with `to != msg.sender`).
-    function _acceptReserves(address who) internal {
-        vm.prank(who);
-        registry.setAcceptsReserves(true);
-    }
-
-    function _estimateFee(uint8 yrs, bytes4 id) internal pure returns (uint256) {
-        uint256 fee = ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
-        if (LibProquint.isTwin(id)) fee *= TWIN_MULTIPLIER;
-        return fee;
+    function _estimateFee(uint8 yrs, bytes4) internal pure returns (uint256) {
+        return ((uint256(1) << yrs) - 1) * PRICE_PER_YEAR;
     }
 
     function _ownerByNode(bytes32 node) internal view returns (address) {
@@ -167,5 +161,4 @@ abstract contract ProquintBaseTest is Test {
     function _tokenId(bytes4 id) internal pure returns (uint256) {
         return uint256(uint32(LibProquint.normalize(id)));
     }
-
 }

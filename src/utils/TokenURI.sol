@@ -17,19 +17,15 @@ contract TokenURI {
 
     /**
      * @notice Build a fully on-chain ERC-721 metadata JSON URI.
-     * @param tokenId ERC-721 token ID (`uint256(uint32(bytes4 ID))`).
+     * @param id Canonical `bytes4` ID (normalized internally).
      * @param owner Current owner address (used for Blockies generation).
-     * @return data URI containing JSON metadata with embedded SVG image.
+     * @return data URI containing JSON metadata with embedded base64 SVG image.
      */
-    function tokenURI(uint256 tokenId, address owner) public pure returns (string memory) {
-        // forge-lint: disable-next-line(unsafe-typecast)
-        bytes4 proquintId = bytes4(uint32(tokenId));
-        bytes4 ID = LibProquint.normalize(proquintId);
+    function tokenURI(bytes4 id, address owner) public pure returns (string memory) {
+        bytes4 ID = LibProquint.normalize(id);
         string memory hexId = LibString.toHexString(uint256(uint32(ID)), 4);
-        // forge-lint: disable-next-line(unsafe-typecast)
-        bytes5 p1Bytes = LibProquint.encode1(bytes2(uint16(uint32(ID) >> 16)));
-        // forge-lint: disable-next-line(unsafe-typecast)
-        bytes5 p2Bytes = LibProquint.encode1(bytes2(uint16(uint32(ID) & 0xFFFF)));
+        bytes5 p1Bytes = LibProquint.encode1(bytes2(ID));
+        bytes5 p2Bytes = LibProquint.encode1(bytes2(ID << 16));
         string memory p1 = string(abi.encodePacked(p1Bytes));
         string memory p2 = string(abi.encodePacked(p2Bytes));
         string memory fullName = string.concat(p1, "-", p2);

@@ -15,7 +15,7 @@ const anvil: Chain = {
   name: 'Anvil',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['http://localhost:8545'] },
+    default: { http: ['http://127.0.0.1:8545'] },
   },
 }
 
@@ -57,7 +57,7 @@ export function buildWagmiConfig() {
   
   if (chain.id !== 1) {
     // Anvil: single RPC with batching (no fallback needed, local is fast)
-    transport = http(customRpc || (chain.id === 31337 ? 'http://localhost:8545' : undefined), {
+    transport = http(customRpc || (chain.id === 31337 ? 'http://127.0.0.1:8545' : undefined), {
       batch: { batchSize: 64, wait: 16 }, // Enable JSON-RPC batching
     })
   } else {
@@ -102,13 +102,9 @@ export function buildWagmiConfig() {
   })
 }
 
-export let config = buildWagmiConfig()
-
-// Call this after saving config to rebuild the wagmi config.
-// The app must re-mount providers for this to take effect (page reload).
-export function reloadConfig() {
-  config = buildWagmiConfig()
-}
+// Built once per page load from the saved config. Network changes are applied by reloading,
+// because connectors and transports are captured when wagmi creates the client.
+export const config = buildWagmiConfig()
 
 declare module 'wagmi' {
   interface Register {

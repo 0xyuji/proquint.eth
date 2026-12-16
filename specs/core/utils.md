@@ -46,7 +46,7 @@ index 0). Errors: `TokenIdOverflow`, `InvalidCharacter`.
 
 ## `TokenURI` (`src/utils/TokenURI.sol`)
 
-On-chain ERC-721 metadata + SVG. `tokenURI(uint256 tokenId, address owner) → string`:
+On-chain ERC-721 metadata + SVG. `tokenURI(bytes4 id, address owner) → string`:
 
 - Normalizes the ID, builds the `quint-quint` name and hex ID.
 - Renders a `Blockies` identicon for `owner`.

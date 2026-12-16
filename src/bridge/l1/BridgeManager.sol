@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {IBridgeAdapter} from "../common/IBridgeAdapter.sol";
 import {IProquintOwner} from "../common/OPStackInterfaces.sol";
 import {BridgeMessage} from "../common/BridgeMessage.sol";
+import {LibProquint} from "../../utils/LibProquint.sol";
 
 /**
  * @title BridgeManager
@@ -61,6 +62,7 @@ contract BridgeManager {
     /// @notice Add or update the adapter/target for an L2 chain.
     function setChain(uint256 chainId, address adapter, address target, uint256 extra) external onlyOwner {
         require(adapter != address(0) && target != address(0), ZeroAddress());
+        require(adapter.code.length != 0, NotAContract());
         require(extra <= type(uint96).max, ExtraOverflow());
         chains[chainId] = Chain(adapter, uint96(extra), target);
         emit ChainSet(chainId, adapter, target, extra);
@@ -90,17 +92,21 @@ contract BridgeManager {
         require(c.adapter != address(0), UnknownChain(chainId));
         require(msg.sender == owner || msg.sender == IProquintOwner(registry).ownerOfId(id), Unauthorized());
 
+        bytes4 canonicalId = LibProquint.normalize(id);
         IBridgeAdapter(c.adapter).send{value: msg.value}(
-            chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(id, to)
+            chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(canonicalId, to)
         );
-        emit Bridged(id, chainId, to, msg.sender);
+        emit Bridged(canonicalId, chainId, to, msg.sender);
     }
 
     /// @notice Quote the native fee to bridge `id` to `to` on `chainId`. `to` is part of the
     ///         payload so a payload-sensitive adapter quotes the exact message `bridge` will send.
     function quoteBridge(bytes4 id, uint256 chainId, address to) external view returns (uint256) {
+        require(to != address(0), ZeroAddress());
         Chain memory c = chains[chainId];
         require(c.adapter != address(0), UnknownChain(chainId));
-        return IBridgeAdapter(c.adapter).quote(chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(id, to));
+        return IBridgeAdapter(c.adapter).quote(
+            chainId, c.target, c.extra, BridgeMessage.encodeSetOwner(LibProquint.normalize(id), to)
+        );
     }
 }

@@ -67,7 +67,7 @@ export function ProfileAddress() {
 
   const targetAddress = resolvedAddress
 
-  // Primary tokenId (0 if none) — bytes4 id = uint32(tokenId)
+  // Primary canonical ID (0x00000000 if none)
   const { data: primaryTokenId } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
@@ -76,11 +76,8 @@ export function ProfileAddress() {
     query: { enabled: !!targetAddress },
   })
 
-  const tokenId = primaryTokenId ? BigInt(primaryTokenId as bigint) : 0n
-  const hasPrimary = tokenId !== 0n
-  const primaryId = hasPrimary
-    ? (`0x${tokenId.toString(16).padStart(8, '0')}` as `0x${string}`)
-    : (ZERO_ID as `0x${string}`)
+  const hasPrimary = !!primaryTokenId && primaryTokenId !== '0x00000000'
+  const primaryId = hasPrimary ? (primaryTokenId as `0x${string}`) : (ZERO_ID as `0x${string}`)
   const primaryProquint = hasPrimary ? bytes4ToProquint(primaryId).toUpperCase() : null
   const { items: ownedItems, loading: namesLoading } = useOwnedNames(targetAddress || undefined)
 
