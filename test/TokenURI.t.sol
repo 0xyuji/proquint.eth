@@ -27,6 +27,7 @@ contract TokenURITest is Test {
 
     function setUp() public {
         gen = new TokenURI();
+        vm.createDir("test/svg", true);
     }
 
     function _generateSVG(address owner, string memory p1, string memory p2, string memory hexId)
