@@ -11,7 +11,7 @@
 | Lifecycle seams | Grace includes exact `expiry + GRACE`; premium is half-open `(grace, grace + premium)`; free at exact `expiry + PREMIUM_END`. | `renew` inclusive through grace; `registerPremium` strict after grace and before premium end; `phase`/`available` agree with gates. |
 | Burn wait | `burn` allowed only active or fully free; backdated expiry expresses 15-day wait then 65-day premium. | Known limitation: chains initialized before ~285 days (timestamp arithmetic fallback to expiry `1`); modern chains unaffected. |
 | Transfers | Receiver-side fee subtracts from raw expiry; primary locked; self-transfer reverts; resolver travels with token until burn/reclaim. | Fee bounded by `MAX_IDS` days < grace; expired tokens still show raw `ownerOf` but `ownerOfId` is live-only. |
-| Burn/refund | Refund quote uses ceiling days, 30-day floor, min with contract balance. | No escrow; `withdraw()` can underfund; ETH-refusing contract reverts nonzero burn payout. |
+| Burn/refund | Refund quote uses ceiling days, 30-day floor, min with contract balance. | No escrow; `withdraw()` can underfund; contract that cannot receive ETH reverts nonzero burn payout. |
 | Lapsed balances | Fully-free records stay in holder balance until burn or same-ID reclaim. | No permissionless cleanup; holder at `MAX_IDS` cannot free capacity by waiting alone. |
 | Reserve delivery | `registerTo` can mint to anyone; no consent gate; premium is self-only. | Attacker pays per name; recipient can burn active/free junk (refund best effort). |
 | Twin views | Non-tombstone twin `expiry(bytes4)` returns `0`. | Clients must check `available`/`phase` (`expiry=0` alone is not availability for twins). |

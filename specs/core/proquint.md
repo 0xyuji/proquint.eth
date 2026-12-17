@@ -38,7 +38,7 @@ defaults to a freshly deployed `TokenURI`.
 
 ```solidity
 Proquint proquint = new Proquint(msg.sender);
-// no setRegistrar — the registrar logic is compiled in
+proquint.setCommitmentDifficulty(12, 12);
 NodeIndex index = new NodeIndex(address(proquint));
 UniversalResolver resolver = new UniversalResolver(address(index));
 proquint.setDefaultResolver(address(resolver));

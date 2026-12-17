@@ -152,14 +152,11 @@ aliasing valid ones. ERC-137's node format permits node-indexed
 applications to use the same canonical label without making a node
 the underlying ID.
 
-# Backwards Compatibility
+# Implementation note
 
-The current `LibProquint` implementation in this repository selects
-the *low* bit groups first within a word, unlike the original proquint
-order specified here. For `0x00010002`, it produces `dabab-fabab`
-instead of `babad-babaf`; consequently the nodes also differ.
-Compatibility and adoption require an explicit encoding decision.
-See [`format-compat.md`](format-compat.md).
+`LibProquint` currently selects low bit groups first within a word, unlike the order above.
+For `0x00010002` it produces `dabab-fabab` instead of `babad-babaf`; nodes differ accordingly.
+The encoding decision is tracked in [`format-compat.md`](format-compat.md).
 
 # Security Considerations
 

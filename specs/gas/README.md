@@ -21,4 +21,4 @@ Applied:
 - `decode`/`decode1` validator mask chains inlined; `TokenURI`/`Resolver` micro-optimizations.
 - `L2Registry` repeat `_idsByNode` write skip.
 
-Avoid raw-slot packing or shared register kernels without new A/B evidence.
+Use the A/B command above for any new optimization; keep hot paths inline.
