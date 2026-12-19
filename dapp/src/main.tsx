@@ -13,52 +13,51 @@ import { useThemeContext } from './hooks/useThemeContext'
 
 const queryClient = new QueryClient()
 
-function buildDarkTheme() {
-  const t = darkTheme({
-    accentColor: '#c8c8cc',
-    accentColorForeground: '#111113',
-    borderRadius: 'small',
-    fontStack: 'system',
-    overlayBlur: 'small',
-  })
-  t.colors.modalBackground = '#1e1e21'
-  t.colors.modalBorder = '#2e2e33'
-  t.colors.generalBorder = '#2e2e33'
-  t.colors.actionButtonBorder = '#2e2e33'
-  t.colors.actionButtonSecondaryBackground = '#24242a'
-  t.colors.profileForeground = '#19191b'
-  t.colors.closeButton = '#8b8b96'
-  t.colors.closeButtonBackground = '#24242a'
-  t.colors.connectButtonBackground = '#24242a'
-  t.colors.connectButtonInnerBackground = '#1e1e21'
-  t.colors.connectButtonText = '#e8e8ec'
-  t.colors.modalText = '#e8e8ec'
-  t.colors.modalTextSecondary = '#8b8b96'
+// The wallet dialog wears the app's own palette, type and shapes (see index.css).
+const FONT = "'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif"
+type Palette = { card: string; field: string; ink: string; mute: string; hair: string; hair2: string }
+
+function dress<T extends ReturnType<typeof darkTheme>>(t: T, c: Palette): T {
+  t.fonts.body = FONT
+  t.radii.modal = '24px'
+  t.radii.modalMobile = '24px'
+  t.radii.actionButton = '999px'
+  t.radii.connectButton = '999px'
+  t.radii.menuButton = '16px'
+  t.colors.modalBackground = c.card
+  t.colors.modalBorder = c.hair
+  t.colors.generalBorder = c.hair
+  t.colors.generalBorderDim = c.hair
+  t.colors.actionButtonBorder = c.hair
+  t.colors.actionButtonSecondaryBackground = c.field
+  t.colors.profileAction = c.field
+  t.colors.profileActionHover = c.hair2
+  t.colors.profileForeground = c.card
+  t.colors.menuItemBackground = c.field
+  t.colors.closeButton = c.mute
+  t.colors.closeButtonBackground = c.field
+  t.colors.connectButtonBackground = c.card
+  t.colors.connectButtonInnerBackground = c.field
+  t.colors.connectButtonText = c.ink
+  t.colors.modalText = c.ink
+  t.colors.modalTextSecondary = c.mute
+  t.colors.modalTextDim = c.mute
+  t.colors.modalBackdrop = 'rgba(0, 0, 0, .55)'
   return t
 }
 
+function buildDarkTheme() {
+  return dress(
+    darkTheme({ accentColor: '#E4E4E1', accentColorForeground: '#131417', borderRadius: 'large', overlayBlur: 'small' }),
+    { card: '#1A1B1F', field: '#2A2B31', ink: '#E4E4E1', mute: '#9A9BA1', hair: 'rgba(228, 228, 225, .09)', hair2: 'rgba(228, 228, 225, .22)' },
+  )
+}
+
 function buildLightTheme() {
-  const t = lightTheme({
-    accentColor: '#4a4a50',
-    accentColorForeground: '#ffffff',
-    borderRadius: 'small',
-    fontStack: 'system',
-    overlayBlur: 'small',
-  })
-  t.colors.modalBackground = '#ffffff'
-  t.colors.modalBorder = '#d1d1d6'
-  t.colors.generalBorder = '#d1d1d6'
-  t.colors.actionButtonBorder = '#d1d1d6'
-  t.colors.actionButtonSecondaryBackground = '#ebebef'
-  t.colors.profileForeground = '#f5f5f7'
-  t.colors.closeButton = '#6e6e78'
-  t.colors.closeButtonBackground = '#ebebef'
-  t.colors.connectButtonBackground = '#ebebef'
-  t.colors.connectButtonInnerBackground = '#ffffff'
-  t.colors.connectButtonText = '#1a1a1e'
-  t.colors.modalText = '#1a1a1e'
-  t.colors.modalTextSecondary = '#6e6e78'
-  return t
+  return dress(
+    lightTheme({ accentColor: '#17181B', accentColorForeground: '#F1F1EF', borderRadius: 'large', overlayBlur: 'small' }),
+    { card: '#F1F1EF', field: '#E9E9E7', ink: '#17181B', mute: '#5C5D62', hair: 'rgba(23, 24, 27, .10)', hair2: 'rgba(23, 24, 27, .24)' },
+  )
 }
 
 const rkDark = buildDarkTheme()

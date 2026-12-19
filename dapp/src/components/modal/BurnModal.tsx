@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useAccount, useReadContract } from 'wagmi'
+import { useTx } from '../../hooks/useTx'
 import { formatEther } from 'viem'
-import { txHashStyle } from '../utils/styles'
-import { explorerTxUrl } from '../../libs/config'
+import { Sheet } from './Sheet'
+import { NameMark } from '../name/parts'
+import { TxRef } from '../utils/TxRef'
 import { REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { CONTRACTS } from '../../libs/contracts'
 
@@ -28,10 +30,9 @@ function BurnModalContent({ onClose, nameId, proquintName }: Omit<BurnModalProps
     functionName: 'refundQuote',
     args: [nameId],
   })
-  const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
-  const { isSuccess } = useWaitForTransactionReceipt({
-    hash,
-  })
+  const { writeContract, hash, state: tx, busy } = useTx() // idle, wallet, confirming, success or failed
+  const isPending = tx.kind === 'wallet'
+  const isSuccess = tx.kind === 'success'
 
   const handleConfirm = () => {
     if (!address) {
@@ -48,129 +49,33 @@ function BurnModalContent({ onClose, nameId, proquintName }: Omit<BurnModalProps
     })
   }
 
-  const overlayStyles: React.CSSProperties = {
-    position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1000,
-    padding: '1rem',
-  }
-
-  const modalStyles: React.CSSProperties = {
-    backgroundColor: 'var(--surface)',
-    borderRadius: '12px',
-    padding: '1.5rem',
-    maxWidth: '480px',
-    width: '100%',
-    boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
-  }
-
-  const cardStyle: React.CSSProperties = {
-    padding: '1rem',
-    backgroundColor: 'var(--bg)',
-    borderRadius: '8px',
-    border: '1px solid var(--border)',
-    marginBottom: '1rem',
-  }
-
-  const errorStyles: React.CSSProperties = {
-    padding: '0.75rem',
-    backgroundColor: 'color-mix(in srgb, var(--danger) 10%, transparent)',
-    border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)',
-    borderRadius: '6px',
-    color: 'var(--danger)',
-    fontSize: '0.85rem',
-    marginBottom: '1rem',
-  }
-
   return (
-    <div style={overlayStyles}>
-      <div style={modalStyles}>
-        <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
-          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--danger)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-            Burn Reserve Name
-          </div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0', color: 'var(--text)' }}>
-            Burn Reserve
-          </h2>
-        </div>
+    <Sheet kicker="Burn" label={`Burn ${proquintName.toLowerCase()}`} title={<NameMark name={proquintName.toLowerCase()} size="md" />} onClose={onClose} locked={tx.kind === 'wallet'} state={tx.kind}>
+      <p className="sheet-lead">Give it up for a refund of the days it has left.</p>
 
-        <div style={{ ...cardStyle, textAlign: 'center' }}>
-          <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.5rem' }}>
-            {proquintName.toUpperCase()}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-            {nameId}
-          </div>
-        </div>
+      <dl className="bill">
+        <div className="bill-total"><dt>Refund</dt><dd>{refund !== undefined ? `${formatEther(refund)} ETH` : '…'}</dd></div>
+      </dl>
 
-        <div style={{
-          padding: '0.75rem',
-          marginBottom: '1rem',
-          backgroundColor: 'var(--bg)',
-          borderRadius: '6px',
-          border: '1px solid var(--border)',
-          fontSize: '0.85rem',
-          color: 'var(--text-dim)',
-          lineHeight: 1.5,
-        }}>
-          <strong>Burning a reserve name:</strong> this burns the token and pays the
-          current quote from the contract balance — remaining base days, at least 30 days
-          of base rent (may be lower if the treasury was already withdrawn).
-          {refund !== undefined && <> Current quote: {formatEther(refund)} ETH.</>}
-          It only works on reserves (not your primary); to burn a primary, clear the primary flag first.
-          You give up grace and renewal rights. The name waits 15 days, then enters a
-          65-day premium registration window before becoming freely available.
-          Burns are only allowed while the name is active (or already fully free) — during
-          grace/premium it must ride out the lifecycle.
-        </div>
+      <ul className="sheet-list">
+        <li>The refund is its unused days at the base price, at least 30 days' worth, paid from what the contract holds, so it can come to less.</li>
+        <li>You lose it for good, including its grace and the right to renew it.</li>
+        <li>After 15 days it opens to anyone at a premium for 65 days, then it is free.</li>
+        <li>Only a reserve can be burned. Clear a primary first.</li>
+      </ul>
 
-        {(error || writeError) && (
-          <div style={errorStyles}>{error || writeError?.message}</div>
-        )}
+      {(error || tx.kind === 'failed') && <div className="sheet-msg bad" role="alert">{error || (tx.kind === 'failed' ? tx.message : '')}</div>}
+      {tx.kind === 'confirming' && <div className="sheet-msg"><span className="spinner" aria-hidden="true" />Burning…<TxRef hash={hash} /></div>}
+      {isSuccess && <div className="sheet-msg ok">Burned. Any refund was sent to your wallet.<TxRef hash={hash} /></div>}
 
-        {hash && (
-          <div style={{
-            marginBottom: '1rem', padding: '0.75rem',
-            backgroundColor: 'var(--bg)', borderRadius: '6px',
-            border: '1px solid var(--border)', textAlign: 'center',
-          }}>
-            {isSuccess ? (
-              <div style={{ color: 'var(--success)', fontWeight: 600, fontSize: '0.9rem' }}>
-                Reserve Burned
-              </div>
-            ) : (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Confirming…</div>
-            )}
-            {explorerTxUrl(hash) ? (
-              <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer" style={txHashStyle}>
-                {hash}
-              </a>
-            ) : (
-              <div style={txHashStyle}>{hash}</div>
-            )}
+      {isSuccess
+        ? <button type="button" className="sheet-go" onClick={onClose}>Done</button>
+        : (
+          <div className="sheet-row">
+            <button type="button" className="secondary" onClick={onClose} disabled={busy}>Keep it</button>
+            <button type="button" className="sheet-go danger" onClick={handleConfirm} disabled={busy}>{isPending ? 'Confirm in your wallet' : 'Burn it'}</button>
           </div>
         )}
-
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button className="secondary" onClick={onClose} disabled={isPending} style={{ flex: 1 }}>
-            Cancel
-          </button>
-          <button
-            onClick={handleConfirm}
-            style={{ flex: 1, backgroundColor: 'var(--danger)', color: '#fff' }}
-            disabled={isPending || !!hash}
-          >
-            {isPending ? 'Processing…' : 'Burn'}
-          </button>
-        </div>
-      </div>
-    </div>
+    </Sheet>
   )
 }

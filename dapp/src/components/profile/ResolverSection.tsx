@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { isAddress } from 'viem'
-import { usePublicClient, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { usePublicClient, useReadContract } from 'wagmi'
+import { useTx } from '../../hooks/useTx'
 import { CONTRACTS } from '../../libs/contracts'
 import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
-import { monoStyle } from '../utils/styles'
 import { explorerAddressUrl } from '../../libs/config'
 
 interface ResolverSectionProps {
@@ -36,8 +36,9 @@ export function ResolverSection({ nameId, isOwner }: ResolverSectionProps) {
     args: [BigInt(parseInt(nameId.slice(2), 16))],
   })
 
-  const { writeContract, data: hash, isPending } = useWriteContract()
-  const { isSuccess } = useWaitForTransactionReceipt({ hash })
+  const { writeContract, state: tx, busy } = useTx() // idle, wallet, confirming, success or failed
+  const isPending = tx.kind === 'wallet'
+  const isSuccess = tx.kind === 'success'
 
   useEffect(() => {
     if (!isSuccess) return
@@ -82,62 +83,33 @@ export function ResolverSection({ nameId, isOwner }: ResolverSectionProps) {
   const hasCustom = !!storedResolver && storedResolver !== '0x0000000000000000000000000000000000000000'
   const resolverLink = effective ? explorerAddressUrl(effective) : ''
 
-  return (
-    <div style={{
-      marginTop: '1.25rem', padding: '1rem', border: '1px solid var(--border)',
-      borderRadius: '6px', background: 'var(--bg-secondary)',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <strong style={{ fontSize: '0.9rem' }}>Resolver</strong>
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-          {hasCustom ? 'Custom pointer' : 'Using default resolver'}
-        </span>
-      </div>
+  const shown = effective && effective !== '0x0000000000000000000000000000000000000000' ? effective : null
 
-      <div style={{ ...monoStyle, fontSize: '0.78rem', marginTop: '0.5rem', wordBreak: 'break-all' }}>
-        {effective && effective !== '0x0000000000000000000000000000000000000000' ? (
-          resolverLink ? (
-            <a href={resolverLink} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
-              {effective}
-            </a>
-          ) : effective
-        ) : (
-          <span style={{ color: 'var(--text-dim)' }}>No resolver configured</span>
-        )}
+  return (
+    <div className="records" data-state={tx.kind}>
+      <div className="rec-row">
+        <span className="rec-k">Resolver</span>
+        <span className="rec-v">
+          {shown ? (resolverLink ? <a href={resolverLink} target="_blank" rel="noopener noreferrer">{shown}</a> : shown) : <i>None set</i>}
+        </span>
+        <span className="pill">{hasCustom ? 'Custom' : 'Default'}</span>
       </div>
+      <p className="rec-note">The resolver holds this name's records: the addresses and text it points to.</p>
 
       {isOwner && (
-        <>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
-            <input
-              value={custom}
-              onChange={(e) => { setCustom(e.target.value); setError(null) }}
-              placeholder="0x… resolver address"
-              style={{ ...monoStyle, flex: '1 1 220px', minWidth: 0, padding: '0.5rem 0.65rem', fontSize: '0.8rem' }}
-            />
-            <button onClick={applyCustom} disabled={isPending || checking} style={{ padding: '0.5rem 0.75rem', fontSize: '0.8rem' }}>
-              {checking ? 'Checking…' : isPending ? 'Setting…' : 'Set custom'}
-            </button>
-            <button
-              className="secondary"
-              onClick={() => setResolver('0x0000000000000000000000000000000000000000')}
-              disabled={isPending || !hasCustom}
-              style={{ padding: '0.5rem 0.75rem', fontSize: '0.8rem' }}
-            >
-              Use default
-            </button>
+        <details className="rec-more">
+          <summary>Use another resolver</summary>
+          <div className="rec-form">
+            <input value={custom} onChange={(e) => { setCustom(e.target.value); setError(null) }} placeholder="0x… resolver contract" aria-label="Resolver address" />
+            <button type="button" onClick={applyCustom} disabled={busy || checking}>{checking ? 'Checking…' : isPending ? 'Confirm in your wallet' : tx.kind === 'confirming' ? 'Setting…' : 'Set'}</button>
+            <button type="button" className="secondary" onClick={() => setResolver('0x0000000000000000000000000000000000000000')} disabled={busy || !hasCustom}>Use default</button>
           </div>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: '0.5rem', lineHeight: 1.5 }}>
-            Default is <span style={monoStyle}>{defaultResolver || 'not set'}</span>. Resolver changes are
-            only allowed while the name is live; a reclaim or premium re-registration clears a custom pointer.
-          </div>
-          {error && <div style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: '0.5rem' }}>{error}</div>}
-          {hash && (
-            <div style={{ fontSize: '0.75rem', color: isSuccess ? 'var(--success)' : 'var(--text-dim)', marginTop: '0.5rem' }}>
-              {isSuccess ? 'Resolver updated.' : 'Confirming resolver update…'}
-            </div>
-          )}
-        </>
+          <p className="rec-note">The default is <code>{defaultResolver || 'not set'}</code>. A resolver can be changed only while the name is live; a reclaim or a premium claim puts the default back.</p>
+          {error && <p className="rec-err">{error}</p>}
+          {tx.kind === 'confirming' && <p className="rec-note">Confirming…</p>}
+          {isSuccess && <p className="rec-note">Resolver updated.</p>}
+          {tx.kind === 'failed' && <p className="rec-err" role="alert">{tx.message}</p>}
+        </details>
       )}
     </div>
   )

@@ -54,22 +54,14 @@ export function NetworkGuard() {
   }
 
   return (
-    <div
-      role="alert"
-      style={{
-        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center',
-        gap: '0.75rem', padding: '0.65rem 1rem', fontSize: '0.85rem',
-        background: 'color-mix(in srgb, var(--warning) 12%, var(--surface))',
-        borderBottom: '1px solid color-mix(in srgb, var(--warning) 35%, var(--border))',
-      }}
-    >
+    <div role="alert" className="netguard">
       <span>
         Wallet is on chain {walletChainId ?? 'unknown'}; this app reads and writes {chainLabel} ({target}).
       </span>
-      <button onClick={switchNetwork} disabled={busy} style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}>
+      <button type="button" className="secondary" onClick={switchNetwork} disabled={busy}>
         {busy ? 'Switching…' : `Switch to ${chainLabel}`}
       </button>
-      {error && <span style={{ color: 'var(--danger)' }}>{error}</span>}
+      {error && <span className="netguard-err">{error}</span>}
     </div>
   )
 }

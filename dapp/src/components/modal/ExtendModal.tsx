@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react'
-import { useAccount, useWriteContract, useWaitForTransactionReceipt, useReadContract } from 'wagmi'
+import { useState, useEffect, useRef } from 'react'
+import { useAccount, useReadContract } from 'wagmi'
+import { useConnectModal } from '@rainbow-me/rainbowkit'
+import { useTx } from '../../hooks/useTx'
 import { CONTRACTS, CONSTANTS } from '../../libs/contracts'
-import { monoStyle } from '../utils/styles'
+import { Sheet } from './Sheet'
+import { NameMark } from '../name/parts'
 import { PROQUINT_ABI, REGISTRAR_ABI } from '../../libs/abi/ERC721ABI'
 import { bytes4ToProquint, calculateRenewPrice, formatPrice } from '../../libs/proquint'
 
@@ -14,12 +17,18 @@ interface ExtendModalProps {
 
 export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModalProps) {
   const { address } = useAccount()
+  const { openConnectModal } = useConnectModal()
   const [years, setYears] = useState(1)
+  // the expiry the extension was sent from: what the dates are counted from once it is on its way,
+  // so the fresh expiry read after success does not add the years a second time
+  const [sentFrom, setSentFrom] = useState<bigint | null>(null)
 
-  const { writeContract, data: hash, isPending, reset } = useWriteContract()
-  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash })
+  const { writeContract, reset, state: tx, busy } = useTx() // idle, wallet, confirming, success or failed
+  const isPending = tx.kind === 'wallet'
+  const isConfirming = tx.kind === 'confirming'
+  const isSuccess = tx.kind === 'success'
 
-  const { data: expiryTs } = useReadContract({
+  const { data: expiryTs, refetch: refetchExpiry } = useReadContract({
     address: CONTRACTS.ProquintNFT,
     abi: PROQUINT_ABI,
     functionName: 'expiry',
@@ -27,8 +36,23 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
     query: { enabled: !!nameId },
   })
 
-  const proquintName = bytes4ToProquint(nameId).toUpperCase()
-  const expiry = currentExpiry || expiryTs || 0n
+  // the chain's own answer first: the caller's copy may be from before an earlier extension
+  const live = expiryTs ?? currentExpiry ?? 0n
+  // read it afresh each time the dialog opens: the page's copy can be from before an extension
+  // that was still confirming when the dialog was last closed
+  // (only that first read is waited for: the page behind reads the same value every few seconds, and the
+  // button must not go grey each time it does)
+  const [checked, setChecked] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    let off = false
+    setChecked(false)
+    void refetchExpiry().finally(() => { if (!off) setChecked(true) })
+    return () => { off = true }
+  }, [open, refetchExpiry])
+  // once sent, everything shown is counted from the expiry it was sent from, so the fresh read that
+  // follows success does not add the years, or price the next extension, on screen
+  const expiry = tx.kind === 'idle' || tx.kind === 'failed' ? live : sentFrom ?? live
   const remaining = expiry ? Math.max(0, Number(expiry) - Math.floor(Date.now() / 1000)) : 0
   const price = calculateRenewPrice(years, remaining)
 
@@ -37,10 +61,11 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   // returns 0 for free names, which is also correctly blocked here.
   const expiryNum = expiry ? Number(expiry) : 0
   const renewable = expiryNum > 0 && Math.floor(Date.now() / 1000) <= expiryNum + CONSTANTS.GRACE_PERIOD
-  const canExtend = renewable && years >= 1 && years <= CONSTANTS.MAX_YEARS && price > 0n
+  const canExtend = renewable && years >= 1 && years <= CONSTANTS.MAX_YEARS && price > 0n && checked
 
   const handleExtend = () => {
     if (!address || !nameId) return
+    setSentFrom(expiry)
     // renew(input: bytes5) — bytes1(yrs) ++ bytes4(id)
     const input = `0x${years.toString(16).padStart(2, '0')}${nameId.slice(2)}` as `0x${string}`
     writeContract({
@@ -56,194 +81,71 @@ export function ExtendModal({ open, onClose, nameId, currentExpiry }: ExtendModa
   useEffect(() => {
     if (!open) {
       setYears(1)
+      setSentFrom(null)
       reset()
     }
   }, [open, reset])
 
-  // Auto-close on success after 2s
+  // Close by itself two seconds after success. The page behind re-renders every second and hands over a new
+  // onClose each time, so the timer keeps the latest one in a ref and is not restarted by it.
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
   useEffect(() => {
-    if (isSuccess) {
-      const timer = setTimeout(() => onClose(), 2000)
-      return () => clearTimeout(timer)
-    }
-  }, [isSuccess, onClose])
+    if (!isSuccess) return
+    void refetchExpiry()
+    const timer = setTimeout(() => close.current(), 2000)
+    return () => clearTimeout(timer)
+  }, [isSuccess, refetchExpiry])
 
   if (!open) return null
 
   const expiryDate = expiry ? new Date(Number(expiry) * 1000) : null
   // Registrar extends from the existing expiry, including during grace.
   const newExpiryDate = expiry ? new Date((Number(expiry) + years * 365 * 24 * 60 * 60) * 1000) : null
+  // a name holds 12 years at most: how many whole years can still be added
+  const room = Math.floor((CONSTANTS.MAX_YEARS * 365 * 24 * 60 * 60 - remaining) / (365 * 24 * 60 * 60))
+
+  const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  const yearsHeld = Math.floor(remaining / (365 * 24 * 60 * 60))
+  const name = bytes4ToProquint(nameId)
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 1000,
-        background: 'rgba(0, 0, 0, 0.6)', backdropFilter: 'blur(4px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: '1rem',
-      }}
-      onClick={onClose}
-    >
-      <div
-        style={{
-          background: 'var(--surface)', border: '1px solid var(--border)',
-          borderRadius: '8px', padding: '1rem', maxWidth: '500px', width: '100%',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 style={{ margin: '0 0 1rem', fontSize: '1.25rem', color: 'var(--accent)' }}>
-          Extend
-        </h2>
+    <Sheet kicker="Extend" label={`Extend ${name}`} title={<NameMark name={name} size="md" />} onClose={onClose} locked={tx.kind === 'wallet'} state={tx.kind}>
+      <p className="sheet-lead">Add years to it. Anyone can extend any name, for whoever holds it.</p>
 
-        <div style={{ marginBottom: '1rem' }}>
-          <div style={{
-            padding: '0.65rem 0.85rem', background: 'var(--bg)',
-            border: '1px solid var(--border)', borderRadius: '6px',
-            ...monoStyle, fontSize: '1rem',
-            textAlign: 'center', color: 'var(--accent)',
-          }}>
-            {proquintName}
-          </div>
-        </div>
+      {!renewable && expiryNum > 0 && <div className="sheet-msg warn">Its grace has ended: it is at a premium now and can be claimed again, not extended.</div>}
+      {!renewable && expiryNum === 0 && (expiryTs !== undefined || currentExpiry !== undefined) && <div className="sheet-msg warn">It is not registered, so it can be claimed rather than extended.</div>}
 
-        <div style={{ marginBottom: '1rem' }}>
-          <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, color: 'var(--text)' }}>
-            Additional Years (1-{CONSTANTS.MAX_YEARS})
-          </label>
-          <input
-            type="range"
-            min={1}
-            max={CONSTANTS.MAX_YEARS}
-            value={years}
-            onChange={(e) => setYears(Number(e.target.value))}
-            style={{ width: '100%', height: '8px', cursor: 'pointer' }}
-          />
-          <div style={{
-            display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem',
-            fontSize: '0.85rem', color: 'var(--text-dim)',
-          }}>
-            <span>1 year</span>
-            <span style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--accent)' }}>
-              {years} {years === 1 ? 'year' : 'years'}
-            </span>
-            <span>{CONSTANTS.MAX_YEARS} years</span>
-          </div>
-        </div>
+      {renewable && room < 1 && !isSuccess && <div className="sheet-msg warn">A name holds {CONSTANTS.MAX_YEARS} years at most, and this one has more than {CONSTANTS.MAX_YEARS - 1} left. A year can be added once it is down to {CONSTANTS.MAX_YEARS - 1}.</div>}
 
-        {!renewable && expiryNum > 0 && (
-          <div style={{
-            marginBottom: '1rem', padding: '0.65rem',
-            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)',
-            borderRadius: '6px', color: 'var(--text-dim)', fontSize: '0.85rem',
-          }}>
-            Past the grace window — this name is in premium and can no longer be renewed.
+      {renewable && (room >= 1 || isSuccess) && (
+        <>
+          <div className="stepper" role="group" aria-label="Years to add">
+            <button type="button" className="stepper-b" onClick={() => setYears(Math.max(1, years - 1))} disabled={years <= 1 || busy || isSuccess} aria-label="One year less">−</button>
+            <div className="stepper-v"><b>{years}</b> year{years > 1 ? 's' : ''}</div>
+            <button type="button" className="stepper-b" onClick={() => setYears(Math.min(CONSTANTS.MAX_YEARS, years + 1))} disabled={years >= Math.min(CONSTANTS.MAX_YEARS, room) || busy || isSuccess} aria-label="One year more">+</button>
           </div>
-        )}
 
-        {!renewable && expiryNum === 0 && (expiryTs !== undefined || currentExpiry !== undefined) && (
-          <div style={{
-            marginBottom: '1rem', padding: '0.65rem',
-            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)',
-            borderRadius: '6px', color: 'var(--text-dim)', fontSize: '0.85rem',
-          }}>
-            This name isn't registered or has fully lapsed — it's available for registration, not extension.
-          </div>
-        )}
+          <dl className="bill">
+            {expiryDate && <div><dt>Expires now</dt><dd>{day(expiryDate)}</dd></div>}
+            {newExpiryDate && <div><dt>After extending</dt><dd>{day(newExpiryDate)}</dd></div>}
+            <div className="bill-total"><dt>Cost</dt><dd>{formatPrice(price)} ETH <span>+ gas</span></dd></div>
+          </dl>
+          <p className="claim-hint">{yearsHeld >= 1
+            ? `It already has ${yearsHeld} year${yearsHeld > 1 ? 's' : ''} on it, so each year added costs more: the price doubles with every year a name holds. Extending once a year costs the least.`
+            : 'The first year costs the base price; each year after that costs twice the one before. Extending once a year costs the least.'}</p>
+        </>
+      )}
 
-        {price > 0n && (
-          <div style={{
-            display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.4rem 0.75rem',
-            padding: '0.65rem 0.85rem', background: 'var(--bg)',
-            border: '1px solid var(--border)', borderRadius: '6px',
-            fontSize: '0.85rem', marginBottom: '1rem',
-          }}>
-            <span style={{ color: 'var(--text-dim)' }}>Remaining</span>
-            <span>{Math.floor(remaining / (365 * 24 * 60 * 60))} years + {Math.floor((remaining % (365 * 24 * 60 * 60)) / (30 * 24 * 60 * 60))} months</span>
-            
-            <span style={{ color: 'var(--text-dim)' }}>Cost</span>
-            <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{formatPrice(price)} ETH</span>
-            
-            {expiryDate && (
-              <>
-                <span style={{ color: 'var(--text-dim)' }}>Current Expiry</span>
-                <span>{expiryDate.toLocaleDateString()}</span>
-              </>
-            )}
-            
-            {newExpiryDate && (
-              <>
-                <span style={{ color: 'var(--text-dim)' }}>New Expiry</span>
-                <span style={{ fontWeight: 600 }}>{newExpiryDate.toLocaleDateString()}</span>
-              </>
-            )}
-            
-          </div>
-        )}
+      {tx.kind === 'failed' && <div className="sheet-msg bad" role="alert">{tx.message}</div>}
+      {isConfirming && <div className="sheet-msg"><span className="spinner" aria-hidden="true" />Extending…</div>}
+      {isSuccess && <div className="sheet-msg ok">Extended to {newExpiryDate ? day(newExpiryDate) : 'its new date'}.</div>}
 
-        {isSuccess && (
-          <div style={{
-            padding: '0.65rem', marginBottom: '0.85rem', fontSize: '0.9rem',
-            background: 'color-mix(in srgb, var(--success) 10%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--success) 30%, transparent)',
-            borderRadius: '6px', color: 'var(--success)', textAlign: 'center',
-          }}>
-            ✓ Extension complete!
-          </div>
-        )}
-
-        {isConfirming && (
-          <div style={{
-            padding: '0.65rem', marginBottom: '0.85rem', fontSize: '0.9rem',
-            background: 'var(--bg)', border: '1px solid var(--border)',
-            borderRadius: '6px', color: 'var(--text-dim)', textAlign: 'center',
-          }}>
-            ⏳ Confirming transaction...
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button
-            onClick={handleExtend}
-            disabled={!canExtend || isPending || isConfirming || isSuccess}
-            style={{
-              flex: 1, padding: '0.75rem 1.25rem', fontSize: '0.95rem',
-              background: 'var(--primary)', color: 'var(--bg)',
-              border: 'none', borderRadius: '6px', cursor: 'pointer',
-              fontWeight: 600, transition: 'background 0.2s',
-            }}
-          >
-            {isPending ? 'Extending...' : isSuccess ? 'Extended!' : 'Extend'}
-          </button>
-          <button
-            onClick={onClose}
-            disabled={isPending || isConfirming}
-            style={{
-              padding: '0.75rem 1.25rem', fontSize: '0.95rem',
-              background: 'transparent', color: 'var(--text)',
-              border: '1px solid var(--border)', borderRadius: '6px',
-              cursor: 'pointer', fontWeight: 600, transition: 'all 0.2s',
-            }}
-          >
-            {isSuccess ? 'Close' : 'Cancel'}
-          </button>
-        </div>
-
-        <div style={{
-          marginTop: '0.85rem', padding: '0.65rem', background: 'var(--bg)',
-          border: '1px solid var(--border)', borderRadius: '6px',
-          fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5,
-        }}>
-          <div style={{ marginBottom: '0.4rem' }}>
-            <strong style={{ color: 'var(--text)' }}>Exponential Pricing:</strong> Cost increases with remaining time to prevent hoarding. Names with &gt;1 year remaining pay higher marginal rates.
-          </div>
-          <div>
-            <strong style={{ color: 'var(--text)' }}>Gift Renewal:</strong> Anyone can extend any name by paying the renewal fee.
-          </div>
-        </div>
-      </div>
-    </div>
+      {isSuccess
+        ? <button type="button" className="sheet-go" onClick={onClose}>Done</button>
+        : !address
+          ? <button type="button" className="sheet-go" onClick={() => openConnectModal?.()} disabled={!canExtend}>Connect wallet to extend</button>
+          : <button type="button" className="sheet-go" onClick={handleExtend} disabled={!canExtend || busy}>{isPending ? 'Confirm in your wallet' : isConfirming ? 'Extending…' : `Extend for ${formatPrice(price)} ETH`}</button>}
+    </Sheet>
   )
 }

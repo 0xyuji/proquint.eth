@@ -1,0 +1,21 @@
+/* ───────── the front page: a name as the headline, one search, a few names to try ───────── */
+.home-hero { display: grid; justify-items: center; padding: 16vh 0 0; text-align: center; }
+.home-name { margin: 0; font-size: inherit; font-weight: inherit; }
+.home-sub { margin: 24px 0 40px; font-size: var(--fs-lg); line-height: 1.45; color: var(--mute); text-wrap: balance; }
+.home .sbox { max-width: 640px; }
+
+.ideas { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 24px; }
+.ideas-k { margin-right: 4px; }
+.idea-chip { display: inline-flex; align-items: center; gap: 8px; height: var(--h-xs); padding: 0 14px 0 12px; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-pill); color: var(--ink); font: 400 var(--fs-sm)/1 var(--sans); text-decoration: none; transition: border-color .15s; }
+.idea-chip:hover { border-color: var(--hair-2); }
+.idea-chip.taken { color: var(--faint); }
+.ideas .icon-btn { width: var(--h-xs); height: var(--h-xs); }
+
+.home-more { margin-top: 40px; font-size: var(--fs-sm); color: var(--mute); text-align: center; }
+.home-more a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 3px; }
+.home-more a:hover { text-decoration-color: var(--mute); }
+
+@media (max-width: 899px) { .home-hero { padding: 6vh 0 0; } }
+@media (max-width: 640px) {
+  .home-sub { font-size: var(--fs-md); margin: 16px 0 24px; }
+}

@@ -10,7 +10,7 @@ export interface AppConfig {
   chainId: number
 }
 
-const DEFAULTS: AppConfig = {
+export const DEFAULTS: AppConfig = {
   rpcUrl: '',                    // empty = use wagmi/RainbowKit default
   explorerUrl: 'https://etherscan.io',
   contractAddress: '0x0000000000000000000000000000000000000000',

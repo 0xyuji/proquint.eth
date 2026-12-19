@@ -1,0 +1,46 @@
+/* ───────── the search, with its results dropping down ───────── */
+.sbox { position: relative; width: 100%; }
+.sbox form { display: flex; align-items: center; gap: 12px; height: var(--h-sm); padding: 0 4px 0 16px; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-pill); color: var(--faint); transition: border-color .15s, box-shadow .15s; }
+.sbox form:focus-within { border-color: color-mix(in srgb, var(--go) 60%, transparent); box-shadow: var(--ring); }
+.sbox form svg { flex: none; }
+.sbox-in { position: relative; flex: 1; min-width: 0; height: 100%; }
+.sbox input { width: 100%; min-height: 0; height: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; }
+.sbox input:focus { border: 0; box-shadow: none; }
+.sbox .sbox-x { width: var(--h-xs); height: var(--h-xs); font-size: var(--fs-lg); }  /* smaller than the shared icon button */
+.sbox-kbd { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 8px; border: 1px solid var(--hair-2); border-radius: 6px; font: 500 var(--fs-label)/1 var(--mono); color: var(--faint); }
+
+/* the big one, on the front page: the only control taller than the scale */
+.sbox-hero form { height: 64px; padding: 0 16px 0 24px; gap: 16px; box-shadow: var(--float); }
+.sbox-hero form:focus-within { box-shadow: var(--ring), var(--float); }
+.sbox-hero form svg { width: 22px; height: 22px; }
+.sbox-hero input, .sbox-ghost { font-size: var(--fs-lg); }
+
+/* what the empty front-page bar says: typed out a letter at a time behind a caret, held, then blown to dust all
+   at once. The dust is drawn on a canvas laid over the bar's text; the text itself goes as the dust leaves. */
+.sbox-ghost { position: absolute; inset: 0; display: flex; align-items: center; white-space: pre; pointer-events: none; color: var(--faint); }
+.sbox-ghost-line { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+.sbox-ghost-line.gone { opacity: 0; transition: opacity .22s linear .04s; }
+.sbox-dust { position: absolute; left: -8px; top: -16px; width: calc(100% + 16px); height: calc(100% + 32px); min-height: 0; padding: 0; pointer-events: none; }
+.ghost-ch { display: inline-block; }
+.sbox-caret { flex: none; width: 1.5px; height: 1.15em; margin-left: 2px; background: currentColor; }
+.sbox-caret.blink { animation: caret-blink 1.06s steps(1) infinite; }
+.sbox-in:focus-within .sbox-caret { display: none; }  /* the field's own caret is showing */
+@keyframes caret-blink { 50% { opacity: 0; } }
+
+.sbox-list { position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 8px); display: grid; padding: 8px; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-card); box-shadow: 0 30px 60px -30px rgba(0, 0, 0, .45); text-align: left; }
+.sbox-hint { padding: 8px 12px; font-size: var(--fs-sm); color: var(--mute); }
+.sbox-hint.bad { color: var(--bad); }
+
+.sr { justify-content: flex-start; gap: 12px; width: 100%; min-height: var(--h-md); padding: 0 8px 0 12px; background: transparent; color: var(--ink); border: 0; border-radius: var(--r-in); font-weight: 400; text-align: left; }
+.sbox-rows { display: grid; }
+.sr.on { background: var(--field); }  /* one highlight: the pointer moves it, the arrow keys move it */
+.sr .pill { margin-left: auto; }
+.sr-note { font-size: var(--fs-sm); color: var(--mute); }
+.sr-addr { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sr-addr + .sr-note { margin-left: auto; }
+.sr-go { display: inline-flex; color: var(--faint); transition: transform .15s, color .15s; }
+.sr-go.on { color: var(--ink); transform: translateX(2px); }
+.sbox-hero .sr { min-height: var(--h-lg); }
+
+/* no keyboard to press "/" on */
+@media (hover: none) { .sbox-kbd { display: none; } }

@@ -34,7 +34,7 @@
 - Gas: `forge test --gas-report`
 - Deploy (local): `./script/anvil.sh` (anvil + `forge script script/Deploy.s.sol`)
 - Fork pair (manual): `./script/anvil-forks.sh` (L1 :8545, L2 :9545 from `.env`)
-- Dapp validation: `cd dapp && npm run lint && npm run build` (the dapp has no automated test runner yet).
+- Dapp validation: `cd dapp && npm run lint && npm test && npm run build` (`npm test` runs the pure state modules in `dapp/src/libs/state` and the example-word list under `node --test`, Node ≥ 22.18; there are no component or browser tests. `dapp/STATES.md` maps the UI state machines).
 
 ## Layout
 

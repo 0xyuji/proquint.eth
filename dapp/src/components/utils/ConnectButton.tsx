@@ -19,7 +19,7 @@ export function ConnectButton() {
   const primaryId = primaryTokenId && primaryTokenId !== '0x00000000'
     ? (primaryTokenId as `0x${string}`)
     : undefined
-  const proquintName = primaryId ? bytes4ToProquint(primaryId).toUpperCase() : null
+  const proquintName = primaryId ? bytes4ToProquint(primaryId).toLowerCase() : null
 
   return (
     <RainbowConnectButton.Custom>
@@ -53,7 +53,8 @@ export function ConnectButton() {
             {(() => {
               if (!connected) {
                 return (
-                  <button onClick={openConnectModal} type="button">
+                  <button onClick={openConnectModal} type="button" className="chip">
+                    <span className="dot" aria-hidden="true" />
                     Connect
                   </button>
                 )
@@ -61,21 +62,18 @@ export function ConnectButton() {
 
               if (chain.unsupported) {
                 return (
-                  <button onClick={openChainModal} type="button">
-                    Network
+                  <button onClick={openChainModal} type="button" className="chip">
+                    <span className="dot warn" aria-hidden="true" />
+                    Wrong network
                   </button>
                 )
               }
 
               return (
-                <button
-                  onClick={openAccountModal}
-                  type="button"
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, maxWidth: '100%' }}
-                >
-                  <Identicon address={account.address} proquintId={primaryId} size={24} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                    {proquintName ? proquintName.toUpperCase() : `${account.address.slice(0, 6)}...${account.address.slice(-4)}`}
+                <button onClick={openAccountModal} type="button" className="chip chip-account">
+                  <Identicon address={account.address} proquintId={primaryId} size={22} />
+                  <span className={proquintName ? 'chip-name' : 'chip-addr'}>
+                    {proquintName ? proquintName : `${account.address.slice(0, 6)}…${account.address.slice(-4)}`}
                   </span>
                 </button>
               )

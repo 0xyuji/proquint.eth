@@ -57,7 +57,7 @@ forge build
 forge test -v                 # unit + optional fork tests
 forge fmt --check
 ./script/anvil.sh             # local anvil + deploy; prints contract address
-cd dapp && npm run lint && npm run build
+cd dapp && npm run lint && npm test && npm run build
 ```
 
 Local dapp: `http://127.0.0.1:5173`, configure via **Settings (⚙)** with the deployed address.

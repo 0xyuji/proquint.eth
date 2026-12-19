@@ -3,7 +3,7 @@ import { usePublicClient } from 'wagmi'
 import { normalize } from 'viem/ens'
 import { mainnet } from 'wagmi/chains'
 import { createPublicClient, http } from 'viem'
-import { proquintToBytes4 } from '../../libs/proquint'
+import { proquintToBytes4, isValidCVCVC } from '../../libs/proquint'
 import { CONTRACTS } from '../../libs/contracts'
 import { PROQUINT_ABI } from '../../libs/abi/ERC721ABI'
 
@@ -34,6 +34,12 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
   useEffect(() => {
     let cancelled = false
     const version = inputVersion.current
+    // a lookup that fails takes back whatever address an earlier one reported
+    const fail = (message: string) => {
+      setResolveError(message)
+      setResolvedAddress(null)
+      if (onResolvedChange) onResolvedChange(null)
+    }
     const resolveInput = async () => {
       if (!value) {
         setResolvedAddress(null)
@@ -58,7 +64,10 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
         // Check if it's a proquint name (format: CVCVC-CVCVC)
         if (value.includes('-') && value.length === 11) {
           try {
-            const proquintId = proquintToBytes4(value)
+            // decoding does not check the letters: a mistyped name would decode to some other name's ID,
+            // and the transfer would go to whoever holds that one
+            if (!isValidCVCVC(value.toLowerCase())) throw new Error('not a name')
+            const proquintId = proquintToBytes4(value.toLowerCase())
             // Get owner of this proquint ID
             const owner = await localClient?.readContract({
               address: CONTRACTS.ProquintNFT,
@@ -74,10 +83,11 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
               setResolving(false)
               return
             } else {
-              setResolveError('Proquint name not registered')
+              fail('Proquint name not registered')
             }
           } catch {
-            setResolveError('Invalid proquint name')
+            if (cancelled || version !== inputVersion.current) return
+            fail('Invalid proquint name')
           }
         }
 
@@ -92,14 +102,17 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
             if (ensAddress) {
               setResolvedAddress(ensAddress)
               if (onResolvedChange) onResolvedChange(ensAddress)
+            } else {
+              fail('That ENS name has no address set')
             }
           } catch {
-            setResolveError('Invalid ENS name')
+            if (cancelled || version !== inputVersion.current) return
+            fail('Invalid ENS name')
           }
         }
       } catch (err) {
         console.error('Resolution error:', err)
-        setResolveError('Failed to resolve')
+        fail('Failed to resolve')
       }
 
       setResolving(false)
@@ -124,57 +137,28 @@ export function AddressInput({ value, onChange, placeholder, currentAddress, sho
 
   return (
     <div>
-      <div style={{ position: 'relative' }}>
+      <div className="addr-field">
         <input
           type="text"
           value={value}
           onChange={handleChange}
-          placeholder={placeholder || '0x... or name.eth or babab-babab'}
-          style={{ 
-            fontFamily: "'SF Mono', 'Monaco', monospace",
-            width: '100%',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            ...styleOverrides,
-          }}
+          placeholder={placeholder || '0x…, name.eth or babab-babab'}
+          style={styleOverrides}
         />
         {resolving && (
-          <div style={{ 
-            position: 'absolute', 
-            right: '1rem', 
-            top: '50%', 
-            transform: 'translateY(-50%)',
-            color: 'var(--text-dim)',
-            fontSize: '0.875rem'
-          }}>
-            Resolving...
-          </div>
+          <div className="addr-busy">Resolving…</div>
         )}
       </div>
       {resolvedAddress && showResolvedSummary && (
-        <div style={{ 
-          marginTop: '0.5rem', 
-          fontSize: '0.875rem', 
-          color: 'var(--primary)',
-          fontFamily: "'SF Mono', 'Monaco', monospace"
-        }}>
-          ✓ Resolved to: {resolvedAddress.slice(0, 6)}...{resolvedAddress.slice(-4)}
-        </div>
+        <div className="addr-note ok">Resolves to <span className="mono">{resolvedAddress.slice(0, 6)}…{resolvedAddress.slice(-4)}</span></div>
       )}
       {resolveError && (
-        <div style={{ 
-          marginTop: '0.5rem', 
-          fontSize: '0.875rem', 
-          color: 'var(--danger)'
-        }}>
-          {resolveError}
-        </div>
+        <div className="addr-note bad">{resolveError}</div>
       )}
       {showHelperText && (
-        <small style={{ color: 'var(--text-dim)', display: 'block', marginTop: '0.75rem', fontSize: '0.95rem' }}>
-          {effectiveValue && effectiveValue !== currentAddress ? '⚠️ Minting to another address' : 'Leave empty to mint to your address'}
-        </small>
+        <div className="addr-note">
+          {effectiveValue && effectiveValue !== currentAddress ? 'It goes to another address.' : 'Leave empty to send it to your own address.'}
+        </div>
       )}
     </div>
   )

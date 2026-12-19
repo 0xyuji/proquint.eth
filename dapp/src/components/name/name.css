@@ -1,0 +1,233 @@
+/* ───────── a name, set as a name: lowercase, in the sans, its vowels in the proquint gold ───────── */
+.pq-name { display: inline-flex; font-family: var(--sans); font-weight: 500; letter-spacing: -.04em; line-height: 1.05; color: var(--ink); }
+.pq-cells { display: inline-flex; align-items: baseline; }
+.pq-xl { font-size: clamp(3rem, 10vw, 6.25rem); letter-spacing: -.05em; line-height: 1; }  /* the front page headline */
+@media (max-width: 420px) { .pq-xl { font-size: min(3rem, 11.5vw); } }  /* the widest names fit the narrowest phones */
+.pq-md { font-size: clamp(28px, 5vw, 40px); }                                     /* a page's title */
+@media (max-width: 360px) { .pq-md { font-size: 24px; } }
+.pq-sm { font-size: var(--fs-md); letter-spacing: -.01em; }                                /* in a row */
+.pq-ch { display: inline-block; transition: opacity .3s, transform .3s, color .2s; }
+.pq-ch.v { color: var(--mark); }
+.pq-ch.empty { color: var(--hair-2); }
+.pq-ch.wrong { color: var(--bad); text-decoration: underline 3px; text-underline-offset: .14em; }
+.pq-dash { padding: 0 .06em; color: var(--faint); font-weight: 400; }
+
+/* the headline as a row of reels (parts.tsx, Reel): in each slot a strip of letters comes down from above and
+   lands on the new one, slot after slot from the left. The window is the height of the letters themselves (in
+   this type they reach from .145em to 1.02em of the line), so one letter at a time is in it, fading in at its top
+   edge and out at its bottom. Sideways it reaches a little past the slot, for wide letters while the width changes. */
+.reel {
+  --pitch: 1.15em;                                  /* from one letter on the strip to the next */
+  --ease: cubic-bezier(.2, .72, .22, 1);            /* off quickly, a long calm landing */
+  --wait: calc(var(--i) * var(--step, 140ms));
+  position: relative; box-sizing: content-box; width: var(--w, auto);
+  padding: 0 .25em .15em; margin: 0 -.25em -.15em;
+  -webkit-mask-image: linear-gradient(to bottom, transparent .03em, #000 .14em, #000 calc(100% - .12em), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent .03em, #000 .14em, #000 calc(100% - .12em), transparent 100%);
+}
+.reel.rolling { transition: width var(--roll, 1.6s) var(--ease) var(--wait); }  /* only while it rolls: see Reel */
+.reel-rest { visibility: hidden; }
+/* the strip is several letters tall while it rolls, and the mask hides it without stopping it taking clicks or
+   being selected: so it takes neither, and what lies under the headline stays usable */
+.reel-strip { pointer-events: none; user-select: none; position: absolute; top: 0; left: 0; right: 0; display: grid; grid-auto-rows: var(--pitch); justify-items: center; white-space: nowrap; animation: reel-roll var(--roll, 1.6s) var(--ease) var(--wait) both; will-change: transform; }
+@keyframes reel-roll { from { transform: translateY(calc(var(--n) * var(--pitch) * -1)); } }
+
+/* ───────── a page about a name or an address: a head card, then its sections ───────── */
+.profile { display: grid; gap: var(--gap); }
+
+/* the head: the art, the name with its status and facts, what can be done */
+.ph-body { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px 24px; }
+.ph-avatar { width: 96px; height: 96px; border-radius: var(--r-card); overflow: hidden; background: var(--field); box-shadow: inset 0 0 0 1px var(--hair); }
+.ph-avatar img { display: block; width: 100% !important; height: 100% !important; object-fit: cover; image-rendering: pixelated; }
+.ph-avatar > div { width: 100%; height: 100%; }
+.np-art-empty { display: grid; place-content: center; width: 100%; height: 100%; }
+.np-art-empty span { font: 500 var(--fs-lg)/1.15 var(--sans); letter-spacing: -.02em; color: var(--faint); text-align: center; }  /* both halves, one above the other */
+.ph-title { display: grid; gap: 12px; min-width: 0; }
+.ph-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ph-sub { font-size: var(--fs-md); color: var(--mute); }
+.ph-addr { color: var(--mute); overflow-wrap: anywhere; }
+.ph-meta { display: flex; flex-wrap: wrap; gap: 12px 32px; }
+.ph-meta > div { display: grid; gap: 8px; }
+.ph-meta dd { font-weight: 500; }
+.ph-meta dd a, .ap-primary { color: inherit; text-decoration: none; }
+.ph-meta dd a:hover { text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 4px; }
+.ph-actions { display: flex; align-items: center; gap: 8px; }
+.ap-noprimary { font: 500 var(--fs-xl)/1.2 var(--sans); letter-spacing: -.02em; color: var(--mute); }
+@media (max-width: 720px) {
+  .ph-body { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .ph-avatar { width: 64px; height: 64px; border-radius: var(--r-in); }
+  .np-art-empty span { font-size: var(--fs-sm); }
+  .ph-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+}
+
+/* sections */
+.tab-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+@media (max-width: 720px) { .tab-grid { grid-template-columns: minmax(0, 1fr); } }
+.np-title { font: 500 var(--fs-lg)/1.3 var(--sans); letter-spacing: -.02em; }
+.np-lead { color: var(--mute); }
+.np-note { margin-top: var(--gap); font-size: var(--fs-sm); color: var(--mute); }
+.np-note.bad { color: var(--bad); }
+.np-empty { display: grid; justify-items: center; gap: 12px; padding-block: 40px; text-align: center; }
+.np-empty .np-lead { max-width: 440px; }
+
+/* facts: the label small above, the answer under it */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tiles > div { display: grid; gap: 10px; align-content: start; padding: 14px 16px; }
+.tiles dd { font-weight: 500; overflow-wrap: anywhere; }
+.tiles dd.mono { font-weight: 400; color: var(--ink); }
+
+/* who holds it */
+.owner { display: flex; align-items: center; gap: 12px; padding: 12px 16px 12px 12px; color: inherit; text-decoration: none; transition: box-shadow .15s; }
+.owner:hover { box-shadow: inset 0 0 0 1px var(--hair-2); }
+.owner img, .owner > div:first-child { border-radius: 12px; flex: none; }
+.owner-t { display: grid; gap: 2px; min-width: 0; }
+.owner-k { font-size: var(--fs-sm); color: var(--mute); }
+.owner-v { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.owner-v i { font-style: normal; font-weight: 400; color: var(--mute); }
+.owner-r { margin-left: auto; color: var(--mute); white-space: nowrap; }
+@media (max-width: 480px) { .owner-r { display: none; } }
+
+/* what can be done: one row each */
+.acts { display: grid; margin-top: 8px; }
+.act { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--hair); }
+.act:last-child { border-bottom: 0; padding-bottom: 0; }
+.act-t { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.act-t b { color: var(--ink); }
+.act-t span { font-size: var(--fs-sm); color: var(--mute); }
+.act-go { flex: none; min-width: 112px; }
+
+/* the life of a name: four stops down a line */
+.rail { list-style: none; display: grid; gap: 16px; }
+.rail li { position: relative; display: grid; gap: 2px; align-content: start; padding-left: 28px; }
+.rail li::before { content: ''; position: absolute; top: 16px; bottom: -18px; left: 5px; width: 2px; background: var(--hair-2); }
+.rail li.past::before { background: var(--mute); }
+.rail li:last-child::before { display: none; }
+.rail-dot { position: absolute; top: 5px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--card); border: 2px solid var(--hair-2); }
+.rail li.past .rail-dot { background: var(--mute); border-color: var(--mute); }
+.rail li.now .rail-dot { background: var(--go); border-color: var(--go); box-shadow: 0 0 0 4px color-mix(in srgb, var(--go) 18%, transparent); }
+.rail-label { font-weight: 500; color: var(--mute); }
+.rail li.now .rail-label { color: var(--ink); }
+.rail-label em { font-style: normal; font-weight: 400; color: var(--mute); }
+.rail-note { font-size: var(--fs-sm); color: var(--mute); }
+
+/* ───────── claiming: what the name is and how claiming goes on the left, the order on the right ───────── */
+.claim { display: grid; gap: var(--gap); align-content: start; }
+.claim > .np-h, .claim-how > .np-h { margin: 0; }
+.claim-how { display: grid; gap: var(--gap); }
+.reg-lead { color: var(--mute); }
+/* side by side, the two columns end on the same line: the row holding the steps takes up whatever the
+   order needs, and the steps spread out to fill it (or the order's card grows to meet the steps) */
+@media (min-width: 900px) {
+  .profile[data-view="claim"] { grid-template-columns: minmax(0, 1fr) clamp(360px, 42%, 440px); grid-template-rows: auto 1fr; align-items: stretch; }
+  .profile[data-view="claim"] > .ph, .profile[data-view="claim"] > .claim-how { grid-column: 1; }
+  .profile[data-view="claim"] > .claim { grid-column: 2; grid-row: 1 / span 2; }
+  .profile[data-view="claim"] > .claim-how { grid-template-rows: auto 1fr; }
+  .profile[data-view="claim"] > .claim:has(> .claim-wait), .profile[data-view="claim"] > .claim-done { align-content: center; }
+  .profile[data-view="claim"] > .claim:has(> .stepper) { align-content: space-between; }
+}
+@media (max-width: 899px) { .claim-how { order: 3; } }
+
+.stepper { display: grid; grid-template-columns: var(--h-md) minmax(0, 1fr) var(--h-md); align-items: center; height: var(--h-lg); padding: 4px; border-radius: var(--r-pill); background: var(--field); }
+.stepper-b { width: var(--h-md); height: var(--h-md); min-height: 0; padding: 0; background: var(--raise); color: var(--ink); font-size: var(--fs-xl); font-weight: 400; box-shadow: var(--lift); }
+.stepper-b:hover:not(:disabled) { background: var(--raise); box-shadow: 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 1px var(--hair-2); }
+.stepper-b:disabled { background: transparent; box-shadow: none; color: var(--faint); }
+.stepper-v { text-align: center; color: var(--mute); }
+.stepper-v b { margin-right: 4px; font-size: var(--fs-xl); letter-spacing: -.02em; color: var(--ink); }
+
+.claim-field { display: grid; gap: 8px; }
+.claim-hint { padding: 0 4px; font-size: var(--fs-sm); color: var(--mute); }
+.claim-hint + .claim-field { margin-top: 0; }
+
+/* what it costs: a row each, the total last */
+.bill { display: grid; padding: 4px 16px; }
+.bill > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--hair); }
+.bill > div:last-child { border-bottom: 0; }
+.bill dt { color: var(--mute); }
+.bill dd { text-align: right; font-variant-numeric: tabular-nums; }
+.bill-total dt { font-weight: 500; color: var(--ink); }
+.bill-total dd { font-weight: 500; font-size: var(--fs-lg); }
+.bill-total dd span { margin-left: 4px; font-weight: 400; font-size: var(--fs-sm); color: var(--mute); }
+
+.claim-warn, .claim-error { padding: 12px 16px; font-size: var(--fs-sm); color: var(--ink); }
+.claim-warn { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.claim-error { display: flex; align-items: center; gap: 12px; background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.claim-error .claim-text { margin-left: auto; font-size: var(--fs-lg); text-decoration: none; }
+
+.claim-wait, .claim-done { display: grid; justify-items: center; gap: 8px; padding-top: 16px; text-align: center; }
+.claim-title { font: 500 var(--fs-lg)/1.3 var(--sans); letter-spacing: -.02em; }
+.claim-lead { max-width: 440px; color: var(--mute); text-wrap: balance; }
+.claim-wait .claim-go, .claim-done .claim-go { margin-top: 16px; }
+.claim-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 24px; width: 100%; }
+.claim-done .claim-row .claim-go { flex: 1; }
+.claim-check { display: inline-flex; align-items: center; justify-content: center; width: var(--h-lg); height: var(--h-lg); margin-bottom: 8px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.claim-check svg { width: 26px; height: 26px; }
+
+/* the waits: the knot (components/shell/Knot.tsx) with a light running round it, or tying itself as the 25 seconds run out */
+.claim-wait .knot { margin: 16px 0; }
+.claim-count { font: 500 var(--fs-xl)/1 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--ink); }
+
+/* ───────── activity: a feed, newest first ───────── */
+.feed-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.feed-h .np-h { margin-bottom: 8px; }
+.feed-sync { margin-left: 8px; text-transform: none; letter-spacing: 0; }
+.feed-scope, .feed-none { font-size: var(--fs-sm); color: var(--mute); }
+.feed-list { list-style: none; margin-top: var(--gap); border-top: 1px solid var(--hair); }
+.feed-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.feed-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.feed-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; flex: 1; }
+.feed-name { min-height: 0; padding: 0; background: transparent; border: 0; border-radius: 4px; color: var(--mute); font: 400 var(--fs-md)/1.4 var(--sans); }
+.feed-name:hover:not(:disabled) { background: transparent; color: var(--ink); text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 4px; }
+.feed-extra { color: var(--mute); }
+.feed-when { display: grid; justify-items: end; gap: 2px; flex: none; font-size: var(--fs-sm); color: var(--mute); }
+.feed-when a { color: var(--mute); text-decoration: none; }
+.feed-when a:hover { color: var(--ink); }
+.feed-bn { color: var(--faint); }
+
+/* ───────── records ───────── */
+.records { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.rec-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.rec-k { flex: none; font-size: var(--fs-sm); color: var(--mute); }
+.rec-v { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-v a { color: var(--ink); text-decoration: none; }
+.rec-v a:focus-visible { outline-offset: -2px; }  /* the cell clips what falls outside it */
+.rec-v i { font-style: normal; color: var(--faint); }
+.rec-note { font-size: var(--fs-sm); color: var(--mute); }
+.rec-note code { overflow-wrap: anywhere; }
+.rec-err { font-size: var(--fs-sm); color: var(--bad); }
+.rec-more summary { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--fs-sm); color: var(--mute); cursor: pointer; list-style: none; border-radius: 4px; }
+.rec-more summary::-webkit-details-marker { display: none; }
+.rec-more summary::before { content: '+'; color: var(--faint); }
+.rec-more[open] summary::before { content: '−'; }
+.rec-more summary:hover { color: var(--ink); }
+.rec-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.rec-form input { flex: 1 1 240px; min-width: 0; min-height: var(--h-sm); }
+
+/* ───────── a list of names ───────── */
+.list-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: var(--gap); }
+.list-bar .np-h { margin: 0; }
+.list-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-list { list-style: none; display: grid; border-top: 1px solid var(--hair); }
+.ap-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto auto; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.ap-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.ap-row img { border-radius: 12px; image-rendering: pixelated; }
+.ap-name { font-weight: 500; color: var(--ink); text-decoration: none; }
+.ap-name:hover { text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 4px; }
+.ap-exp { display: grid; gap: 2px; justify-items: end; font-size: var(--fs-sm); color: var(--ink); white-space: nowrap; }
+.ap-exp i { font-style: normal; color: var(--mute); }
+.ap-exp.soon { color: var(--warn); }
+.ap-exp.lapsed { color: var(--bad); }
+.ap-none { display: grid; justify-items: start; gap: 8px; }
+@media (max-width: 640px) {
+  .ap-row { grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: 'art name ext' 'art meta ext'; row-gap: 2px; }
+  .ap-row img { grid-area: art; }
+  .ap-name { grid-area: name; }
+  .ap-row .pill { display: none; }
+  .ap-exp { grid-area: meta; display: flex; flex-wrap: wrap; gap: 0 8px; white-space: normal; }
+  .ap-ext { grid-area: ext; }
+}
+
+/* an address in full, and a transaction's hash where there is no explorer to link to */
+.claim-addr, .tx-hash { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tx-hash { color: var(--mute); }
+.claim-warn .claim-text { display: block; margin-top: 8px; }
+.claim-warn [role="alert"] { display: block; margin-top: 8px; }

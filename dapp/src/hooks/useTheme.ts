@@ -11,6 +11,8 @@ function getStoredTheme(): Theme {
   } catch {
     // Storage may be unavailable.
   }
+  // No choice saved yet: follow the system.
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light'
   return 'dark'
 }
 
